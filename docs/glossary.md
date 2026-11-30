@@ -77,13 +77,13 @@ The period in which an enrolled repository's verdicts are posted as advisory sta
 _Avoid_: Dry run, trial, beta
 
 **Promotion**:
-The change that makes a repository's verdict a required check and moves its lanes' jobs out of GitHub's workflow into a Hugi workflow, so GitHub no longer runs them for any event. A person decides it, from the comparison report, once an outage alert and a rehearsed fallback exist; no count of matching commits triggers it.
+The change that makes a repository's verdict a required check and moves its lanes' jobs out of GitHub's workflow into a Hugi workflow, so GitHub no longer runs their macOS jobs. A person decides it from the comparison report, once an outage alert and a rehearsed fallback exist.
 _Avoid_: Graduation, cutover
 
 **Comparison report**:
-What `hugi compare` prints: each lane at each commit in a window, with Hugi's verdict beside the hosted result, classed as agreeing, disagreeing, differing in selection, or not comparable. It is evidence for a promotion, never a decision.
+What `hugi compare` prints: each lane status Hugi posted in a window, set beside the hosted result of the same lane at the same commit and classed as agreeing, disagreeing, differing in selection, or not comparable. It is evidence for a promotion, never a decision.
 _Avoid_: Scorecard, match rate
 
 **Not comparable**:
-The class of a lane at a commit where one side has nothing to set beside the other: the hosted job never got a runner, was cancelled, has no run, or ended with no result, or Hugi has no verdict. Such a commit neither supports nor counts against a promotion.
+The class of a comparison entry where one side has nothing to set beside the other: Hugi has no verdict, the lane is promoted or not declared, or the hosted job is unfinished, cannot be paired by its name, was cancelled, or ended with no pass or fail. Such an entry neither supports nor counts against a promotion.
 _Avoid_: Skipped, ignored

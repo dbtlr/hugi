@@ -20,7 +20,7 @@ Hosted macOS runners are slow to arrive and sometimes do not arrive at all. In o
 - **The repository says what to run; Hugi's configuration says who may run.** A repository lists its lanes in `.github/hugi.yaml` ([ADR-0004](docs/decisions/0004-lanes-declared-in-hugi-yaml.md)). Enrolled repositories and allowlisted authors live outside the repositories.
 - **Verification only.** The VM holds no secret and publishes nothing.
 - **Reconcile from GitHub's state.** The queue is derived from the commits that lack a verdict, so a restart heals itself.
-- **A verdict earns authority.** It starts advisory, in shadow, and becomes a required check only when a person, reading `hugi compare`, judges that it matches the hosted result. Nothing is promoted by a count, and no repository is promoted before an outage alert and a rehearsed fallback exist ([Promoting a repository](#promoting-a-repository)).
+- **A verdict earns authority.** It starts advisory, in shadow, and becomes a required check only when a person, reading `hugi compare`, judges that it matches the hosted result ([Promoting a repository](#promoting-a-repository)).
 
 ## How it works
 
@@ -41,7 +41,7 @@ Hosted macOS runners are slow to arrive and sometimes do not arrive at all. In o
 1. Run one lane by hand: a command that takes a repository, commit, and lane, and returns a verdict with logs.
 2. Run the coordinator in shadow: polling, allowlist, queue, and advisory commit statuses.
 3. Compare verdicts with the hosted results (`hugi compare`), then promote one repository at a time, once an outage alert and a rehearsed fallback exist.
-4. Harden operations: scheduled image refresh, outage alerts, more repositories.
+4. Harden operations: scheduled image refresh, queue-stall alerts, more repositories.
 
 ## Development
 
@@ -171,7 +171,7 @@ vm: # optional, the size of each run's VM (ADR-0003)
 runs: # optional, how much of the runs directory Hugi keeps
   max_age_days: 30 # 1 to 3650, default 30
   max_size_gb: 5 # 1 to 100000, default 5
-github_app: # optional; `hugi serve` needs it, `hugi run` does not
+github_app: # optional; `hugi serve` and `hugi compare` need it, `hugi run` does not
   app_id: 123456 # the App's id, from its settings page
   private_key_path: ~/.config/hugi/app.pem # absolute, or starting with ~/
 web: # optional; only `hugi serve` uses it. Without it there is no run page and no Details link
@@ -303,65 +303,60 @@ Hugi's log goes to `~/Library/Logs/hugi/hugi.jsonl`, one JSON record per line, r
 
 ## Comparing verdicts with the hosted results
 
-`hugi compare <owner/repo>` sets each lane's verdict beside the hosted result of the same lane at the same commit, over the shadow period, so a person can judge whether the repository's verdicts are ready to be promoted ([Promoting a repository](#promoting-a-repository)). It reports; it decides nothing. A disagreement is listed with both sides' evidence and is never labelled a flake: deciding why the two differ is the reader's job.
+`hugi compare <owner/repo>` sets each lane's verdict beside the hosted result of the same lane at the same commit, so a person can judge whether the repository's verdicts are ready to be promoted ([Promoting a repository](#promoting-a-repository)). It reports and decides nothing. Each disagreement is listed with both sides' evidence; deciding why the two differ, a flake on either side or a real fidelity gap, is the reader's job.
 
 ```sh
-hugi compare dbtlr/loomcli                       # the last 30 days, as a table
+hugi compare dbtlr/loomcli                       # the last 14 days, as a table
 hugi compare dbtlr/norn-next --since 2026-11-20  # from that date
 hugi compare dbtlr/loomcli --format json         # the same report, for agents
 ```
 
-`--since <date>` takes a date, `YYYY-MM-DD` (midnight UTC), or a time in ISO 8601 UTC, and defaults to 30 days before now. `--format` is `table` (the default) or `json`. `--config <path>` names the configuration file as for `hugi config check`. The command reads everything from GitHub, as the Hugi GitHub App, and stores nothing, so it can be run again at any time and covers whatever the window holds. It needs the configuration's `github_app` and the App's private key ([Reporting to GitHub](#reporting-to-github)), so it runs on the host that runs the service. The repository need not be enrolled, only have the App installed.
+`--since` takes a date, `YYYY-MM-DD` (midnight UTC), or a time in ISO 8601 UTC ending in `Z`, and defaults to 14 days before now. `--format` is `table` (the default) or `json`. `--config <path>` names the configuration file as for `hugi config check`. The command reads everything through GitHub's API as the Hugi GitHub App, with the configuration's `github_app` and the App's private key ([Reporting to GitHub](#reporting-to-github)), so it runs where those are, normally the service's host. It writes nothing: no file, no cache, no clone, so it never waits on or holds up the service. The repository need not be enrolled, only have the App installed.
 
 ### What it compares
 
-**Commits.** The report considers every commit that either side reached in the window:
+The report covers every lane status Hugi posted on a commit in the window: one entry per lane per commit. A lane status is a status on the commit whose context is a lane's status name ([Reporting to GitHub](#reporting-to-github)), matched as the poller matches them, ignoring case; the `hugi` declaration status is not one, and a commit that holds both is compared on its lane statuses. Hugi's side of an entry is that status: `success` is a pass, `failure` a fail, and `pending` no verdict. Its description gives the merge commit that a pull request's run tested and, when the run booted a VM, the run id. A status that names a merge commit came from a pull-request event, and one that does not came from a push to the default branch; that is the entry's **event**.
 
-- the head commit of each hosted workflow run created since `--since` for a push to the default branch or for a pull request;
-- the default branch's commits since `--since`;
-- the commits of each pull request updated since `--since`, as GitHub lists them.
+**Finding Hugi's statuses.** GitHub has no listing of statuses across commits, so the command reads the statuses of each candidate commit: the default branch's commits since `--since`, and the head commits of the hosted `pull_request` runs created since `--since`. A listing of runs that GitHub truncates (it returns at most 1,000 runs per query) is split into shorter time ranges until none is. A pull-request commit that GitHub started no run for is therefore not found, even if Hugi posted on it.
 
-A pull-request commit that a later force-push removed from its pull request is seen only when a hosted run reached it.
+**Pairing a lane with its hosted job.** For each entry, the command reads the lane declaration and the lane's workflow file through GitHub's contents API by commit SHA: at the merge commit Hugi tested, when GitHub still serves it, since that is where the poller read them ([ADR-0005](docs/decisions/0005-pull-requests-run-on-the-merge-commit.md)), and otherwise at the commit itself. A file GitHub does not have at that commit is an absence, not a failed read. The hosted runs are the runs of that workflow file for the entry's event whose head is the commit, every one of them: a commit can have several, as after a pull request is closed and reopened. In them, the lane's hosted job is the job GitHub names as it names the lane's job and matrix row. That name is the job's `name:`, or its id when it has none, with expressions expanded for the row as the lane reader expands them. When the job has a matrix and its `name:` does not use the `matrix` context, GitHub adds the values of the row's matrix keys after it in parentheses, comma-separated, in the order the workflow lists the keys, with booleans as `true` and `false`; a value that an `include` entry adds to an existing row is not added. So norn's `hugi / platform` pairs with `determinism and filesystem (macOS ARM64)`, and Loom's `hugi / node_macos` with `node / macos-latest`. The implementation checks this rule against GitHub's own job names, and a name it cannot pair is reported, never guessed (below).
 
-**Lanes.** At each commit, the lanes are the ones the lane declaration at that commit names, read and expanded as the poller reads them ([ADR-0004](docs/decisions/0004-lanes-declared-in-hugi-yaml.md)), together with any lane that has a Hugi status on the commit. A commit whose declaration is refused, or that has the `hugi` declaration status, has no lanes to compare and is counted apart. A hosted job that no declared lane names, such as norn's `full …` jobs, is not part of the report.
+**The hosted result.** The command pools every attempt of the hosted job in every hosted run, ordered by the run's creation and then by attempt, and drops an attempt that repeats an earlier one: a rerun of other jobs carries this job's record into the new attempt with the same runner and the same start and end times. The hosted result is the earliest remaining attempt that concluded `success` (a pass) or `failure` or `timed_out` (a fail). The other attempts are listed beside it with their conclusions, so a rerun that turned a fail into a pass, or the reverse, is in view without changing the comparison. Hosted runs of the other event at the same commit are listed beside it too.
 
-**Hugi's side.** A lane's verdict is the latest Hugi status on the commit under its status name ([Reporting to GitHub](#reporting-to-github)): `success` passes and `failure` fails. A `pending` status, or none, is no verdict. The status description gives the run id and, for a pull request, the merge commit that was tested. A status that names a merge commit came from a pull-request event; one that does not came from a push.
+### How each entry is classed
 
-**The hosted side.** The hosted job for a lane is the job, in a hosted run of the lane's workflow file at the same commit for the same event, whose name GitHub gives the lane's job. That name is the job's `name:`, or its id when it has none, expanded for the lane's matrix row as the lane reader expands it. When the job has a matrix and its `name:` does not use the `matrix` context, GitHub adds the row's values after it in parentheses, comma-separated, in the order the workflow lists the matrix keys. So norn's `hugi / platform` pairs with `determinism and filesystem (macOS ARM64)`, and Loom's `hugi / node_macos` with `node / macos-latest`. The name is read at the commit itself. For a pull request whose base later changed the job's name, the pairing finds no hosted job.
+Each entry falls into exactly one class. Read the rules in order; the first that applies decides.
 
-The hosted result is `success`, or a fail for `failure` or `timed_out`, taken from the earliest attempt of the run that reached one of those. Every other attempt is listed beside it with its conclusion, so a rerun that turned a fail into a pass, or the reverse, is visible as evidence of a flake without changing the comparison. A promoted lane, whose workflow file is a Hugi workflow, has no hosted job.
+1. **Agrees, Hugi fails while hosted passes, or Hugi passes while hosted fails**: Hugi has a verdict and there is a hosted result.
+2. **Not comparable**, for the first reason that applies:
+   - **Hugi has no verdict**: the lane status is `pending`, because the run is in flight or ended with no verdict.
+   - **Lane not declared**: no declaration the command read names a lane with this status name.
+   - **Promoted**: the lane's workflow file is a Hugi workflow, which GitHub never runs.
+3. **Selection differs**: no hosted run of the lane's workflow exists for the event at the commit, or a completed hosted run holds the job as `skipped`. Hugi ran a lane that GitHub's reading of the trigger or the job's `if:` left out, which is a fidelity question even though no verdict differs.
+4. **Not comparable**, for the first reason that applies:
+   - **Hosted job unfinished**: an attempt is queued or in progress. Hugi often finishes first; run the report again later.
+   - **Hosted name ambiguous**: more than one job in one attempt carries the lane's hosted name, as when a `name:` uses some matrix keys and not others. The command cannot tell which row is the lane's.
+   - **Hosted name missing**: the hosted runs hold jobs, but none carries the lane's hosted name. Either the naming rule above missed GitHub's, or the job's name differs between the commit read and the one GitHub ran.
+   - **Hosted job cancelled**: every attempt was cancelled, or a run was cancelled before it created the job. Most such cancellations come from a newer push to the same branch, often while the job still waited for a runner; each attempt shows whether it got one (`runner_id` 0 and no steps when it did not).
+   - **Hosted job ended otherwise**: every attempt concluded some other way, such as `neutral`, `stale` or `action_required`.
 
-### How each lane is classed
+A pull request's two sides can test different merge commits when its base moved between their runs, and then a disagreement may be base drift and not a fault. For every pull-request entry in a disagreement or a selection difference, the command reads the compared attempt's log and takes the merge commit that `actions/checkout` reports checking out (`HEAD is now at <sha>`), and shows it beside the merge commit Hugi tested ([ADR-0005](docs/decisions/0005-pull-requests-run-on-the-merge-commit.md)). It shows `unknown` when GitHub no longer keeps the log or the log names no merge.
 
-Each lane at each commit falls into exactly one class:
-
-| Class | When |
-| --- | --- |
-| Agrees | Hugi's verdict and the hosted result are both a pass, or both a fail. |
-| Hugi fails, hosted passes | A false red, unless the reader finds the hosted side at fault. |
-| Hugi passes, hosted fails | A false green, unless the reader finds the hosted side at fault. After promotion nothing else would catch it, so the report lists these first. |
-| Selection differs | Hugi has a verdict, and the hosted run of the lane's workflow for that event holds the job as `skipped` or does not hold it. Hugi ran a lane that GitHub's own reading of the job's `if:` left out, which is a fidelity question even though no verdict differs. |
-| Not comparable | Either side has nothing to compare, for one of the reasons below. |
-
-A lane is not comparable when:
-
-- **the hosted job never got a runner**: it was cancelled with no runner (`runner_id` 0) and no steps, in every attempt;
-- **the hosted job was cancelled**, as by a newer push to the same branch, after it got a runner and before it reached a result, in every attempt;
-- **there is no hosted run** of the lane's workflow for that event at the commit, as for a workflow whose trigger left the event out, or a promoted lane;
-- **Hugi has no verdict**: its status is `pending` or missing. Hugi runs only the heads it polls, so a commit pushed over before Hugi reached it has hosted results and no Hugi status, as does a pull request from an author the allowlist leaves out, a run still in flight, a run that ended with no verdict, and a commit from before the repository was enrolled;
-- **the hosted job ended otherwise**, with a conclusion such as `neutral`, `stale` or `action_required`.
-
-A pull request's two sides can test different merge commits when its base moved between their runs. The report shows the merge commit Hugi tested beside each pull-request disagreement and leaves the judgment to the reader; the hosted run's merge commit is not recorded in GitHub's API, so it is not shown.
+The report does not see a lane that Hugi left out while GitHub ran it, because such a lane has no Hugi status, and nor can it tell that case from a commit Hugi never reached: Hugi runs only the heads it polls. [ADR-0004](docs/decisions/0004-lanes-declared-in-hugi-yaml.md#events) lists the known ways Hugi's trigger reading can leave out a lane GitHub runs. After promotion, such a lane shows itself: its required status never arrives and the merge waits.
 
 ### The report
 
-The table lists, for each lane by status name, how many commits fell into each class, with the not-comparable count broken down by reason. Below it comes every disagreement and every selection difference, false greens first and then by commit time, newest first. Each shows the commit, the event (`push` or the pull request's number), the merge commit Hugi tested for a pull request, Hugi's state with its run id and run page link when the configuration has `web` ([The run page](#the-run-page)), and the hosted job's conclusion, its URL and its other attempts. `--format json` carries the same content: the window, the per-lane counts, and one entry per lane per commit with its class, its reason when not comparable, and both sides' evidence.
+The table lists, for each lane by status name in order, how many entries fell into each class, with the not-comparable count broken down by reason. Below it come the entries a reader must look at, in this order: Hugi passes while hosted fails, then Hugi fails while hosted passes, then selection differs, then hosted name ambiguous and hosted name missing. Within each group, the newest Hugi status comes first. Each entry shows the commit; the event, with the pull request's number when GitHub still links the run or the commit to one, and otherwise the run's head branch; for a pull request, the merge commit each side tested; Hugi's state, run id and Details link, as the status carries them; and the hosted result's conclusion and job URL, with the other attempts and other-event runs beside it.
 
-The command exits 0 whenever it produces a report, whatever the report holds. It exits 1, saying why, when it cannot read what it needs from GitHub: the App is not installed on the repository, a read fails, or the App lacks a permission the report needs, which the message names (Actions: read, for the hosted jobs). A report built from partial reads would look like evidence it is not, so it prints none.
+`--format json` carries the same content: the window, the per-lane counts, and one object per entry, with its class as one of `agrees`, `hugi_fails`, `hugi_passes`, `selection_differs` and `not_comparable`, its reason when not comparable as one of `hugi_no_verdict`, `lane_not_declared`, `promoted`, `hosted_unfinished`, `hosted_name_ambiguous`, `hosted_name_missing`, `hosted_cancelled` and `hosted_other`, and both sides' evidence.
+
+The command shares the App installation's limit of 5,000 GitHub API requests an hour with the service ([Running the coordinator](#running-the-coordinator)). It makes about one request per candidate commit, and three to five more per entry; for a busy repository, 14 days come to roughly 1,000 requests. It stops before the installation has fewer than 1,000 requests left in the hour, so the service's polls keep their budget, and exits 1, naming the time the limit resets; a later `--since` makes the report smaller.
+
+The command exits 0 whenever it produces a report, whatever the report holds. It exits 1, saying why, when it cannot produce one: the configuration cannot be loaded or has no `github_app`, the App is not installed on the repository, it lacks a permission the report needs, which the message names (Actions: read, for the hosted runs, jobs and logs), a read fails or is refused, or the request reserve is reached. A report built from partial reads would look like evidence it is not, so it prints none. It exits 2 for a usage error: a missing or malformed repository, an unknown option, a `--since` that does not parse or lies in the future, or an unknown `--format`.
 
 ### Promoting a repository
 
-Promotion is a person's decision, made from this report; no count of matching commits triggers it. Before the first repository is promoted, two things are in place: an alert when the service is down or its polls stop completing, because a promoted repository's merges wait for its statuses, and the fallback for an outage that [ADR-0004](docs/decisions/0004-lanes-declared-in-hugi-yaml.md#promotion) describes, written out step by step and rehearsed once. Promotion itself is the commit and settings change that ADR-0004 describes. It removes the job from GitHub's workflow for every event, so a promoted lane has no hosted result to compare with afterwards.
+Promotion is a person's decision, made from this report; no count of matching commits triggers it. Before the first repository is promoted, two things are in place: an alert when the service is down or its polls stop completing, because a promoted repository's merges wait for its statuses, and the fallback for an outage that [ADR-0004](docs/decisions/0004-lanes-declared-in-hugi-yaml.md#promotion) describes, written out step by step and rehearsed once. Promotion itself is the commit and settings change that ADR-0004 describes. After it, GitHub no longer runs the lane's macOS job, so the lane has no hosted result to compare with.
 
 ## Documentation
 
