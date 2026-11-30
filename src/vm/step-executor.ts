@@ -7,6 +7,8 @@
  * host polls for the exit status the step's supervisor writes, then copies the
  * step's log from the guest. A step that outlives its timeout, or runs when the
  * job times out or Hugi is interrupted, is killed with its whole process group.
+ * As on GitHub's runner, a step that timed out still has its command files applied,
+ * after the kill. Hugi's own interrupt skips them, since no later step runs after it.
  * A VM that exits, or a guest agent that stops answering, ends the run as
  * `infrastructure`.
  *
@@ -85,7 +87,8 @@ export type PlanOutcome = {
 
 /**
  * What ended a step, if anything other than its own exit. `infrastructure` is a step the runner
- * performs itself, the checkout, failing.
+ * performs itself, the checkout, failing, or a step whose command files the guest did not let Hugi
+ * read when a later step depends on them.
  */
 type StepEnd =
   | 'exited'
@@ -281,6 +284,49 @@ async function applyCommandFiles(
   };
 }
 
+/** What became of a step's command files once it ended. */
+type CommandFiles =
+  | ({ readonly kind: 'applied' } & Awaited<ReturnType<typeof applyCommandFiles>>)
+  /** The run was interrupted before or during the reads, so the files no longer matter. */
+  | { readonly kind: 'interrupted' }
+  /** The guest did not answer a read: Hugi cannot know what the step handed on. */
+  | { readonly kind: 'unread'; readonly why: string };
+
+const INTERRUPTED_NOTE =
+  "hugi: the run was interrupted, so this step's command files were not applied\n";
+
+/** Read and apply the step's command files, as `applyCommandFiles`, saying why when they were not. */
+async function readCommandFiles(
+  ctx: StepRunContext,
+  step: RunStep,
+  files: StepFiles,
+  carried: CarriedState,
+): Promise<CommandFiles> {
+  if (ctx.interrupt.aborted) {
+    return { kind: 'interrupted' };
+  }
+  try {
+    return { kind: 'applied', ...(await applyCommandFiles(ctx, step, files, carried)) };
+  } catch (error) {
+    // A read the interrupt cut short is no infrastructure failure.
+    if (ctx.interrupt.aborted) {
+      return { kind: 'interrupted' };
+    }
+    return { kind: 'unread', why: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** The lines a step's log ends with for what became of its command files. */
+function commandFilesNote(read: CommandFiles): string {
+  if (read.kind === 'interrupted') {
+    return INTERRUPTED_NOTE;
+  }
+  if (read.kind === 'unread') {
+    return `hugi: could not read this step's command files: ${read.why}\n`;
+  }
+  return [...read.refused, ...read.errors].map((message) => `Error: ${message}\n`).join('');
+}
+
 /**
  * The checkout step: materialize the workspace from the staging repository, bounded by the job
  * deadline. Anything but a clean exit ends the run, since the failure lies outside the lane.
@@ -389,56 +435,68 @@ async function runOneStep(
     if (!killed.ok) {
       ctx.warn(`could not kill step ${step.index} in ${ctx.vm}: ${killed.why}`);
     }
-    const logFile = await copyLog(ctx, step, files);
-    const outcome = end === 'interrupted' ? 'failure' : 'timeout';
-    return { carried, end, result: { ...base, logFile, outcome } };
+    if (end === 'interrupted') {
+      const logFile = await copyLog(ctx, step, files);
+      return { carried, end, result: { ...base, logFile, outcome: 'failure' } };
+    }
+    // GitHub's runner processes a timed-out step's command files too, so a later step (after
+    // continue-on-error, or under `always`) sees them. The step stays a timeout whatever they hold.
+    const read = await readCommandFiles(ctx, step, files, carried);
+    const logFile = await copyLog(ctx, step, files, commandFilesNote(read));
+    const result: StepResult = { ...base, logFile, outcome: 'timeout' };
+    if (read.kind === 'applied') {
+      return { carried: read.carried, end, result };
+    }
+    if (read.kind === 'interrupted') {
+      // As after an exit: the step keeps its outcome, and the run ends without a verdict.
+      return { carried, end: 'interrupted', result };
+    }
+    // Unread files cannot change the verdict of a timeout that fails the run. Under continue-on-error
+    // a later step could run without them, so that run ends without a verdict rather than risk a
+    // wrong one, even when no step follows.
+    const continues = end === 'step-timeout' && step.continueOnError;
+    return {
+      carried,
+      end: continues ? 'infrastructure' : end,
+      result: continues ? { ...result, error: read.why } : result,
+    };
   }
 
   const { exitCode } = waited;
   // An interrupt ends the run, so the step's command files no longer matter: skip them, and copy
   // the log within its own deadline, so teardown starts well inside the shutdown budget.
-  const applied = ctx.interrupt.aborted
-    ? undefined
-    : await applyCommandFiles(ctx, step, files, carried).catch((error: unknown) => {
-        // A read the interrupt cut short is no infrastructure failure.
-        if (ctx.interrupt.aborted) {
-          return undefined;
-        }
-        throw error;
-      });
-  if (applied === undefined) {
+  const read = await readCommandFiles(ctx, step, files, carried);
+  const logFile = await copyLog(ctx, step, files, commandFilesNote(read));
+  const byExitCode = exitCode === 0 ? 'success' : 'failure';
+  if (read.kind === 'interrupted') {
     // The step finished, so it is recorded by its exit code. The run still ends interrupted, so the
     // result sets no verdict, and the log says why the command files went unread.
-    const logFile = await copyLog(
-      ctx,
-      step,
-      files,
-      "hugi: the run was interrupted, so this step's command files were not applied\n",
-    );
     return {
       carried,
       end: 'interrupted',
-      result: { ...base, exitCode, logFile, outcome: exitCode === 0 ? 'success' : 'failure' },
+      result: { ...base, exitCode, logFile, outcome: byExitCode },
     };
   }
-  const messages = [...applied.refused, ...applied.errors];
-  const logFile = await copyLog(
-    ctx,
-    step,
-    files,
-    messages.map((message) => `Error: ${message}\n`).join(''),
-  );
-  if (applied.errors.length > 0) {
+  if (read.kind === 'unread') {
+    // Hugi cannot know what the step handed on, so the run ends without a verdict; the step keeps
+    // its exit code and log.
     return {
-      carried: applied.carried,
+      carried,
+      end: 'infrastructure',
+      result: { ...base, error: read.why, exitCode, logFile, outcome: byExitCode },
+    };
+  }
+  if (read.errors.length > 0) {
+    return {
+      carried: read.carried,
       end: 'exited',
-      result: { ...base, error: applied.errors.join('; '), exitCode, logFile, outcome: 'failure' },
+      result: { ...base, error: read.errors.join('; '), exitCode, logFile, outcome: 'failure' },
     };
   }
   return {
-    carried: applied.carried,
+    carried: read.carried,
     end: 'exited',
-    result: { ...base, exitCode, logFile, outcome: exitCode === 0 ? 'success' : 'failure' },
+    result: { ...base, exitCode, logFile, outcome: byExitCode },
   };
 }
 

@@ -13,6 +13,7 @@ import {
   FakeTart,
   readableGuestScript,
   settle,
+  settleUntil,
 } from './fake-tart';
 import type { FakeGuest } from './fake-tart';
 import { stepFiles } from './guest-paths';
@@ -530,6 +531,173 @@ test('the job timeout spans all steps: it kills the running step and skips the r
   expect(stopped(h) && deleted(h)).toBe(true);
 });
 
+describe('a step cut short by a timeout still has its command files applied, as on GitHub', () => {
+  test('a step timeout hands its GITHUB_ENV and GITHUB_PATH to the next step, and stays a timeout', async () => {
+    const h = harness({
+      steps: { 1: { appendsEnv: 'A=1\n', appendsPath: '/one\n', hangs: true } },
+    });
+    const result = await run(
+      h,
+      requestOf([runStep(1, { continueOnError: true, timeoutMinutes: 1 }), runStep(2)]),
+    );
+    expect(result).toMatchObject({ reason: 'passed', verdict: 'pass' });
+    expect(result.steps.map((step) => step.outcome)).toEqual(['timeout', 'success']);
+    expect(killedGroups(h)).toEqual([stepFiles(1).processGroup]);
+    const second = h.tart.launcherFor(2);
+    expect(second).toContain("'A=1'");
+    expect(second).toContain('export PATH="/one:');
+  });
+
+  test("the job timeout applies the cut-short step's files too, and logs a bad line's error", async () => {
+    const h = harness({ steps: { 1: { appendsEnv: 'GOOD=1\nbroken line\n', hangs: true } } });
+    const result = await run(
+      h,
+      requestOf([runStep(1), runStep(2, { when: 'always' })], {}, { timeoutMinutes: 1 }),
+    );
+    // No step runs after the job timeout, so the log is where the applied files show.
+    expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
+    expect(result.steps.map((step) => step.outcome)).toEqual(['timeout', 'skipped']);
+    expect(readFileSync(result.steps[0]!.logFile!, 'utf8')).toContain(
+      "Error: Unable to process file command 'env' successfully. Invalid format 'broken line'",
+    );
+  });
+
+  test('a bad GITHUB_ENV line in a timed-out step is logged with the runner error, and the outcome stays timeout', async () => {
+    const h = harness({
+      steps: { 1: { appendsEnv: 'GOOD=1\nNODE_OPTIONS=--x\nbroken line\n', hangs: true } },
+    });
+    const result = await run(
+      h,
+      requestOf([runStep(1, { continueOnError: true, timeoutMinutes: 1 }), runStep(2)]),
+    );
+    expect(result.steps[0]).toMatchObject({ outcome: 'timeout' });
+    expect(result.steps[0]!.error).toBeUndefined();
+    const log = readFileSync(result.steps[0]!.logFile!, 'utf8');
+    expect(log).toContain("Error: Can't store NODE_OPTIONS output parameter");
+    expect(log).toContain(
+      "Unable to process file command 'env' successfully. Invalid format 'broken line'",
+    );
+    expect(h.tart.launcherFor(2)).toContain("'GOOD=1'");
+  });
+
+  test('an interrupted step has its command files left unapplied', async () => {
+    const h = harness({
+      steps: { 1: { appendsEnv: 'A=1\nbroken line\n', hangs: true } },
+    });
+    const pending = runInVm(requestOf([runStep(1), runStep(2, { when: 'always' })]), h.deps);
+    await settleUntil(() => h.tart.events.includes('step 1'));
+    expect(h.tart.events).toContain('step 1');
+    h.interrupt.abort();
+    const result = await advanceUntilSettled(h.clock, pending);
+    expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+    expect(h.tart.events).not.toContain('step 2');
+    expect(readFileSync(result.steps[0]!.logFile!, 'utf8')).not.toContain('Error:');
+  });
+});
+
+/**
+ * A harness whose read of step 1's GITHUB_ENV fails, as a guest that stops answering after the step
+ * would; with `interrupt`, the interrupt arrives at that read instead. `pathRead` reports whether
+ * the step's GITHUB_PATH read was ever started.
+ */
+function harnessWithUnreadableEnv(
+  steps: NonNullable<Parameters<typeof harness>[0]>['steps'],
+  { interrupt = false }: { interrupt?: boolean } = {},
+) {
+  const h = harness({ steps });
+  const exec = h.tart.exec.bind(h.tart);
+  let pathRead = false;
+  h.tart.exec = async (vm, argv, options) => {
+    pathRead ||= argv.at(-1) === stepFiles(1).path;
+    if (argv.at(-1) === stepFiles(1).env) {
+      if (interrupt) {
+        h.interrupt.abort();
+      }
+      return { exitCode: 1 };
+    }
+    return exec(vm, argv, options);
+  };
+  return { h, pathRead: () => pathRead };
+}
+
+describe('a step whose command files cannot be read is still recorded, with its log', () => {
+  test('after a step timeout, the run keeps the failure GitHub reports', async () => {
+    const { h } = harnessWithUnreadableEnv({ 1: { appendsEnv: 'A=1\n', hangs: true } });
+    const result = await run(h, requestOf([runStep(1, { timeoutMinutes: 1 }), runStep(2)]));
+    expect(result).toMatchObject({ reason: 'step-failed', verdict: 'fail' });
+    expect(result.steps.map((step) => step.outcome)).toEqual(['timeout', 'skipped']);
+    expect(readFileSync(result.steps[0]!.logFile!, 'utf8')).toContain(
+      "hugi: could not read this step's command files",
+    );
+  });
+
+  test.each([false, true])(
+    'after the job timeout, the run keeps its timeout (continue-on-error %p)',
+    async (continueOnError) => {
+      const { h } = harnessWithUnreadableEnv({ 1: { hangs: true } });
+      const result = await run(
+        h,
+        requestOf([runStep(1, { continueOnError }), runStep(2)], {}, { timeoutMinutes: 1 }),
+      );
+      expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
+      expect(result.steps[0]).toMatchObject({ outcome: 'timeout' });
+      expect(result.steps[0]!.logFile).toBeDefined();
+    },
+  );
+
+  test('after a step timeout under continue-on-error, a later step would miss the files, so the run ends as infrastructure', async () => {
+    const { h } = harnessWithUnreadableEnv({ 1: { appendsEnv: 'A=1\n', hangs: true } });
+    const result = await run(
+      h,
+      requestOf([runStep(1, { continueOnError: true, timeoutMinutes: 1 }), runStep(2)]),
+    );
+    expect(result).toMatchObject({ reason: 'infrastructure', verdict: 'none' });
+    expect(result.detail).toContain('step 1');
+    expect(result.steps[0]).toMatchObject({ outcome: 'timeout' });
+    expect(result.steps[0]!.logFile).toBeDefined();
+    expect(h.tart.events).not.toContain('step 2');
+  });
+
+  test('after an exit, the run ends as infrastructure with the step and its exit code kept', async () => {
+    const { h } = harnessWithUnreadableEnv({ 1: { output: 'built\n' } });
+    const result = await run(h, requestOf([runStep(1), runStep(2)]));
+    expect(result).toMatchObject({ reason: 'infrastructure', verdict: 'none' });
+    expect(result.steps[0]).toMatchObject({ exitCode: 0 });
+    expect(readFileSync(result.steps[0]!.logFile!, 'utf8')).toStartWith(
+      "built\nhugi: could not read this step's command files",
+    );
+    expect(h.tart.events).not.toContain('step 2');
+  });
+
+  test('an interrupt during the reads after the last step timed out under continue-on-error still yields no verdict', async () => {
+    const { h } = harnessWithUnreadableEnv({ 1: { hangs: true } }, { interrupt: true });
+    const result = await run(
+      h,
+      requestOf([runStep(1, { continueOnError: true, timeoutMinutes: 1 })]),
+    );
+    expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+    expect(result.steps[0]).toMatchObject({ outcome: 'timeout' });
+  });
+
+  test('an interrupt during the reads after a step timeout leaves the step a timeout, with its log and a note', async () => {
+    const { h, pathRead } = harnessWithUnreadableEnv(
+      { 1: { appendsEnv: 'A=1\n', hangs: true } },
+      { interrupt: true },
+    );
+    const result = await run(
+      h,
+      requestOf([runStep(1, { continueOnError: true, timeoutMinutes: 1 }), runStep(2)]),
+    );
+    expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+    expect(result.steps[0]).toMatchObject({ outcome: 'timeout' });
+    expect(readFileSync(result.steps[0]!.logFile!, 'utf8')).toContain(
+      "hugi: the run was interrupted, so this step's command files were not applied",
+    );
+    expect(pathRead()).toBe(false);
+    expect(h.tart.events).not.toContain('step 2');
+  });
+});
+
 test('a step finishes when its exit status appears, and its guest log is copied to the host', async () => {
   const h = harness({ steps: { 1: { output: 'server started\n', takesMs: 3000 } } });
   const result = await run(h, requestOf([runStep(1)]));
@@ -659,7 +827,7 @@ test('an error thrown mid-run becomes infrastructure, keeps the finished steps, 
 test('an interrupt during a step kills it, cleans up, and reports interrupted with no verdict', async () => {
   const h = harness({ steps: { 1: { hangs: true } } });
   const pending = runInVm(requestOf([runStep(1), runStep(2, { when: 'always' })]), h.deps);
-  await settle();
+  await settleUntil(() => h.tart.events.includes('step 1'));
   expect(h.tart.events).toContain('step 1');
   h.interrupt.abort();
   const result = await advanceUntilSettled(h.clock, pending);
@@ -952,7 +1120,7 @@ describe('a step that exited just before the interrupt', () => {
   test('a continue-on-error step the interrupt cut short is not marked as continued', async () => {
     const h = harness({ steps: { 1: { hangs: true } } });
     const pending = runInVm(requestOf([runStep(1, { continueOnError: true })]), h.deps);
-    await settle();
+    await settleUntil(() => h.tart.events.includes('step 1'));
     h.interrupt.abort();
     const result = await advanceUntilSettled(h.clock, pending);
     expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
