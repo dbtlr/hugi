@@ -4,7 +4,7 @@ title: ADR-0005 - A pull request runs on GitHub's merge commit
 description: A pull-request run checks out the merge commit GitHub keeps at refs/pull/<n>/merge, after checking it merges the head Hugi was asked to run, and sees the ref values GitHub's runner gives a pull_request job. Its status is posted on the head commit.
 status: accepted
 created: 2026-11-19
-modified: 2026-11-19
+modified: 2026-11-30
 ---
 # ADR-0005 - A pull request runs on GitHub's merge commit
 
@@ -85,7 +85,7 @@ The event contract carries these facts. A `pull_request` event holds the pull re
 - A conflicting or closed pull request has no run and no status, as on GitHub. After promotion a conflicting pull request's required status stays pending until the conflict is resolved, as a hosted check does.
 - The merge commit's base is the base branch's tip when GitHub last computed the merge, which can be newer than the tip when GitHub ran its own workflow. A lane runs once per head commit: a base branch that moves while the head stays put starts no new run of a lane that has a verdict, as on GitHub. A lane the base branch newly declares does run, against the newer merge, where GitHub would wait for the pull request's next event.
 - A declaration refused because of the base branch's `hugi.yaml` stays on every open pull request's head after the base is fixed, until each pull request gets a new head commit. After promotion that blocks those pull requests' merges, as a hosted check that failed on a broken base branch stays failed until the pull request is pushed again or the check is re-run. Hugi has no re-run, and closing and reopening the pull request does not clear the status, so a new head commit is the remedy.
-- In shadow, Hugi's verdict and the hosted result for the same head commit can come from merges with different bases. A mismatch whose two merge commits differ is not evidence against Hugi until the hosted run's merge is compared; the shadow report records the merge commit each side tested.
+- In shadow, Hugi's verdict and the hosted result for the same head commit can come from merges with different bases. A mismatch whose two merge commits differ is not evidence against Hugi until the hosted run's merge is compared; the comparison report, `hugi compare`, shows the merge commit each side tested for each pull-request disagreement.
 - A lane's verdict on a commit settles that lane for the commit, whichever event produced it. Two pull requests with the same head commit, or a pull request whose head is also a default-branch commit, share one status per lane: a lane that both events select runs once, for the first event in run order, and a lane only one of them selects runs for that one. GitHub would run the shared lane for each event. This is a known gap: it needs a pull request opened from a commit that already has a verdict, which the enrolled repositories' branch workflow does not produce.
 - A branch that predates a repository's enrolment or promotion still runs the base branch's declaration and Hugi workflows, because both are part of the merge.
 - `hugi run` gains a small, unauthenticated GitHub API client, subject to GitHub's anonymous rate limit of 60 requests an hour. The coordinator reads the same pull-request fields through its own credential.
