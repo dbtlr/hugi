@@ -74,21 +74,24 @@ export function withoutToolVersions(env: Environment): Environment {
   );
 }
 
-/**
- * A parsed `GITHUB_ENV` file: the assignments read, and the error GitHub's runner reports for the
- * first bad line. The runner sets each assignment as it reads it, so `env` holds the ones before
- * that line even when `error` is set.
- */
-export type EnvFileParse = { readonly env: Environment; readonly error?: string };
+/** One `name`, `value` assignment, as a file command wrote it. */
+export type EnvPair = readonly [name: string, value: string];
 
 /**
- * Parse the content of a `GITHUB_ENV` file as GitHub's runner does: `KEY=value`
- * lines and `KEY<<DELIMITER` blocks that run to a line equal to the delimiter,
- * whichever of `=` and `<<` comes first deciding the form. Lines end at `\n`
- * alone, as on the runner outside Windows, so a `\r` stays in the line. Empty
- * lines are skipped and later assignments win. Any other line, an empty name or
- * delimiter, or a block with no closing delimiter is an error that fails the
- * step, with GitHub's wording; parsing stops there, keeping what came before.
+ * A parsed `GITHUB_ENV` file: the assignments read, in order and one per write, and the error
+ * GitHub's runner reports for the first bad line. The runner sets each assignment as it reads it,
+ * so `pairs` holds the ones before that line even when `error` is set.
+ */
+export type EnvFileParse = { readonly pairs: readonly EnvPair[]; readonly error?: string };
+
+/**
+ * Parse the content of a `GITHUB_ENV` file as GitHub's runner does (actions/runner
+ * `EnvFileKeyValuePairs`): `KEY=value` lines and `KEY<<DELIMITER` blocks that run to a line equal
+ * to the delimiter, whichever of `=` and `<<` comes first deciding the form. Lines end at `\n`
+ * alone, as on the runner outside Windows, so a `\r` stays in the line. Empty lines are skipped. A
+ * delimiter may be the file's last line with no newline after it. Any other line, an empty name or
+ * delimiter, or a block with no closing delimiter is an error that fails the step, with GitHub's
+ * wording; parsing stops there, keeping what came before.
  */
 export function parseEnvFile(content: string): EnvFileParse {
   return parseKeyValueFile(content, 'env');
@@ -122,82 +125,137 @@ export function parseOutputFile(content: string): string | undefined {
 }
 
 /**
- * The runner's one parser for both files; an error opens with the line it logs before the parse
- * error, which names the file command.
+ * The runner's one parser for both files (actions/runner `EnvFileKeyValuePairs`); an error opens
+ * with the line it logs before the parse error, which names the file command.
  */
 function parseKeyValueFile(content: string, command: 'env' | 'output'): EnvFileParse {
-  const parsed: Record<string, string> = {};
+  const pairs: EnvPair[] = [];
   const failure = (error: string): EnvFileParse => ({
-    env: parsed,
     error: `Unable to process file command '${command}' successfully. ${error}`,
+    pairs,
   });
-  const lines = content.split('\n');
-  for (let at = 0; at < lines.length; at += 1) {
-    const line = lines[at]!;
-    if (line === '') {
+  // The runner strips the mark once and both reads lines from and slices values out of the rest.
+  const text = withoutByteOrderMark(content);
+  const reader = lineReader(text);
+  for (let line = reader.next(); line !== undefined; line = reader.next()) {
+    if (line.text === '') {
       continue;
     }
-    const equals = line.indexOf('=');
-    const heredoc = line.indexOf('<<');
+    const equals = line.text.indexOf('=');
+    const heredoc = line.text.indexOf('<<');
     if (equals !== -1 && (heredoc === -1 || equals < heredoc)) {
       if (equals === 0) {
-        return failure(`Invalid format '${line}'. Name must not be empty`);
+        // The runner's own empty-name check tests the whole line and never fires; setting the
+        // empty-named pair then throws this, as a probe of GitHub's runner shows.
+        return failure("Value cannot be null. (Parameter 'name')");
       }
-      parsed[line.slice(0, equals)] = line.slice(equals + 1);
+      pairs.push([line.text.slice(0, equals), line.text.slice(equals + 1)]);
       continue;
     }
     if (heredoc === -1) {
-      return failure(`Invalid format '${line}'`);
+      return failure(`Invalid format '${line.text}'`);
     }
-    const key = line.slice(0, heredoc);
-    const delimiter = line.slice(heredoc + 2);
+    const key = line.text.slice(0, heredoc);
+    const delimiter = line.text.slice(heredoc + 2);
     if (key === '' || delimiter === '') {
       return failure(
-        `Invalid format '${line}'. Name must not be empty and delimiter must not be empty`,
+        `Invalid format '${line.text}'. Name must not be empty and delimiter must not be empty`,
       );
     }
-    // Searched from the opening line, so each line is visited once however many blocks there are.
-    const end = lines.indexOf(delimiter, at + 1);
-    if (end === -1) {
-      return failure(`Invalid value. Matching delimiter not found '${delimiter}'`);
+    const start = reader.offset();
+    let end = start;
+    for (let next = reader.next(); next?.text !== delimiter; next = reader.next()) {
+      if (next === undefined) {
+        return failure(`Invalid value. Matching delimiter not found '${delimiter}'`);
+      }
+      if (!next.terminated) {
+        return failure('Invalid value. EOF marker missing new line.');
+      }
+      end = reader.offset() - 1;
     }
-    parsed[key] = lines.slice(at + 1, end).join('\n');
-    at = end;
+    pairs.push([key, end > start ? text.slice(start, end) : '']);
   }
-  return { env: parsed };
+  return { pairs };
+}
+
+/**
+ * `content` without a leading UTF-8 byte order mark, which .NET's `File.ReadAllText` and
+ * `File.ReadAllLines` drop as the encoding's preamble when the runner reads a command file.
+ */
+function withoutByteOrderMark(content: string): string {
+  return content.startsWith('\uFEFF') ? content.slice(1) : content;
+}
+
+/**
+ * Lines of `text` as the runner's `ReadLine` cuts them outside Windows: at `\n` alone. `terminated`
+ * is false for a last line with no `\n` after it; the end of the text is `undefined`.
+ */
+function lineReader(text: string): {
+  readonly next: () => { readonly text: string; readonly terminated: boolean } | undefined;
+  readonly offset: () => number;
+} {
+  let index = 0;
+  return {
+    next: () => {
+      if (index >= text.length) {
+        return undefined;
+      }
+      const lineFeed = text.indexOf('\n', index);
+      const from = index;
+      index = lineFeed === -1 ? text.length : lineFeed + 1;
+      return lineFeed === -1
+        ? { terminated: false, text: text.slice(from) }
+        : { terminated: true, text: text.slice(from, lineFeed) };
+    },
+    offset: () => index,
+  };
 }
 
 /** Names GitHub's runner refuses from `GITHUB_ENV`, in any case (actions/runner `_setEnvBlockList`). */
 const GITHUB_ENV_BLOCKED = ['NODE_OPTIONS'];
 
 /**
- * What a step's `GITHUB_ENV` writes carry to later steps: all but the names GitHub's runner
- * refuses, with the error it logs for each refused write.
+ * What a step's `GITHUB_ENV` writes carry to later steps, as the runner's `SetEnvFileCommand` sets
+ * them: each write in order, a later one winning, all but the names the runner refuses, with the
+ * error it logs for each refused write (one per write, not per name). The result's `env` is built
+ * with `Object.fromEntries`, so `__proto__` is an ordinary own key.
  */
-export function carriedGithubEnv(written: Environment): {
+export function carriedGithubEnv(written: readonly EnvPair[]): {
   readonly env: Environment;
   readonly refused: readonly string[];
 } {
-  const env: Record<string, string> = {};
+  const env = new Map<string, string>();
   const refused: string[] = [];
-  for (const [name, value] of Object.entries(written)) {
+  for (const [name, value] of written) {
     const blocked = GITHUB_ENV_BLOCKED.find((candidate) => candidate === name.toUpperCase());
-    if (blocked === undefined) {
-      env[name] = value;
-    } else {
+    if (blocked !== undefined) {
       refused.push(`Can't store ${blocked} output parameter using '$GITHUB_ENV' command.`);
+    } else {
+      env.set(name, value);
     }
   }
-  return { env, refused };
+  return { env: Object.fromEntries(env), refused };
 }
 
-/** Parse a `GITHUB_PATH` file into directories, highest priority first (the last one added wins). */
+/**
+ * The variables a process sees from a run of writes: the later write of a name wins. Built with
+ * `Object.fromEntries`, so `__proto__` is an ordinary own key.
+ */
+export function writtenEnvironment(written: readonly EnvPair[]): Environment {
+  return Object.fromEntries(written);
+}
+
+/**
+ * Parse a `GITHUB_PATH` file into directories, highest priority first. As the runner's
+ * `AddPathFileCommand` reads it: `ReadAllLines` ends a line at `\r\n`, `\r` or `\n`, only a line
+ * that is exactly empty is skipped, and nothing is trimmed. A directory listed twice stays where
+ * its last line puts it.
+ */
 export function parsePathFile(content: string): readonly string[] {
-  return content
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '')
-    .toReversed();
+  const lines = withoutByteOrderMark(content)
+    .split(/\r\n|\r|\n/u)
+    .filter((line) => line !== '');
+  return [...new Set(lines.toReversed())];
 }
 
 /**

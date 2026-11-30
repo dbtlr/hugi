@@ -58,7 +58,7 @@ Any other input fails resolution. The lane reader already refuses `steps.<id>.ou
 
 **Known gap:** A step whose environment sets `SHELLOPTS`, `IFS`, `POSIXLY_CORRECT`, `POSIX_PEDANTIC`, `TMOUT` or a `BASH_FUNC_*` function fails before its first command, naming the variable, even with `continue-on-error`. Hugi runs the action's mise commands in a bash of its own, which those variables would change. Set them on the `run:` steps that need them instead. A `BASH_ENV` or `ENV` reaches the action's mise and the programs it runs, as on GitHub.
 
-The action exports mise's variables with `core.exportVariable`, and GitHub's runner reads them back from `GITHUB_ENV`. Hugi reads them the same way, so a name such as `FOO-BAR` reaches the later steps, and a name the file cannot carry, such as `A=B` or `C<<D`, fails the step with the runner's message. As on the runner, the variables before the bad name still reach the later steps and the ones after it do not, and `A=B` still sets `A`, to `B<<` followed by the toolkit's delimiter.
+The action exports mise's variables with `core.exportVariable`, and GitHub's runner reads them back from `GITHUB_ENV`. Hugi reads them the same way, so a name such as `FOO-BAR` reaches the later steps, and a name the file cannot carry, such as `A=B` or `C<<D`, fails the step with the runner's message. A name starting with `=`, such as `=X`, fails the step with the runner's `Value cannot be null. (Parameter 'name')`. As on the runner, the variables before the bad name still reach the later steps and the ones after it do not, and `A=B` still sets `A`, to `B<<` followed by the toolkit's delimiter.
 
 ## Versions and repository files
 
@@ -89,6 +89,8 @@ The lane reader (`src/lane/`) reads the lane's job and refuses what it cannot ca
 **YAML merge keys.** A `<<` key anywhere in the job, the workflow's `env`, or the workflow's `defaults` fails the read. GitHub does not support merge keys.
 
 **Step `env` context.** An expression in a step that reads `env.*` fails, because an earlier step can change `env` through `GITHUB_ENV`. Job-level and workflow-level `env` follow GitHub's context rules: the workflow's `env` cannot read `env`, `job`, `matrix`, `needs`, `runner`, `steps`, or `strategy`, and the job's cannot read `env`, `job`, `runner`, or `steps`.
+
+**Command files.** Hugi reads a step's `GITHUB_ENV`, `GITHUB_OUTPUT` and `GITHUB_PATH` as GitHub's runner does, after the step exits. A line of `GITHUB_ENV` or `GITHUB_OUTPUT` ends at `\n` alone. A line starting with `=` fails the step with `Value cannot be null. (Parameter 'name')`, and a heredoc that ends the file on a value line with no newline fails with `Invalid value. EOF marker missing new line.`; the lines before a bad one still apply. A `GITHUB_PATH` line ends at `\r\n`, `\r` or `\n`, only an empty line is skipped, and nothing is trimmed. A leading UTF-8 byte order mark is dropped. **Known gap:** the runner compares `GITHUB_PATH` directories by the current culture, which ignores characters such as a soft hyphen, while Hugi compares them exactly, so two such directories both stay on Hugi's `PATH`.
 
 **Runner labels.** `runs-on` must be one Apple-silicon label, compared without regard to case: `macos-latest`, `macos-14`, `macos-15`, `macos-26`, or any of these with `-xlarge` added. Intel (`macos-13`, `-large`, `-intel`), self-hosted, Linux, and unknown labels fail, as does a list of more than one label.
 

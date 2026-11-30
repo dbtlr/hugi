@@ -162,14 +162,13 @@ export function exportedVariables(json: string): Environment {
   if (!isMapping(parsed)) {
     throw new ToolOutputError('mise env --json printed no object');
   }
-  const exported: Record<string, string> = {};
-  for (const [name, value] of Object.entries(parsed)) {
-    if (name.toUpperCase() === 'PATH' || typeof value !== 'string') {
-      continue;
-    }
-    exported[name] = value;
-  }
-  return exported;
+  // `Object.fromEntries`, so a variable named `__proto__` stays an own key.
+  return Object.fromEntries(
+    Object.entries(parsed).filter(
+      (entry): entry is [string, string] =>
+        entry[0].toUpperCase() !== 'PATH' && typeof entry[1] === 'string',
+    ),
+  );
 }
 
 /** The entries of `mise env --paths`, mise's first entry first. */

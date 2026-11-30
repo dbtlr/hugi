@@ -268,7 +268,7 @@ async function applyCommandFiles(
   const pathText = await readCommandFile(ctx, step, files.path);
   const outputError = parseOutputFile(await readCommandFile(ctx, step, files.output));
   const env = parseEnvFile(envText);
-  const kept = carriedGithubEnv(env.env);
+  const kept = carriedGithubEnv(env.pairs);
   const errors = [env.error, outputError].filter((error) => error !== undefined);
   return {
     carried: {
