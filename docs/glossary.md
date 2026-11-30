@@ -81,9 +81,9 @@ The change that makes a repository's verdict a required check and moves its lane
 _Avoid_: Graduation, cutover
 
 **Comparison report**:
-What `hugi compare` prints: each lane status Hugi posted in a window, set beside the hosted result of the same lane at the same commit and classed as agreeing, disagreeing, differing in selection, or not comparable. It is evidence for a promotion, never a decision.
-_Avoid_: Scorecard, match rate
+What `hugi compare` prints: each lane status Hugi posted on the commits it finds in a window, set beside the hosted result of the same lane at the same commit and classed as agreeing, disagreeing, differing in selection, or not comparable. It is evidence for a promotion, never a decision.
+_Avoid_: Scorecard, match rate, shadow report
 
 **Not comparable**:
-The class of a comparison entry where one side has nothing to set beside the other: Hugi has no verdict, the lane is promoted or not declared, or the hosted job is unfinished, cannot be paired by its name, was cancelled, or ended with no pass or fail. Such an entry neither supports nor counts against a promotion.
+The class of a comparison entry where one side has nothing to set beside the other: Hugi has no verdict, the lane is promoted or not declared, or the hosted job cannot be paired by its name, is unfinished, has no run, was cancelled, or ended some other way. Such an entry neither supports nor counts against a promotion.
 _Avoid_: Skipped, ignored
