@@ -61,6 +61,14 @@ export const settle = async (): Promise<void> => {
   }
 };
 
+/** `settle` until `ready` holds: on a loaded host one `settle` may not reach the awaited event. */
+export async function settleUntil(ready: () => boolean, rounds = 200): Promise<void> {
+  for (let round = 0; round < rounds && !ready(); round += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- sequential by design
+    await settle();
+  }
+}
+
 /** Drive the fake clock forward until `work` settles, one `stepMs` at a time. */
 export async function advanceUntilSettled<T>(
   clock: FakeClock,
