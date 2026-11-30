@@ -289,6 +289,38 @@ test("a GITHUB_ENV write of NODE_OPTIONS is refused as on GitHub's runner, and t
   );
 });
 
+test("a GITHUB_ENV write of a refused name twice is logged twice, once per write, as on GitHub's runner", async () => {
+  // actions/runner FileCommandManager.cs, SetEnvFileCommand.ProcessCommand: `AddIssue` per pair.
+  const h = harness({ steps: { 1: { appendsEnv: 'NODE_OPTIONS=--a\nOK=1\nNODE_OPTIONS=--b\n' } } });
+  const result = await run(h, requestOf([runStep(1), runStep(2)]));
+  const log = readFileSync(result.steps[0]!.logFile!, 'utf8');
+  const message = "Error: Can't store NODE_OPTIONS output parameter using '$GITHUB_ENV' command.";
+  expect(log.split(message)).toHaveLength(3);
+  expect(h.tart.launcherFor(2)).toContain("'OK=1'");
+});
+
+test("a GITHUB_ENV line starting with = fails the step with the runner's error, and only the lines before it apply", async () => {
+  // Probed on GitHub's runner, 2026-11-30 (dbtlr/hugi actions run 46508331911).
+  const h = harness({ steps: { 1: { appendsEnv: 'A=1\n=foo\nB=2\n' } } });
+  const result = await run(h, requestOf([runStep(1, { continueOnError: true }), runStep(2)]));
+  expect(result.steps[0]).toMatchObject({
+    error:
+      "Unable to process file command 'env' successfully. Value cannot be null. (Parameter 'name')",
+    outcome: 'failure',
+  });
+  expect(h.tart.launcherFor(2)).toContain("'A=1'");
+  expect(h.tart.launcherFor(2)).not.toContain('B=2');
+  expect(h.tart.launcherFor(2)).not.toContain('=foo');
+});
+
+test("a GITHUB_ENV write of __proto__ reaches the next step's environment like any other name", async () => {
+  const h = harness({ steps: { 1: { appendsEnv: '__proto__=x\nA=1\n' } } });
+  const result = await run(h, requestOf([runStep(1), runStep(2)]));
+  expect(result).toMatchObject({ reason: 'passed', verdict: 'pass' });
+  expect(h.tart.launcherFor(2)).toContain("'__proto__=x'");
+  expect(h.tart.launcherFor(2)).toContain("'A=1'");
+});
+
 test("an invalid GITHUB_OUTPUT fails its step with GitHub's wording", async () => {
   const h = harness({
     steps: { 1: { appendsOutput: 'files=a\nb\n' }, 2: { appendsOutput: 'ok=1\n' } },
@@ -1341,4 +1373,18 @@ describe('tools from the mise config (ADR-0006)', () => {
     expect(result.reason).toBe('infrastructure');
     expect(h.tart.events).not.toContain('mise config listing');
   });
+});
+
+test("a whitespace-only GITHUB_PATH line is a directory on the next step's PATH, as on the runner", async () => {
+  const h = harness({ steps: { 1: { appendsPath: '   \n' } } });
+  await run(h, requestOf([runStep(1), runStep(2)]));
+  expect(h.tart.launcherFor(2)).toContain('export PATH="   :/fake/tools:/usr/bin"');
+});
+
+test('GITHUB_PATH additions over an empty PATH leave no empty entry, as the runner joins them', async () => {
+  // actions/runner PathUtil.PrependPath returns the added path alone when the current PATH is empty;
+  // a trailing ':' would put the working directory on PATH.
+  const h = harness({ steps: { 1: { appendsEnv: 'PATH=\n', appendsPath: '/one\n' } } });
+  await run(h, requestOf([runStep(1), runStep(2)]));
+  expect(h.tart.launcherFor(2)).toContain('export PATH="/one"');
 });

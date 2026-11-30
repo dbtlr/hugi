@@ -20,10 +20,10 @@ import {
   carriedGithubEnv,
   miseIsolation,
   parseExportedVariables,
-  parsePathFile,
   prependPaths,
+  writtenEnvironment,
 } from './guest-env';
-import type { Environment } from './guest-env';
+import type { Environment, EnvPair } from './guest-env';
 import { GUEST_RUNNER_PATHS, miseActionFiles } from './guest-paths';
 import type { MiseActionFiles } from './guest-paths';
 import { runHostStep } from './host-step';
@@ -74,17 +74,21 @@ export type MiseActionInput = {
 };
 
 /**
- * What the step wrote to `GITHUB_ENV` and `GITHUB_PATH`, in order, up to where it stopped. The run
- * returns the `GITHUB_ENV` part that later steps get, without what GitHub's runner refuses.
+ * What the step wrote to `GITHUB_ENV` and `GITHUB_PATH`, in order, up to where it stopped: one
+ * `env` pair per write, since the runner counts the refused ones per write.
  */
-export type MiseActionWrites = {
-  readonly env: Record<string, string>;
+type MiseActionWrites = {
+  readonly env: EnvPair[];
   /** Lines appended to `GITHUB_PATH`: the last one comes first on `PATH`. */
   readonly path: string[];
 };
 
 export type MiseActionRun = HostStepRun<undefined> & {
-  readonly writes: MiseActionWrites;
+  /**
+   * What later steps get: the `GITHUB_ENV` variables without what GitHub's runner refuses, and the
+   * `GITHUB_PATH` lines.
+   */
+  readonly writes: { readonly env: Environment; readonly path: readonly string[] };
   /** The step failed in a way GitHub's runner would not have. */
   readonly hugisOwn: boolean;
 };
@@ -138,7 +142,11 @@ const ISOLATION_VARIABLES = Object.keys(miseIsolation(''));
  * isolation that keeps every config outside the workspace from loading.
  */
 function scriptEnvironment(step: Step): Environment {
-  return { ...step.input.env, ...step.writes.env, ...miseIsolation(step.files.configDir) };
+  return {
+    ...step.input.env,
+    ...writtenEnvironment(step.writes.env),
+    ...miseIsolation(step.files.configDir),
+  };
 }
 
 /** Run one guest script of the step in `directory`; its exit code, unless the step was cut short. */
@@ -148,7 +156,9 @@ function runScript(
   directory: string,
   lines: readonly string[],
 ): Promise<number> {
-  const extraPath = prependPaths(step.input.extraPath, parsePathFile(step.writes.path.join('\n')));
+  // The toolkit's addPath puts each raw directory on the action's own PATH, the latest first; only
+  // the runner's read of GITHUB_PATH after the action splits and filters lines.
+  const extraPath = prependPaths(step.input.extraPath, step.writes.path.toReversed());
   return execScript(
     step,
     guestScript(
@@ -172,7 +182,7 @@ async function execScript(step: Step, script: string): Promise<number> {
 
 /** `core.exportVariable`: a variable for later steps and for the step's own later commands. */
 function exportVariable(step: Step, name: string, value: string, shown = true): void {
-  step.writes.env[name] = value;
+  step.writes.env.push([name, value]);
   if (shown) {
     step.tools.log.write(`Setting ${name}=${value}\n`);
   }
@@ -180,7 +190,7 @@ function exportVariable(step: Step, name: string, value: string, shown = true): 
 
 /** The action's `set`: export a default only when the step's environment leaves it unset or empty. */
 function exportDefault(step: Step, name: string, value: string): void {
-  if (!{ ...step.input.env, ...step.writes.env }[name]) {
+  if (!{ ...step.input.env, ...writtenEnvironment(step.writes.env) }[name]) {
     exportVariable(step, name, value);
   }
 }
@@ -518,10 +528,10 @@ async function exportEnvironment(step: Step): Promise<Verdict | undefined> {
   const read = parseExportedVariables(
     exportedVariables(await step.tools.readFile(step.files.environment)),
   );
-  for (const [name, value] of Object.entries(read.env)) {
+  for (const [name, value] of read.pairs) {
     exportVariable(step, name, value, false);
   }
-  const names = Object.keys(read.env);
+  const names = read.pairs.map(([name]) => name);
   step.tools.log.write(`Exported ${names.length === 0 ? 'no variables' : names.join(', ')}\n`);
   if (settings.exportPath) {
     // Added last-first, so mise's first entry comes first on PATH.
@@ -592,7 +602,7 @@ async function runAction(step: Step): Promise<Verdict> {
   const exported = settings.env ? await exportEnvironment(step) : undefined;
   return (
     exported ?? {
-      note: `wrote ${Object.keys(step.writes.env).length} variables to GITHUB_ENV and ${step.writes.path.length} directories to GITHUB_PATH`,
+      note: `wrote ${step.writes.env.length} variables to GITHUB_ENV and ${step.writes.path.length} directories to GITHUB_PATH`,
       ok: true,
     }
   );
@@ -607,7 +617,7 @@ export async function runMiseActionStep(
   input: MiseActionInput,
   limitMs: number,
 ): Promise<MiseActionRun> {
-  const writes: MiseActionWrites = { env: {}, path: [] };
+  const writes: MiseActionWrites = { env: [], path: [] };
   let own = false;
   let carried: Environment = {};
   const run = await runHostStep<undefined>(
@@ -641,5 +651,5 @@ export async function runMiseActionStep(
       }
     },
   );
-  return { ...run, hugisOwn: own, writes: { env: { ...carried }, path: writes.path } };
+  return { ...run, hugisOwn: own, writes: { env: carried, path: writes.path } };
 }

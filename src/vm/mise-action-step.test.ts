@@ -517,6 +517,13 @@ describe('a jdx/mise-action step (ADR-0007)', () => {
     );
   });
 
+  test('a __proto__ variable it exports reaches the later steps like any other', async () => {
+    const h = harness({ environment: '{"__proto__":"x","FOO":"bar"}' });
+    await h.run(requestOf());
+    expect(h.tart.launcherFor(3)).toContain("'__proto__=x'");
+    expect(h.tart.launcherFor(3)).toContain("'FOO=bar'");
+  });
+
   test('a step its if: skips changes nothing, and later steps keep ignoring the config', async () => {
     const h = harness();
     const result = await h.run(requestOf({ step: { when: 'failure' } }));
@@ -1141,3 +1148,12 @@ describe.skipIf(gap !== undefined)(
     });
   },
 );
+
+test('a shims directory holding a carriage return is one PATH entry while the action runs', async () => {
+  // The toolkit's addPath prepends the raw directory to the action's own PATH; only the runner's
+  // read of GITHUB_PATH after the action splits lines.
+  const dataDir = '/tmp/mise\rdata';
+  const h = harness({ probe: probe({ dataDir }) });
+  await h.run(requestOf({ step: { env: { MISE_DATA_DIR: dataDir } } }));
+  expect(h.script('prepare')).toContain(`export PATH="/wf/node:${dataDir}/shims:`);
+});

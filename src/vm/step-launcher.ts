@@ -83,7 +83,10 @@ export const BASE_PATH = [
  */
 export function guestPath(extraPath: readonly string[], replacement?: string): string {
   const base = replacement === undefined ? BASE_PATH : escapeForDoubleQuotes(replacement);
-  return [...extraPath.map(escapeForDoubleQuotes), base].join(':');
+  // As the runner's PathUtil.PrependPath: an empty base adds no empty entry, which would put the
+  // working directory on PATH.
+  const added = extraPath.map(escapeForDoubleQuotes);
+  return (base === '' ? added : [...added, base]).join(':');
 }
 
 /**
