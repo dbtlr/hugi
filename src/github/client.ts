@@ -317,13 +317,15 @@ class Endpoint {
 
   /** The permission the App needs for this endpoint, as GitHub's settings name it. */
   get #permission(): string {
-    if (this.#name.includes('/actions/')) {
+    // Only the path under `/repos/{owner}/{repo}` says what is read; a repository may be named `actions`.
+    const endpoint = this.#name.replace(/^GET \/repos\/[^/]+\/[^/?]+/u, '');
+    if (endpoint.startsWith('/actions/')) {
       return 'Actions: read';
     }
-    if (/\/pulls(?:[/?]|$)/u.test(this.#name)) {
+    if (/\/pulls(?:[/?]|$)/u.test(endpoint)) {
       return 'Pull requests: read';
     }
-    if (/\/status(?:es)?(?:[/?]|$)/u.test(this.#name)) {
+    if (/\/status(?:es)?(?:[/?]|$)/u.test(endpoint)) {
       return 'Commit statuses: read';
     }
     return 'Contents: read';
@@ -422,8 +424,11 @@ class Endpoint {
         ? timedOut()
         : this.fail(`Cannot reach GitHub's API for ${this.#name}: ${messageOf(error)}`);
     }
-    this.#reportRateLimit(response);
+    if (request.authorized) {
+      this.#reportRateLimit(response);
+    }
     if (request.absent?.includes(response.status)) {
+      void this.#discard(response);
       return null;
     }
     const redirected = request.manual && response.status >= 300 && response.status < 400;
@@ -431,6 +436,15 @@ class Endpoint {
       throw await this.#statusFailure(response);
     }
     return { response, timedOut: () => (signal.aborted ? timedOut() : undefined) };
+  }
+
+  /** Release a body that is not read; a failure to cancel it changes nothing. */
+  async #discard(response: Response): Promise<void> {
+    try {
+      await response.body?.cancel();
+    } catch {
+      // The body is not wanted either way.
+    }
   }
 
   /** Read one page at `url`; a timeout covers the answer and its body. */
@@ -460,6 +474,7 @@ class Endpoint {
     const tooLarge = () =>
       this.fail(`The answer for ${this.#name} is larger than 64 MiB; Hugi reads no further.`);
     if (!prefix && Number(response.headers.get('content-length')) > MAX_LOG_BYTES) {
+      void this.#discard(response);
       throw tooLarge();
     }
     const chunks: Uint8Array[] = [];
@@ -538,9 +553,14 @@ class Endpoint {
     if (status < 300) {
       return this.#boundedText(sent, true);
     }
+    void this.#discard(sent.response);
     const target = this.#redirectTarget(url, headers.get('location'));
-    const stored = await this.#send(target, { accept: '*/*', authorized: false });
-    return this.#boundedText(stored, true);
+    const stored = await this.#send(target, {
+      absent: [404, 410],
+      accept: '*/*',
+      authorized: false,
+    });
+    return stored === null ? null : this.#boundedText(stored, true);
   }
 
   /** Where a redirect leads, which must be https. */

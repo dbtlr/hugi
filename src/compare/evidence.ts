@@ -43,8 +43,11 @@ export function linkedPullRequest(
   const branches = runs.flatMap((run) => (run.headBranch === null ? [] : [run.headBranch]));
   const numbered = runs.flatMap((run) => run.pullRequestNumbers)[0];
   const byNumber = pulls.find((pull) => pull.number === numbered);
-  const byBranch = pulls.find((pull) => branches.includes(pull.headRef));
-  const pull = byNumber ?? byBranch ?? (pulls.length === 1 ? pulls[0] : undefined);
+  // A number a run names wins; the commit's records only add to it, and never replace it.
+  const byBranch =
+    numbered === undefined ? pulls.find((pull) => branches.includes(pull.headRef)) : undefined;
+  const sole = numbered === undefined && pulls.length === 1 ? pulls[0] : undefined;
+  const pull = byNumber ?? byBranch ?? sole;
   if (pull !== undefined) {
     return { baseRef: pull.baseRef, headRef: pull.headRef, number: pull.number };
   }

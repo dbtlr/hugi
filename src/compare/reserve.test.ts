@@ -52,6 +52,17 @@ async function stopped(promise: Promise<unknown>): Promise<ComparisonStoppedErro
   throw new Error('expected the budget to stop the request');
 }
 
+describe('a rate limit observation that has expired', () => {
+  test('is not enforced once its reset time has passed', async () => {
+    const { advance, beforeRequest, onRateLimit, resetIn } = budget();
+    await beforeRequest();
+    onRateLimit({ limit: 5000, remaining: 502, resetAt: resetIn(30_000) });
+    await stopped(beforeRequest());
+    advance(31_000);
+    await beforeRequest();
+  });
+});
+
 describe('the request budget', () => {
   test('lets requests through until GitHub reports what is left', async () => {
     const { beforeRequest } = budget();

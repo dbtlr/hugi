@@ -111,14 +111,37 @@ describe('the commits checked', () => {
         body: listing(2, [prRun(1, sha('c'))]),
         headers: { link: `<${page2}>; rel="next"` },
       },
-      [page2]: { body: listing(2, [prRun(1, sha('c'))]) },
+      [page2]: { body: listing(2, [prRun(1, sha('c')), prRun(2, sha('d'))]) },
     });
     const collected = await collectCommits(
       createGitHubReader({ fetch, token: async () => 't' }),
       'example/project',
       { since: SINCE, until: UNTIL },
     );
-    expect(collected.pullRequestRuns.map((run) => run.id)).toEqual([1]);
+    expect(collected.pullRequestRuns.map((run) => run.id)).toEqual([1, 2]);
+  });
+
+  test('a listing whose pages repeat one run and miss another is not accepted whole', async () => {
+    const second = new Date('2026-11-20T00:00:00Z');
+    const page2 = 'https://api.github.com/repositories/1/actions/runs?page=2';
+    const { fetch } = routedFetch({
+      ...base,
+      [runsUrl(second, second)]: {
+        body: listing(3, [prRun(11, sha('c')), prRun(12, sha('d'))]),
+        headers: { link: `<${page2}>; rel="next"` },
+      },
+      [page2]: { body: listing(3, [prRun(12, sha('d'))]) },
+    });
+    const reading = collectCommits(
+      createGitHubReader({ fetch, token: async () => 't' }),
+      'example/project',
+      { since: second, until: second },
+    );
+    const failure = await reading.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(ComparisonStoppedError);
   });
 
   test('a listing still truncated within one second stops the comparison', async () => {

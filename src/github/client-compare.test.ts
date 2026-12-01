@@ -357,6 +357,20 @@ describe('commit pull requests', () => {
   });
 });
 
+/** A body that records whether it was cancelled. */
+function cancellable() {
+  const state = { cancelled: false };
+  const body = new ReadableStream<Uint8Array>({
+    cancel() {
+      state.cancelled = true;
+    },
+    pull(controller) {
+      controller.enqueue(new TextEncoder().encode('x'));
+    },
+  });
+  return { body, state };
+}
+
 describe('job log', () => {
   const URL = `${API}/repos/${REPO}/actions/jobs/77/logs`;
 
@@ -383,6 +397,47 @@ describe('job log', () => {
   test.each([404, 410])('is null when GitHub answers %d', async (status) => {
     const { fetch } = serving({ [URL]: { body: '{"message":"Gone"}', status } });
     expect(await reader(fetch).jobLog(REPO, 77)).toBeNull();
+  });
+
+  test.each([404, 410])('is null when the redirect’s destination answers %d', async (status) => {
+    const { fetch } = serving({
+      [STORAGE]: { body: 'gone', status },
+      [URL]: { body: '', headers: { location: STORAGE }, status: 302 },
+    });
+    expect(await reader(fetch).jobLog(REPO, 77)).toBeNull();
+  });
+
+  test('a destination answering 500 is a failure', async () => {
+    const { fetch } = serving({
+      [STORAGE]: { body: 'broken', status: 500 },
+      [URL]: { body: '', headers: { location: STORAGE }, status: 302 },
+    });
+    expect((await failureOf(reader(fetch).jobLog(REPO, 77))).status).toBe(500);
+  });
+
+  test('cancels a body it does not read: over the cap by Content-Length', async () => {
+    const { body, state } = cancellable();
+    const fetch: Fetch = async () =>
+      new Response(body, { headers: { 'content-length': String(70 * 1024 * 1024) } });
+    await failureOf(reader(fetch).fileAt(REPO, 'a', SHA));
+    expect(state.cancelled).toBe(true);
+  });
+
+  test('cancels a body it does not read: an absent status', async () => {
+    const { body, state } = cancellable();
+    const fetch: Fetch = async () => new Response(body, { status: 404 });
+    expect(await reader(fetch).jobLog(REPO, 77)).toBeNull();
+    expect(state.cancelled).toBe(true);
+  });
+
+  test('cancels a body it does not read: the redirect', async () => {
+    const { body, state } = cancellable();
+    const fetch: Fetch = async (url) =>
+      url === STORAGE
+        ? new Response('log')
+        : new Response(body, { headers: { location: STORAGE }, status: 302 });
+    expect(await reader(fetch).jobLog(REPO, 77)).toBe('log');
+    expect(state.cancelled).toBe(true);
   });
 
   test('a redirect that does not lead to https is refused', async () => {
@@ -514,6 +569,20 @@ describe('a missing App permission', () => {
     expect(failure.message).toContain('Hugi GitHub App');
   });
 
+  test('names the endpoint by its path under the repository, not by the repository’s name', async () => {
+    const named = `${API}/repos/example/actions/contents/.github/hugi.yaml?ref=${SHA}`;
+    const { fetch } = serving({ [named]: REFUSED });
+    const failure = await failureOf(
+      reader(fetch).fileAt('example/actions', '.github/hugi.yaml', SHA),
+    );
+    expect(failure.missingPermission).toBe('Contents: read');
+    const runs = `${API}/repos/example/actions/actions/runs/1/jobs?filter=all&per_page=100`;
+    const real = await failureOf(
+      reader(serving({ [runs]: REFUSED }).fetch).runJobs('example/actions', 1),
+    );
+    expect(real.missingPermission).toBe('Actions: read');
+  });
+
   test('a 403 with another message names no permission', async () => {
     const { fetch } = serving({
       [`${API}/repos/${REPO}/actions/jobs/1/logs`]: {
@@ -529,6 +598,25 @@ describe('a missing App permission', () => {
 
 describe('the request hooks', () => {
   const REPO_URL = `${API}/repos/${REPO}`;
+
+  test('onRateLimit hears only requests sent with the installation token', async () => {
+    const limits: RateLimit[] = [];
+    const headers = {
+      'x-ratelimit-limit': '5000',
+      'x-ratelimit-remaining': '9',
+      'x-ratelimit-reset': '2000000000',
+    };
+    const { fetch } = serving({
+      [STORAGE]: { body: 'log', headers },
+      [`${API}/repos/${REPO}/actions/jobs/77/logs`]: {
+        body: '',
+        headers: { ...headers, location: STORAGE, 'x-ratelimit-remaining': '4000' },
+        status: 302,
+      },
+    });
+    await reader(fetch, { onRateLimit: (limit) => void limits.push(limit) }).jobLog(REPO, 77);
+    expect(limits.map((limit) => limit.remaining)).toEqual([4000]);
+  });
 
   test('beforeRequest runs before every request, each page included', async () => {
     const events: string[] = [];

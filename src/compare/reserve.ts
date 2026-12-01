@@ -105,6 +105,10 @@ export function createRequestBudget(options: RequestBudgetOptions): RequestBudge
   return {
     beforeRequest: async () => {
       await countIfDue();
+      // A window that has reset says nothing now; the next answer brings the current one's headers.
+      if (latest !== undefined && latest.resetAt.getTime() <= options.now().getTime()) {
+        latest = undefined;
+      }
       if (latest !== undefined && latest.remaining - 1 < reserve) {
         throw reserveReached(latest, reserve);
       }

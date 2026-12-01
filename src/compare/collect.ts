@@ -39,7 +39,8 @@ async function pullRequestRunsBetween(
     event: 'pull_request',
     firstPageOver: SERVED,
   });
-  if (listing.totalCount <= listing.runs.length) {
+  // Pages may repeat a run as the listing shifts, so only distinct runs count toward the total.
+  if (listing.totalCount <= new Set(listing.runs.map((run) => run.id)).size) {
     return [...listing.runs];
   }
   if (to - from < SECOND) {
