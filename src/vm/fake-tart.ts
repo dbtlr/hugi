@@ -43,6 +43,11 @@ export class FakeClock implements Clock {
     });
   }
 
+  /** The virtual times at which the sleeping timers are due. */
+  pendingTimerTimes(): number[] {
+    return this.timers.map((timer) => timer.at);
+  }
+
   advance(milliseconds: number): void {
     this.time += milliseconds;
     const due = this.timers.filter((timer) => timer.at <= this.time);
@@ -69,11 +74,15 @@ export async function settleUntil(ready: () => boolean, rounds = 200): Promise<v
   }
 }
 
-/** Drive the fake clock forward until `work` settles, one `stepMs` at a time. */
+/**
+ * Drive the fake clock forward until `work` settles, one `stepMs` at a time. Work still pending after
+ * `maxRounds` rounds is a hung test, so this throws, naming the timers the clock still holds.
+ */
 export async function advanceUntilSettled<T>(
   clock: FakeClock,
   work: Promise<T>,
   stepMs = 1000,
+  maxRounds = 100_000,
 ): Promise<T> {
   const progress = { done: false };
   const markDone = async (): Promise<void> => {
@@ -84,15 +93,17 @@ export async function advanceUntilSettled<T>(
     }
   };
   void markDone().catch(() => undefined);
-  for (let rounds = 0; rounds < 100_000; rounds += 1) {
+  for (let rounds = 0; rounds < maxRounds; rounds += 1) {
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
     await settle();
     if (progress.done) {
-      break;
+      return work;
     }
     clock.advance(stepMs);
   }
-  return work;
+  throw new Error(
+    `advanceUntilSettled: work still pending after ${maxRounds} rounds (virtual time ${clock.now()} ms); pending timers due at [${clock.pendingTimerTimes().join(', ')}] ms`,
+  );
 }
 
 /** What a scripted step does in the guest. */
@@ -342,6 +353,9 @@ export class FakeTart implements Tart {
 
   async exec(vm: string, argv: readonly string[], options: ExecOptions = {}): Promise<ExecResult> {
     this.execs.push({ argv, stdin: options.stdin });
+    if (options.signal?.aborted) {
+      return { exitCode: ABORTED_EXIT_CODE };
+    }
     if (!this.vmRunning || this.agentLost) {
       return { exitCode: AGENT_LOST_EXIT_CODE };
     }
@@ -375,8 +389,13 @@ export class FakeTart implements Tart {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the runner writes only these phases
       return this.miseAction(Number(action[1]), action[2] as MiseActionPhase, options);
     }
-    const index = Number(/^# hugi-step (\d+)/.exec(stdin)?.[1]);
-    return this.launch(index);
+    const header = /^# hugi-step (\d+)/.exec(stdin);
+    if (header === null) {
+      throw new Error(
+        `fake tart: unrecognised exec ${JSON.stringify(argv)}: its stdin has no "# hugi-step N" header`,
+      );
+    }
+    return this.launch(Number(header[1]));
   }
 
   private toolEnvironment(options: ExecOptions): ExecResult {

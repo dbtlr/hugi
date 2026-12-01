@@ -3,8 +3,10 @@ import { expect, test } from 'bun:test';
 import { advanceUntilSettled, FakeClock, FakeSpawn, FakeTart } from './fake-tart';
 import type { FakeCommand, FakeGuest } from './fake-tart';
 import { DEFAULT_TUNING } from './lifecycle';
+import type { VmProcess } from './tart';
 import { createTartCli } from './tart-cli';
-import { teardown, TEARDOWN_BUDGET_MS } from './teardown';
+import { TART_STOP_DEADLINE_MS } from './tart-process';
+import { DELETE_RESERVE_MS, teardown, TEARDOWN_BUDGET_MS } from './teardown';
 import type { TeardownTuning } from './teardown';
 
 const VM = 'hugi-run-t';
@@ -132,5 +134,99 @@ test('processes that cannot even be killed still leave teardown inside its budge
   });
   expect(outcome).toMatchObject({ kind: 'leaked', vm: VM });
   expect(deletesOf(fake).length).toBeGreaterThanOrEqual(1);
+  expect(elapsedMs).toBeLessThanOrEqual(TEARDOWN_BUDGET_MS);
+});
+
+/** What the VM process does in a teardown whose timing the tests read. */
+type VmBehavior = 'absent' | 'exits-on-kill' | 'never-exits';
+
+/** A VM process that ignores every kill, so teardown has to give up waiting on it. */
+const neverExits = (): VmProcess => ({
+  // oxlint-disable-next-line promise/avoid-new -- a promise that never settles
+  exited: new Promise<number>(() => undefined),
+  kill: () => undefined,
+  output: () => '',
+});
+
+/** Teardown on a fake clock that records the virtual time each `tart delete` starts at. */
+async function tearDownTimed(
+  guest: FakeGuest,
+  vmBehavior: VmBehavior,
+  tuning: Partial<TeardownTuning> = {},
+) {
+  const clock = new FakeClock();
+  const tart = new FakeTart(clock, guest);
+  const deleteStarts: number[] = [];
+  const delete_ = tart.delete.bind(tart);
+  tart.delete = (vm, options) => {
+    deleteStarts.push(clock.now());
+    return delete_(vm, options);
+  };
+  const vmProcess = {
+    absent: () => undefined,
+    'exits-on-kill': () => tart.run(VM, { readOnlyShares: [] }),
+    'never-exits': neverExits,
+  }[vmBehavior]();
+  const outcome = await advanceUntilSettled(
+    clock,
+    teardown({ clock, tart, warn: () => undefined }, { ...DEFAULT_TUNING, ...tuning }, VM, {
+      cloneStarted: true,
+      vmCloned: true,
+      vmProcess,
+    }),
+  );
+  return { deleteStarts, elapsedMs: clock.now(), outcome };
+}
+
+// The stop may use only the budget before the delete's reserve: this ends at 40s, however long
+// the stop and the grace would take on their own.
+const STOP_PHASE_END_MS = TEARDOWN_BUDGET_MS - DELETE_RESERVE_MS;
+
+/** The last wait of the stop phase resolves on the next clock step, so the delete starts within one. */
+const expectAtStopPhaseEnd = (startedAt: number | undefined): void => {
+  expect(startedAt).toBeGreaterThanOrEqual(STOP_PHASE_END_MS);
+  expect(startedAt).toBeLessThanOrEqual(STOP_PHASE_END_MS + 1000);
+};
+
+test('a late stop and a VM that never exits start the first delete at the reserve and stay in the budget', async () => {
+  // A grace longer than the whole budget leaves only the end of the stop phase to stop the wait.
+  const { deleteStarts, elapsedMs, outcome } = await tearDownTimed(
+    { steps: {}, wedged: { stop: true } },
+    'never-exits',
+    { stopGraceMs: 100_000 },
+  );
+  expect(outcome).toEqual({ kind: 'deleted' });
+  expect(deleteStarts).toHaveLength(1);
+  expectAtStopPhaseEnd(deleteStarts[0]);
+  expect(elapsedMs).toBeLessThanOrEqual(TEARDOWN_BUDGET_MS);
+});
+
+test('a prompt stop and a VM that never exits start the first delete at the reserve, not after the grace', async () => {
+  const { deleteStarts } = await tearDownTimed({ steps: {} }, 'never-exits', {
+    stopGraceMs: 100_000,
+  });
+  expect(deleteStarts).toHaveLength(1);
+  expectAtStopPhaseEnd(deleteStarts[0]);
+});
+
+test('a hung stop is cut off at the stop deadline, though the housekeeping limit is longer', async () => {
+  const { deleteStarts } = await tearDownTimed(
+    { steps: {}, wedged: { stop: true } },
+    'exits-on-kill',
+    { housekeepingMs: 30_000 },
+  );
+  expect(deleteStarts).toEqual([TART_STOP_DEADLINE_MS]);
+});
+
+test('delete attempts stop once too little of the budget is left, so a hung delete cannot overrun it', async () => {
+  const { deleteStarts, elapsedMs, outcome } = await tearDownTimed(
+    { steps: {}, wedged: { delete: Infinity } },
+    'absent',
+    { deleteAttempts: 5, deleteRetryMs: 10_000 },
+  );
+  expect(outcome).toMatchObject({ kind: 'leaked', vm: VM });
+  // Each attempt takes 20s and each retry wait 10s; the fourth would start with 10s of budget left,
+  // less than the escalation time and the shortest attempt.
+  expect(deleteStarts).toEqual([0, 30_000, 60_000]);
   expect(elapsedMs).toBeLessThanOrEqual(TEARDOWN_BUDGET_MS);
 });

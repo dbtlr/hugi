@@ -940,6 +940,28 @@ test('an interrupted run with a hung checkout and a hung stop still reaches dele
   expect(h.tart.events.slice(-2)).toEqual([`kill ${vmName}`, `delete ${vmName}`]);
 });
 
+test('an interrupt during a hung tart set reaches it as its signal, and the run ends interrupted promptly', async () => {
+  const h = harness();
+  let received: AbortSignal | undefined;
+  h.tart.setResources = async (_vm, _resources, options) => {
+    received = options?.signal;
+    await new Promise<void>((resolve) => {
+      options?.signal?.addEventListener('abort', () => resolve(), { once: true });
+    });
+    throw new Error('tart set was aborted');
+  };
+  const work = run(h, requestOf([runStep(1)]));
+  await settleUntil(() => received !== undefined);
+  expect(received?.aborted).toBe(false);
+  h.interrupt.abort();
+  const result = await work;
+  expect(received).toBe(h.deps.interrupt);
+  expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+  expect(h.clock.now()).toBeLessThanOrEqual(SHUTDOWN_BUDGET_MS);
+  expect(h.tart.events).not.toContain(`run ${vmName}`);
+  expect(h.tart.events.at(-1)).toBe(`delete ${vmName}`);
+});
+
 test('an interrupt during a hung tart clone deletes the VM within the shutdown budget', async () => {
   const clock = new FakeClock();
   const fake = new FakeSpawn(clock, (args) => (args[0] === 'clone' ? { hangs: true } : {}));
