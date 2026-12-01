@@ -7,7 +7,7 @@ import { json } from '@loomcli/plugins/format';
 import { helpCommand } from '@loomcli/plugins/help/extension';
 
 import { messageOf } from '../errors';
-import { readPullRequest } from '../github/pull-request';
+import { createGitHubReader } from '../github/client';
 import { openHostSource, openPullRequestSource } from '../source/host-source';
 import type { HostSourceOptions } from '../source/host-source';
 import {
@@ -211,7 +211,10 @@ export function runCommand(overrides: RunCommandOverrides = {}) {
         readPullRequest:
           overrides.readPullRequest ??
           ((repository, number) =>
-            readPullRequest(repository, number, (url, init) => fetch(url, init))),
+            createGitHubReader({ fetch: (url, init) => fetch(url, init) }).pullRequest(
+              repository,
+              number,
+            )),
         runInVm:
           overrides.runInVm ??
           ((vmRequest) =>

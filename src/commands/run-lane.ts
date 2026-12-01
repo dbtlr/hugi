@@ -5,7 +5,8 @@
  * of operations is testable without a VM or GitHub.
  */
 import { messageOf } from '../errors';
-import { pullRequestEvent, PullRequestReadError } from '../github/pull-request';
+import { GitHubReadError } from '../github/client';
+import { pullRequestEvent } from '../github/pull-request';
 import type { PullRequestFacts } from '../github/pull-request';
 import { JobSkippedError, LaneReadError, LaneSelectionError, readLane } from '../lane/reader';
 import type { EventContext, LaneRef, PushEvent, StepPlan } from '../lane/step-plan';
@@ -315,7 +316,7 @@ async function openPullRequest(request: PullRequestRunRequest, deps: RunLaneDeps
   try {
     facts = await deps.readPullRequest(request.repository.name, request.pullRequest);
   } catch (error) {
-    if (error instanceof PullRequestReadError) {
+    if (error instanceof GitHubReadError) {
       return { report: noVm('infrastructure', 'none', error.message) };
     }
     throw error;

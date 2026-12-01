@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { mockProcess } from '@loomcli/testing';
 
 import { createApp } from '../app';
-import { PullRequestReadError } from '../github/pull-request';
+import { GitHubReadError } from '../github/client';
 import type { PullRequestFacts } from '../github/pull-request';
 import {
   AmbiguousRefError,
@@ -411,6 +411,16 @@ async function hugiPull(
 
 const PULL_ARGS = ['run', 'example/project', 'pull/7', 'ci.yml:build', '--logs', LOGS];
 
+/** The error the GitHub reader throws when it cannot read pull request 7. */
+function readFailure(message: string, status: number): GitHubReadError {
+  return new GitHubReadError(
+    'example/project',
+    'GET /repos/example/project/pulls/7',
+    message,
+    status,
+  );
+}
+
 test('pull/<n> runs the pull request at its merge commit and reports the head', async () => {
   const { exitCode, requests, stdout } = await hugiPull([...PULL_ARGS, '--format', 'json']);
   expect(exitCode).toBe(0);
@@ -432,8 +442,11 @@ test('--event pull_request with pull/<n> is the same run', async () => {
 });
 
 test.each([
-  ['a missing pull request', new PullRequestReadError('pull request 7 does not exist')],
-  ['a rate-limited API', new PullRequestReadError("GitHub's anonymous rate limit is used up")],
+  [
+    'a missing pull request',
+    readFailure('it does not exist, or the repository is not public', 404),
+  ],
+  ['a rate-limited API', readFailure("GitHub's anonymous rate limit is used up", 429)],
 ])('%s has no verdict and exits 3', async (_name, error) => {
   const { exitCode, requests, stdout } = await hugiPull(PULL_ARGS, {
     read: async () => {

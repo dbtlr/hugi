@@ -36,6 +36,15 @@ function reader(fetch: Fetch, timeoutMs?: number) {
   });
 }
 
+/** A reader with no token, as `hugi run` reads public repositories. */
+function anonymousReader(fetch: Fetch, onRateLimit?: () => void) {
+  return createGitHubReader({
+    fetch,
+    timeoutMs: 50,
+    ...(onRateLimit === undefined ? {} : { onRateLimit }),
+  });
+}
+
 async function failureOf(promise: Promise<unknown>): Promise<GitHubReadError> {
   try {
     await promise;
@@ -201,6 +210,101 @@ describe('one pull request', () => {
     });
     const failure = await failureOf(reader(fetch).pullRequest(REPO, 45));
     expect(failure.message).toContain('describes pull request 44');
+  });
+});
+
+describe('an anonymous reader, with no token', () => {
+  const PULL = `${API}/repos/${REPO}/pulls/44`;
+  const endpoint = `GET /repos/${REPO}/pulls/44`;
+
+  async function failing(answer: Answer | Fetch) {
+    const fetch = typeof answer === 'function' ? answer : serving({ [PULL]: answer }).fetch;
+    return failureOf(anonymousReader(fetch).pullRequest(REPO, 44));
+  }
+
+  test('reads a pull request without an Authorization header', async () => {
+    const { calls, fetch } = serving({ [PULL]: { body: await recorded('pull-44') } });
+    expect(await anonymousReader(fetch).pullRequest(REPO, 44)).toMatchObject({ number: 44 });
+    expect(calls).toEqual([
+      {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'hugi',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+        url: PULL,
+      },
+    ]);
+  });
+
+  test('reports no rate limit, which is not the installation token’s', async () => {
+    const reported: unknown[] = [];
+    const { fetch } = serving({
+      [PULL]: {
+        body: await recorded('pull-44'),
+        headers: {
+          'x-ratelimit-limit': '60',
+          'x-ratelimit-remaining': '59',
+          'x-ratelimit-reset': '1800000000',
+        },
+      },
+    });
+    await anonymousReader(fetch, () => reported.push('called')).pullRequest(REPO, 44);
+    expect(reported).toEqual([]);
+  });
+
+  test('a 404 says the repository may not be public', async () => {
+    const failure = await failing({ body: '{"message":"Not Found"}', status: 404 });
+    expect(failure.message).toBe(
+      `GitHub's API answered 404 for ${endpoint}: it does not exist, or the repository is not public.`,
+    );
+    expect(failure.status).toBe(404);
+  });
+
+  test.each([
+    [429, {}],
+    [403, { 'x-ratelimit-remaining': '0' }],
+  ])('a used-up rate limit (%i), in the anonymous limit’s words', async (status, headers) => {
+    const failure = await failing({ body: '{}', headers, status });
+    expect(failure.message).toBe(
+      `GitHub's anonymous rate limit of 60 requests an hour is used up (status ${status}) at ${endpoint}; try again later.`,
+    );
+  });
+
+  test('a secondary rate limit, in the anonymous request’s words', async () => {
+    const failure = await failing({
+      body: '{}',
+      headers: { 'retry-after': '60', 'x-ratelimit-remaining': '42' },
+      status: 403,
+    });
+    expect(failure.message).toBe(
+      `GitHub's secondary rate limit refused Hugi's anonymous request (status 403, retry after 60 s) at ${endpoint}; try again later.`,
+    );
+  });
+
+  test('a 403 that names an integration is no App permission, since no App asked', async () => {
+    const failure = await failing({
+      body: '{"message":"Resource not accessible by integration"}',
+      headers: { 'x-ratelimit-remaining': '42' },
+      status: 403,
+    });
+    expect(failure.message).toBe(`GitHub's API answered 403 for ${endpoint}.`);
+    expect(failure.missingPermission).toBeUndefined();
+  });
+
+  test('an API that never answers times out', async () => {
+    const failure = await failing(async (_url, init) => {
+      await once(init.signal, 'abort');
+      throw init.signal.reason;
+    });
+    expect(failure.message).toBe(`GitHub's API did not answer within 0.05 s for ${endpoint}.`);
+  });
+
+  test('a body that is not the documented pull request is malformed', async () => {
+    const failure = await failing({ body: '{"number":44}' });
+    expect(failure.message).toBe(
+      `GitHub's answer for ${endpoint} is malformed: it has no head or base.`,
+    );
   });
 });
 

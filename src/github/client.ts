@@ -1,5 +1,6 @@
 /**
- * Reads what the poller needs from GitHub's REST API with an installation token: a repository's
+ * Reads what Hugi needs from GitHub's REST API, with an installation token or, for `hugi run`'s
+ * public repositories, anonymously: a repository's
  * default branch head with its message, its open pull requests, one pull request's merge facts,
  * and a commit's statuses, and, for `hugi compare`, a repository's commits, posted statuses, files
  * and hosted workflow runs, jobs and job logs. Every read is bounded by a time limit, and every failure is one
@@ -198,7 +199,8 @@ export type GitHubReader = {
 
 export type GitHubReaderOptions = {
   readonly fetch: Fetch;
-  readonly token: TokenProvider;
+  /** The installation token's provider; absent, every request is anonymous, on GitHub's anonymous limit. */
+  readonly token?: TokenProvider;
   /** How long each request may take, its body included. */
   readonly timeoutMs?: number;
   /** Awaited before every request this reader sends; a throw stops the request. */
@@ -259,7 +261,7 @@ type Page = { readonly body: unknown; readonly next?: string };
 /** How one request is sent. */
 type Request = {
   readonly accept: string;
-  /** Whether the installation token goes with it; only requests to api.github.com may. */
+  /** Whether the installation token, when the reader has one, goes with it; only requests to api.github.com may. */
   readonly authorized: boolean;
   /** Answer with a redirect instead of following it. */
   readonly manual?: boolean;
@@ -298,15 +300,20 @@ class Endpoint {
     return this.#options.timeoutMs ?? READ_TIMEOUT_MS;
   }
 
+  /** Whether requests go without a token, on GitHub's anonymous limit. */
+  get #anonymous(): boolean {
+    return this.#options.token === undefined;
+  }
+
   /** The provider's token, bounded by the same time limit as a request, so it cannot hold a poll. */
-  async #token(): Promise<string> {
+  async #token(provider: TokenProvider): Promise<string> {
     const timeoutMs = this.#timeoutMs;
     // Aborted once the race settles, so the timer stops; the race has already handled its rejection.
     const settled = new AbortController();
     let token: string | typeof EXPIRED;
     try {
       token = await Promise.race([
-        this.#options.token(),
+        provider(),
         sleep(timeoutMs, EXPIRED, { signal: settled.signal }),
       ]);
     } catch (error) {
@@ -347,29 +354,41 @@ class Endpoint {
   }
 
   /**
-   * The error for an answer that is not 2xx. A 403 or 429 is a rate limit when the token's
-   * requests are used up, or when GitHub's secondary rate limit, which applies while requests
-   * remain, asks the client to wait with `retry-after`. Any other 403 that says "Resource not
-   * accessible by integration" is a permission the App's installation lacks.
+   * The error for an answer that is not 2xx. A 403 or 429 is a rate limit when the requests are
+   * used up, or when GitHub's secondary rate limit, which applies while requests remain, asks the
+   * client to wait with `retry-after`. With a token, any other 403 that says "Resource not
+   * accessible by integration" is a permission the App's installation lacks. Without one, a 404
+   * may be a private repository, which an anonymous request cannot see.
    */
   async #statusFailure(response: Response): Promise<GitHubReadError> {
     const { status } = response;
+    const anonymous = this.#anonymous;
     const remaining = response.headers.get('x-ratelimit-remaining');
     const retryAfter = response.headers.get('retry-after');
     if ((status === 403 || status === 429) && retryAfter !== null && remaining !== '0') {
       const wait = /^\d+$/u.test(retryAfter) ? `, retry after ${retryAfter} s` : '';
       return this.fail(
-        `GitHub's secondary rate limit refused Hugi's GitHub installation token (status ${status}${wait}) at ${this.#name}; the repository is read again at a later poll.`,
+        anonymous
+          ? `GitHub's secondary rate limit refused Hugi's anonymous request (status ${status}${wait}) at ${this.#name}; try again later.`
+          : `GitHub's secondary rate limit refused Hugi's GitHub installation token (status ${status}${wait}) at ${this.#name}; the repository is read again at a later poll.`,
         status,
       );
     }
     if (status === 429 || (status === 403 && remaining === '0')) {
       return this.fail(
-        `The rate limit of Hugi's GitHub installation token is used up (status ${status}) at ${this.#name}; the repository is read again at a later poll.`,
+        anonymous
+          ? `GitHub's anonymous rate limit of 60 requests an hour is used up (status ${status}) at ${this.#name}; try again later.`
+          : `The rate limit of Hugi's GitHub installation token is used up (status ${status}) at ${this.#name}; the repository is read again at a later poll.`,
         status,
       );
     }
-    if (status === 403 && (await this.#refusedForPermission(response))) {
+    if (anonymous && status === 404) {
+      return this.fail(
+        `GitHub's API answered 404 for ${this.#name}: it does not exist, or the repository is not public.`,
+        status,
+      );
+    }
+    if (!anonymous && status === 403 && (await this.#refusedForPermission(response))) {
       const permission = this.#permission;
       return new GitHubReadError(
         this.#repository,
@@ -410,8 +429,15 @@ class Endpoint {
   async #send(url: string, request: Request): Promise<Sent | null>;
   async #send(url: string, request: Request): Promise<Sent | null> {
     await this.#options.beforeRequest?.();
+    const provider = request.authorized ? this.#options.token : undefined;
     const headers: Record<string, string> = request.authorized
-      ? { ...API_HEADERS, Accept: request.accept, Authorization: `Bearer ${await this.#token()}` }
+      ? {
+          ...API_HEADERS,
+          Accept: request.accept,
+          ...(provider === undefined
+            ? {}
+            : { Authorization: `Bearer ${await this.#token(provider)}` }),
+        }
       : { Accept: request.accept, 'User-Agent': API_HEADERS['User-Agent'] };
     const timeoutMs = this.#timeoutMs;
     const signal = AbortSignal.timeout(timeoutMs);
@@ -429,7 +455,8 @@ class Endpoint {
         ? timedOut()
         : this.fail(`Cannot reach GitHub's API for ${this.#name}: ${messageOf(error)}`);
     }
-    if (request.authorized) {
+    // Only the installation token's limit is reported; an anonymous request spends another.
+    if (provider !== undefined) {
       this.#reportRateLimit(response);
     }
     if (request.absent?.includes(response.status)) {
@@ -904,7 +931,10 @@ function runQueryString(query: WorkflowRunQuery): string {
   return parts.join('&');
 }
 
-/** A reader of GitHub's API that sends the provider's token with every request. */
+/**
+ * A reader of GitHub's API that sends the provider's token with every request to api.github.com,
+ * or, with no provider, reads anonymously.
+ */
 export function createGitHubReader(options: GitHubReaderOptions): GitHubReader & ComparisonReader {
   const at = (repository: string, path: string) => {
     const full = `/repos/${repository}${path}`;
