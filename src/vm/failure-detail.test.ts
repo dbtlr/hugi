@@ -32,8 +32,9 @@ test('a detail that does not name the failing step is the cause as it stands', (
   expect(failureCause('job timed out after 30 minutes', step)).toBe(
     'job timed out after 30 minutes',
   );
-  expect(failureCause('fetching the source timed out', step)).toBe('fetching the source timed out');
-  expect(failureCause('the VM did not boot', step)).toBe('the VM did not boot');
+  expect(failureCause(describeJobTimeout(30, { index: 3, name: 'Lint' }), step)).toBe(
+    'job timed out after 30 minutes during step 3 "Lint"',
+  );
   expect(failureCause('step 3 "Test" failed with exit code 3', step)).toBe(
     'step 3 "Test" failed with exit code 3',
   );
@@ -51,5 +52,12 @@ test('a job timeout in the failing step has the bare cause, without the step rep
   expect(failureCause(describeJobTimeout(30, step), step)).toBe('job timed out after 30 minutes');
   expect(failureCause(describeJobTimeout(30, { index: 3, name: 'Other' }), step)).toBe(
     'job timed out after 30 minutes during step 3 "Other"',
+  );
+});
+
+test('a job timeout in a step whose name spans lines still gives the bare cause', () => {
+  const multiline = { index: 2, name: 'Build\nand test\n' };
+  expect(failureCause(describeJobTimeout(30, multiline), multiline)).toBe(
+    'job timed out after 30 minutes',
   );
 });

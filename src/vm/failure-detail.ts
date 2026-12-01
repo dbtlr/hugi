@@ -37,13 +37,16 @@ export function describeFailure(result: FailedStep): string {
 /**
  * The cause in a detail that `describeFailure` wrote for `step`: `exit 3`, `timed out`, or the
  * error text. A job timeout that hit the failing step is `job timed out after N minutes`. Any
- * other detail, such as a job timeout that names no step or "fetching the source timed out", is
- * the cause as it stands.
+ * other detail, such as a job timeout that names no step or another one, is the cause as it
+ * stands.
  */
 export function failureCause(detail: string, step: StepRef): string {
-  const timeout = /^(job timed out after \d+ minutes) (during .+)$/u.exec(detail);
-  if (timeout && timeout[2] === `during ${namingStep(step).trimEnd()}`) {
-    return timeout[1] ?? detail;
+  const during = ` during ${namingStep(step).trimEnd()}`;
+  if (detail.endsWith(during)) {
+    const head = detail.slice(0, -during.length);
+    if (/^job timed out after \d+ minutes$/u.test(head)) {
+      return head;
+    }
   }
   const prefix = namingStep(step);
   if (!detail.startsWith(prefix)) {
