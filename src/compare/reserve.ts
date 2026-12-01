@@ -7,8 +7,9 @@ import type { RateLimit } from '../github/client';
 import { ComparisonStoppedError } from './errors';
 
 /**
- * What the reserve does not count: the service's runs' reads and status posts, roughly 100 an
- * hour, and growth, pull requests admitted between two counts or after the command ends.
+ * What the reserve does not count: the service's runs' reads and status posts, about 3 requests
+ * per run (13 runs, about 40 requests, in the busiest hour of the service's log so far; nothing
+ * bounds the hour), and growth, pull requests admitted between two counts or after the command ends.
  */
 export const RESERVE_MARGIN = 500;
 

@@ -13,6 +13,7 @@ import { hostedJobName } from '../lane/hosted-name';
 import type { HostedName } from '../lane/hosted-name';
 import type { EventContext } from '../lane/step-plan';
 import { earlyClass } from './classify';
+import { ComparisonStoppedError } from './errors';
 import type { Evidence, EntryEvent, HostedEvidence, LaneEntry, LaneEvidence } from './types';
 
 export type EvidenceContext = {
@@ -66,6 +67,11 @@ function once<Value>(): (key: string, make: () => Promise<Value>) => Promise<Val
   };
 }
 
+/** A run's workflow path without the `@<ref>` GitHub may append to it. */
+function workflowPathOf(path: string): string {
+  return path.replace(/@[^/]*$/u, '');
+}
+
 /** The lane the declaration names with the entry's status name, if any. */
 function declaredLane(declaration: Declaration, key: string): DeclaredLane | undefined {
   return declaration.kind === 'lanes'
@@ -114,7 +120,13 @@ export function createEvidenceReader(context: EvidenceContext) {
         headSha: commit,
         ...(push ? { branch: context.defaultBranch } : {}),
       });
-      return listing.runs.filter(
+      const listed = [...new Map(listing.runs.map((run) => [run.id, run])).values()];
+      if (listing.totalCount > listed.length) {
+        throw new ComparisonStoppedError(
+          `GitHub lists ${listing.totalCount} ${event} runs of ${repository} at ${commit} but serves only ${listed.length}: it lists more runs than it serves, so the commit's runs cannot be read whole.`,
+        );
+      }
+      return listed.filter(
         (run) =>
           run.headSha === commit &&
           run.event === event &&
@@ -125,7 +137,9 @@ export function createEvidenceReader(context: EvidenceContext) {
   /** The commit's hosted runs of the workflow for the event, and all their jobs. */
   const hostedAt = (commit: string, workflow: string, event: EntryEvent) =>
     hostedRuns(`${commit}\0${workflow}\0${event}`, async () => {
-      const runs = (await runsAt(commit, event)).filter((run) => run.path === workflow);
+      const runs = (await runsAt(commit, event)).filter(
+        (run) => workflowPathOf(run.path) === workflow,
+      );
       const jobs = [];
       for (const run of runs) {
         // oxlint-disable-next-line no-await-in-loop -- one request at a time keeps the reserve exact
