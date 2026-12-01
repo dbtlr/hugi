@@ -137,8 +137,8 @@ export function createEvidenceReader(context: EvidenceContext) {
   /** The commit's hosted runs of the workflow for the event, and all their jobs. */
   const hostedAt = (commit: string, workflow: string, event: EntryEvent) =>
     hostedRuns(`${commit}\0${workflow}\0${event}`, async () => {
-      const runs = (await runsAt(commit, event)).filter(
-        (run) => isWorkflowPath(run.path, workflow),
+      const runs = (await runsAt(commit, event)).filter((run) =>
+        isWorkflowPath(run.path, workflow),
       );
       const jobs = [];
       for (const run of runs) {
