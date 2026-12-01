@@ -260,7 +260,7 @@ describe('workflow runs', () => {
     expect(totalCount).toBe(2);
   });
 
-  test('a workflow file, event, window and branch become query parameters', async () => {
+  test('an event, window, head and branch become query parameters', async () => {
     const { calls, fetch } = serving({});
     await failureOf(
       reader(fetch).workflowRuns(REPO, {
@@ -270,11 +270,11 @@ describe('workflow runs', () => {
           to: new Date('2026-11-08T00:00:00Z'),
         },
         event: 'push',
-        workflowFile: 'ci.yml',
+        headSha: 'abc',
       }),
     );
     expect(calls[0]!.url).toBe(
-      `${API}/repos/${REPO}/actions/workflows/ci.yml/runs?event=push&created=2026-11-01T00%3A00%3A00Z..2026-11-08T00%3A00%3A00Z&branch=main&per_page=100`,
+      `${API}/repos/${REPO}/actions/runs?event=push&created=2026-11-01T00%3A00%3A00Z..2026-11-08T00%3A00%3A00Z&head_sha=abc&branch=main&per_page=100`,
     );
   });
 
@@ -406,26 +406,62 @@ describe('job log', () => {
     expect((await failureOf(reader(fetch).jobLog(REPO, 77))).status).toBe(403);
   });
 
-  test('a log over the size cap is read up to the cap', async () => {
-    const MIB = 1024 * 1024;
-    const start = '2026-11-23T12:18:22Z checkout abc\n';
+  const MIB = 1024 * 1024;
+  const START = '2026-11-23T12:18:22Z checkout abc\n';
+
+  /** A log body that sends `START`, then 1 MiB chunks until it has sent `chunks` in all. */
+  function logBody(chunks: number) {
     const chunk = new TextEncoder().encode('x'.repeat(MIB));
-    let sent = 0;
+    const stream = { sent: 0 };
     const body = new ReadableStream<Uint8Array>({
       pull(controller) {
-        controller.enqueue(sent === 0 ? new TextEncoder().encode(start) : chunk);
-        sent += 1;
-        if (sent > 70) {
+        controller.enqueue(stream.sent === 0 ? new TextEncoder().encode(START) : chunk);
+        stream.sent += 1;
+        if (stream.sent === chunks) {
           controller.close();
         }
       },
     });
+    return { body, stream };
+  }
+
+  test('a log over the size cap is read up to the cap', async () => {
+    const { body, stream } = logBody(71);
     const fetch: Fetch = async () =>
       new Response(body, { headers: { 'content-length': String(70 * MIB) } });
     const log = await reader(fetch).jobLog(REPO, 77);
     expect(log?.length).toBe(64 * MIB);
-    expect(log?.startsWith(start)).toBe(true);
-    expect(sent).toBeLessThan(70);
+    expect(log?.startsWith(START)).toBe(true);
+    expect(stream.sent).toBeLessThan(70);
+  });
+
+  test('a stored log over the size cap is read up to the cap', async () => {
+    const { body, stream } = logBody(71);
+    const fetch: Fetch = async (url) =>
+      url === STORAGE
+        ? new Response(body, { headers: { 'content-length': String(70 * MIB) } })
+        : new Response('', { headers: { location: STORAGE }, status: 302 });
+    const log = await reader(fetch).jobLog(REPO, 77);
+    expect(log?.length).toBe(64 * MIB);
+    expect(log?.startsWith(START)).toBe(true);
+    expect(stream.sent).toBeLessThan(70);
+  });
+
+  test('a log that reaches the cap exactly is read without waiting for more', async () => {
+    const chunk = new TextEncoder().encode('x'.repeat(MIB));
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent === 64) {
+          return Promise.withResolvers<void>().promise;
+        }
+        controller.enqueue(chunk);
+        sent += 1;
+        return undefined;
+      },
+    });
+    const log = await reader(async () => new Response(body)).jobLog(REPO, 77);
+    expect(log?.length).toBe(64 * MIB);
   });
 
   test('another answer over the size cap fails', async () => {

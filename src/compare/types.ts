@@ -66,7 +66,10 @@ export type Evidence = {
   readonly merge?: { readonly sha: string | null };
   /** A pull request's commit: the pull requests GitHub lists for it. */
   readonly pulls?: readonly CommitPullRequest[];
-  /** A pull request's commit: the hosted `pull_request` runs whose head is the commit. */
+  /**
+   * A pull request's commit: the hosted `pull_request` runs of every workflow whose head is the
+   * commit, the window's at first and, once the commit's runs are listed, theirs too.
+   */
   readonly pullRequestRuns?: readonly WorkflowRun[];
   /** The commit the lane's files were read at. */
   readonly filesAt?: string;

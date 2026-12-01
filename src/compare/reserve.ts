@@ -6,7 +6,10 @@
 import type { RateLimit } from '../github/client';
 import { ComparisonStoppedError } from './errors';
 
-/** The only cover for growth: pull requests admitted between two counts, or after the command ends. */
+/**
+ * What the reserve does not count: the service's runs' reads and status posts, roughly 100 an
+ * hour, and growth, pull requests admitted between two counts or after the command ends.
+ */
 export const RESERVE_MARGIN = 500;
 
 /**

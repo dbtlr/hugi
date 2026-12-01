@@ -21,8 +21,7 @@ function notComparable(
 
 /**
  * Whether more than one pull request ran at the commit: among the commit's pull requests, more
- * than one has as its head branch the head branch of a hosted `pull_request` run at the commit,
- * one of the window's or one of the lane's workflow when those are read.
+ * than one has as its head branch the head branch of a hosted `pull_request` run at the commit.
  */
 export function sharesHead(
   pulls: readonly CommitPullRequest[],
@@ -39,7 +38,7 @@ export function sharesHead(
  * `undefined`. The reader calls it after each stage, so it reads no further than it must.
  */
 export function earlyClass(evidence: Evidence): Classification | undefined {
-  const { entry, hosted, lane, merge, pullRequestRuns, pulls } = evidence;
+  const { entry, lane, merge, pullRequestRuns, pulls } = evidence;
   if (entry.verdict === 'none') {
     return notComparable('hugi_no_verdict');
   }
@@ -50,7 +49,7 @@ export function earlyClass(evidence: Evidence): Classification | undefined {
     entry.event === 'pull_request' &&
     pulls !== undefined &&
     pullRequestRuns !== undefined &&
-    sharesHead(pulls, [...pullRequestRuns, ...(hosted?.runs ?? [])])
+    sharesHead(pulls, pullRequestRuns)
   ) {
     return notComparable('shared_head');
   }

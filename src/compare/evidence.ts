@@ -1,8 +1,8 @@
 /**
  * Reads the evidence for each entry from GitHub (README, "Pairing a lane with its hosted job"),
  * stage by stage in the order the class rules use it, stopping once an early rule decides. Each
- * commit, file, merge, pull-request list and hosted-run listing is read once and shared by every
- * entry that needs it.
+ * commit, file, merge, pull-request list, listing of a commit's runs for an event and run's jobs
+ * is read once and shared by every entry that needs it.
  */
 import { readDeclaration } from '../declaration/read';
 import type { Declaration, DeclaredLane } from '../declaration/read';
@@ -66,11 +66,6 @@ function once<Value>(): (key: string, make: () => Promise<Value>) => Promise<Val
   };
 }
 
-/** The workflow file's name, which GitHub's per-workflow run listing takes. */
-function workflowFileName(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1);
-}
-
 /** The lane the declaration names with the entry's status name, if any. */
 function declaredLane(declaration: Declaration, key: string): DeclaredLane | undefined {
   return declaration.kind === 'lanes'
@@ -101,6 +96,7 @@ export function createEvidenceReader(context: EvidenceContext) {
   const pullLists = once<CommitPullRequest[]>();
   const files = once<string | null>();
   const declarations = once<Declaration>();
+  const commitRuns = once<WorkflowRun[]>();
   const hostedRuns = once<HostedEvidence>();
 
   const fileAt = (sha: string, path: string) =>
@@ -109,23 +105,27 @@ export function createEvidenceReader(context: EvidenceContext) {
   const declarationAt = (sha: string) =>
     declarations(sha, () => readDeclaration((path) => fileAt(sha, path)));
 
-  /** The hosted runs of the workflow for the event whose head is the commit, and all their jobs. */
-  const hostedAt = (commit: string, workflow: string, event: EntryEvent) =>
-    hostedRuns(`${commit}\0${workflow}\0${event}`, async () => {
+  /** The hosted runs of every workflow for the event whose head is the commit, listed once. */
+  const runsAt = (commit: string, event: EntryEvent) =>
+    commitRuns(`${commit}\0${event}`, async () => {
       const push = event === 'push';
       const listing = await reader.workflowRuns(repository, {
         event,
         headSha: commit,
-        workflowFile: workflowFileName(workflow),
         ...(push ? { branch: context.defaultBranch } : {}),
       });
-      const runs = listing.runs.filter(
+      return listing.runs.filter(
         (run) =>
-          run.path === workflow &&
           run.headSha === commit &&
           run.event === event &&
           (!push || run.headBranch === context.defaultBranch),
       );
+    });
+
+  /** The commit's hosted runs of the workflow for the event, and all their jobs. */
+  const hostedAt = (commit: string, workflow: string, event: EntryEvent) =>
+    hostedRuns(`${commit}\0${workflow}\0${event}`, async () => {
+      const runs = (await runsAt(commit, event)).filter((run) => run.path === workflow);
       const jobs = [];
       for (const run of runs) {
         // oxlint-disable-next-line no-await-in-loop -- one request at a time keeps the reserve exact
@@ -166,7 +166,10 @@ export function createEvidenceReader(context: EvidenceContext) {
     };
   };
 
-  /** The pull-request stages: the merge commit Hugi tested, then the commit's pull requests. */
+  /**
+   * The pull-request stages: the merge commit Hugi tested, then the commit's pull requests and its
+   * `pull_request` runs of every workflow, which decide a shared head before any file or job is read.
+   */
   const pullRequestStages = async (evidence: Evidence): Promise<Evidence> => {
     const { entry } = evidence;
     const prefix = entry.mergePrefix ?? '';
@@ -177,7 +180,13 @@ export function createEvidenceReader(context: EvidenceContext) {
     const pulls = await pullLists(entry.commit, () =>
       reader.commitPullRequests(repository, entry.commit),
     );
-    return { ...evidence, merge, pulls };
+    const windowRuns = evidence.pullRequestRuns ?? [];
+    const listed = await runsAt(entry.commit, 'pull_request');
+    const pullRequestRuns = [
+      ...windowRuns,
+      ...listed.filter((run) => !windowRuns.some((known) => known.id === run.id)),
+    ];
+    return { ...evidence, merge, pullRequestRuns, pulls };
   };
 
   return async (entry: LaneEntry): Promise<Evidence> => {

@@ -87,7 +87,7 @@ export async function pushDisagreementRoutes(): Promise<Routes> {
     [`${API}/commits/${PUSH}/statuses?per_page=100`]: {
       body: await sourceFile('github/fixtures/commit-statuses.json'),
     },
-    [`${API}/actions/workflows/ci.yml/runs?event=push&head_sha=${PUSH}&branch=main&per_page=100`]: {
+    [`${API}/actions/runs?event=push&head_sha=${PUSH}&branch=main&per_page=100`]: {
       body: await sourceFile('github/fixtures/workflow-runs.json'),
     },
     [`${API}/actions/runs/45173024921/jobs?filter=all&per_page=100`]: {

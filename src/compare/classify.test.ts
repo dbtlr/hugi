@@ -284,13 +284,12 @@ describe('the hosted result', () => {
     expect(found.class).toBe('hugi_fails');
   });
 
-  test('a head shared with a pull request whose run predates the window is a shared head', () => {
+  test('a head shared with a pull request whose run is of any workflow is a shared head', () => {
     const found = classify(
       evidence({
         entry: PR,
-        pullRequestRuns: [prRun('feat')],
+        pullRequestRuns: [prRun('feat'), { ...prRun('other'), path: '.github/workflows/lint.yml' }],
         pulls: [pull(1, 'feat'), pull(2, 'other')],
-        runs: [prRun('other'), prRun('feat')],
       }),
     );
     expect(found.reason).toBe('shared_head');

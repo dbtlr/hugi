@@ -70,7 +70,7 @@ describe('a push the two sides disagree on', () => {
     ['of another workflow', { path: '.github/workflows/other.yml' }],
   ])('a run %s is not the lane’s, and its jobs are not read', async (_name, change) => {
     const routes = await pushDisagreementRoutes();
-    const listing = `${API}/actions/workflows/ci.yml/runs?event=push&head_sha=${PUSH}&branch=main&per_page=100`;
+    const listing = `${API}/actions/runs?event=push&head_sha=${PUSH}&branch=main&per_page=100`;
     const body = JSON.parse(routes[listing]!.body);
     const [run] = body.workflow_runs;
     body.workflow_runs.push({ ...run, ...change, id: 999 });
@@ -81,6 +81,9 @@ describe('a push the two sides disagree on', () => {
   });
 });
 
+/** The listing of the pull request's head commit's `pull_request` runs, of every workflow. */
+const COMMIT_RUNS = `${API}/actions/runs?event=pull_request&head_sha=${HEAD}&per_page=100`;
+
 /** The routes of the pull request's head commit, its hosted run answering with `jobs`. */
 async function pullRequestRoutes(jobs: string): Promise<Routes> {
   return {
@@ -88,12 +91,29 @@ async function pullRequestRoutes(jobs: string): Promise<Routes> {
     [`${API}/commits/${HEAD}/statuses?per_page=100`]: { body: await fixture('pr-statuses.json') },
     [`${API}/commits/5c9bf39725ce`]: { body: JSON.stringify({ sha: MERGE }) },
     [`${API}/commits/${HEAD}/pulls?per_page=100`]: { body: await fixture('pr-pulls.json') },
-    [`${API}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${HEAD}&per_page=100`]: {
-      body: await fixture('pr-runs.json'),
-    },
+    [COMMIT_RUNS]: { body: await fixture('pr-runs.json') },
     [`${API}/actions/runs/45204134690/jobs?filter=all&per_page=100`]: { body: jobs },
     [`${API}/actions/jobs/${PR_JOB}/logs`]: { body: await fixture('checkout-merge.log') },
   };
+}
+
+/** The routes with another open pull request on the commit, `other`, and an older run of another workflow from it. */
+async function sharedHeadRoutes(): Promise<Routes> {
+  const routes = await pullRequestRoutes(await fixture('pr-jobs.json'));
+  const pulls = JSON.parse(routes[`${API}/commits/${HEAD}/pulls?per_page=100`]!.body);
+  pulls.push({ ...pulls[0], head: { ref: 'other' }, number: 496 });
+  routes[`${API}/commits/${HEAD}/pulls?per_page=100`] = { body: JSON.stringify(pulls) };
+  const listing = JSON.parse(routes[COMMIT_RUNS]!.body);
+  const [run] = listing.workflow_runs;
+  listing.workflow_runs.push({
+    ...run,
+    created_at: '2026-11-01T00:00:00Z',
+    head_branch: 'other',
+    id: 999,
+    path: '.github/workflows/lint.yml',
+  });
+  routes[COMMIT_RUNS] = { body: JSON.stringify({ ...listing, total_count: 2 }) };
+  return routes;
 }
 
 describe('a pull request', () => {
@@ -126,6 +146,21 @@ describe('a pull request', () => {
     const [entry] = (await report).entries;
     expect(entry?.reason).toBe('tested_merge_gone');
     expect(calls.some((url) => url.includes('/contents/'))).toBe(false);
+  });
+
+  test('an older run of another workflow from another pull request is a shared head, read without jobs', async () => {
+    const { calls, report } = compare(await sharedHeadRoutes());
+    const [entry] = (await report).entries;
+    expect(entry?.reason).toBe('shared_head');
+    expect(calls.some((url) => url.includes('/jobs'))).toBe(false);
+    expect(calls.some((url) => url.includes('/contents/'))).toBe(false);
+  });
+
+  test('an undeclared lane at a shared head is a shared head', async () => {
+    const routes = await sharedHeadRoutes();
+    delete routes[`${API}/contents/.github/hugi.yaml?ref=${MERGE}`];
+    const [entry] = (await compare(routes).report).entries;
+    expect(entry?.reason).toBe('shared_head');
   });
 
   test.each<[string, NotComparableReason]>([

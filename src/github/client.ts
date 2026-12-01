@@ -122,8 +122,6 @@ export type WorkflowJob = {
 
 /** What `workflowRuns` lists: every field is optional, and each one narrows the listing. */
 export type WorkflowRunQuery = {
-  /** A workflow file name such as `ci.yml`; absent lists the runs of every workflow. */
-  readonly workflowFile?: string;
   readonly event?: string;
   /** Runs created from `from` to `to`, both inclusive. */
   readonly created?: { readonly from: Date; readonly to: Date };
@@ -467,17 +465,17 @@ class Endpoint {
     const chunks: Uint8Array[] = [];
     let size = 0;
     try {
+      // Leaving the loop early cancels the rest of the stream.
       for await (const chunk of response.body ?? []) {
         const room = MAX_LOG_BYTES - size;
         size += chunk.byteLength;
-        if (size > MAX_LOG_BYTES) {
-          if (!prefix) {
-            throw tooLarge();
-          }
-          chunks.push(chunk.subarray(0, room));
+        if (size > MAX_LOG_BYTES && !prefix) {
+          throw tooLarge();
+        }
+        chunks.push(chunk.subarray(0, room));
+        if (prefix && size >= MAX_LOG_BYTES) {
           break;
         }
-        chunks.push(chunk);
       }
     } catch (error) {
       if (error instanceof GitHubReadError) {
@@ -966,11 +964,7 @@ export function createGitHubReader(options: GitHubReaderOptions): GitHubReader &
       );
     },
     workflowRuns: async (repository, query) => {
-      const scope =
-        query.workflowFile === undefined
-          ? '/actions/runs'
-          : `/actions/workflows/${encodeURIComponent(query.workflowFile)}/runs`;
-      const { endpoint, url } = at(repository, scope);
+      const { endpoint, url } = at(repository, '/actions/runs');
       let totalCount: number | undefined;
       const over = query.firstPageOver;
       const runs = await endpoint.readAll(
