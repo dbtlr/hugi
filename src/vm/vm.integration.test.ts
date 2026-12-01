@@ -6,10 +6,11 @@
  * the sweep case, the only other one that clones that image.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 import { processHandle } from '@loomcli/core';
 import type { Host } from '@loomcli/core';
@@ -38,16 +39,48 @@ const SLOT_POLL_MS = 60_000;
 /** Each test may wait the whole slot wait, then run its VM. */
 const TEST_TIMEOUT_MS = SLOT_WAIT_MS + 20 * 60_000;
 
+const execFileAsync = promisify(execFile);
+const TART_LIST_TIMEOUT_MS = 60_000;
+
+/**
+ * The environment fixture git runs with: no inherited GIT_* variable (GIT_DIR, GIT_INDEX_FILE and
+ * the like would redirect it), a fixed identity, and no global or system config.
+ */
+function fixtureGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith('GIT_')) {
+      env[key] = value;
+    }
+  }
+  return {
+    ...env,
+    GIT_AUTHOR_EMAIL: 't@example.com',
+    GIT_AUTHOR_NAME: 't',
+    GIT_COMMITTER_EMAIL: 't@example.com',
+    GIT_COMMITTER_NAME: 't',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+  };
+}
+
+/** Runs git in the fixture, never signing commits whatever the developer's config says. */
 const git = (cwd: string, ...args: string[]): string =>
-  execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: fixtureGitEnv(),
+  }).trim();
 
 type ListedVm = { readonly name: string; readonly running: boolean };
 
-/** `tart list` as data, read from its JSON output. */
-function listVms(): ListedVm[] {
-  const rows: unknown = JSON.parse(
-    execFileSync('tart', ['list', '--format', 'json'], { encoding: 'utf8' }),
-  );
+/** `tart list` as data, read from its JSON output; a hung `tart` fails after a deadline. */
+async function listVms(): Promise<ListedVm[]> {
+  const { stdout } = await execFileAsync('tart', ['list', '--format', 'json'], {
+    encoding: 'utf8',
+    timeout: TART_LIST_TIMEOUT_MS,
+  });
+  const rows: unknown = JSON.parse(stdout);
   if (!Array.isArray(rows)) {
     throw new Error('tart list did not print a JSON array');
   }
@@ -57,30 +90,44 @@ function listVms(): ListedVm[] {
   }));
 }
 
-function hugiVmsRunning(): string[] {
-  return listVms()
+async function hugiVmsRunning(): Promise<string[]> {
+  return (await listVms())
     .filter((vm) => vm.running && vm.name.startsWith('hugi-'))
     .map((vm) => vm.name);
+}
+
+/** Fails, naming them, when a VM of the prefix is left over from an earlier run. */
+async function assertNoLeftoverVms(prefix: string): Promise<void> {
+  const leftover = (await listVms())
+    .filter((vm) => vm.name.startsWith(prefix))
+    .map((vm) => vm.name);
+  if (leftover.length > 0) {
+    throw new Error(`leftover ${prefix}* VMs; delete them first: ${leftover.join(', ')}`);
+  }
 }
 
 /**
  * macOS allows two macOS guests at once. Each test runs one VM and has none
  * running between tests, so wait while any other Hugi VM (an image build,
- * another run) holds a slot.
+ * another run) holds a slot. Then require that no VM of the prefix the test will name its own
+ * under is left over, so the test's own "leaves no VM" checks mean something.
  */
-async function waitForFreeSlot(): Promise<void> {
+async function waitForFreeSlot(vmPrefix = VM_NAME_PREFIX): Promise<void> {
   const until = Date.now() + SLOT_WAIT_MS;
-  while (hugiVmsRunning().length > 0) {
+  // oxlint-disable-next-line no-await-in-loop -- sequential by design
+  while ((await hugiVmsRunning()).length > 0) {
     if (Date.now() > until) {
       throw new Error('gave up waiting for another hugi VM to stop');
     }
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
     await new Promise((resolve) => setTimeout(resolve, SLOT_POLL_MS));
   }
+  await assertNoLeftoverVms(vmPrefix);
 }
 
 /** Whether the VM a test's run used still exists. */
-const vmRemains = (name: string): boolean => listVms().some((vm) => vm.name === name);
+const vmRemains = async (name: string): Promise<boolean> =>
+  (await listVms()).some((vm) => vm.name === name);
 
 const handle = processHandle();
 const spawn: Host['spawn'] = (command, args, options) =>
@@ -137,9 +184,23 @@ const checkout = (index: number): ActionStep => ({
 const logOf = (req: RunRequest, file: string): string =>
   readFileSync(join(req.logDir, file), 'utf8');
 
+/**
+ * Shell that scans the guest for `pattern` with pgrep and tells the three outcomes apart: status 0
+ * runs `onMatch`, status 1 runs `onNone`, and any other status (a scan error) fails the step
+ * after printing the status and what pgrep wrote.
+ */
+const pgrepScript = (pattern: string, onMatch: string, onNone: string): string =>
+  [
+    `found=$(pgrep -f '${pattern}' 2>&1)`,
+    'status=$?',
+    `if [ "$status" -eq 0 ]; then ${onMatch}`,
+    `elif [ "$status" -eq 1 ]; then ${onNone}`,
+    'else echo "pgrep scan failed with status $status: $found"; exit 2; fi',
+  ].join('\n');
+
 /** An `always` step that fails when any process from the marked command survives. */
 const noSurvivor = (index: number, marker: string): RunStep =>
-  step(index, `if pgrep -f '${marker}'; then echo SURVIVOR; exit 1; fi\necho no survivor`, {
+  step(index, pgrepScript(marker, 'echo "SURVIVOR: $found"; exit 1', 'echo no survivor'), {
     when: 'always',
   });
 
@@ -152,21 +213,10 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
   beforeAll(async () => {
     scratch = mkdtempSync(join(tmpdir(), 'hugi-vm-it-'));
     repo = join(scratch, 'repo');
-    execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+    git(scratch, 'init', '-q', '-b', 'main', repo);
     writeFileSync(join(repo, 'hello.txt'), 'hello from the repo\n');
     git(repo, 'add', '.');
-    const commit = (message: string): string =>
-      git(
-        repo,
-        '-c',
-        'user.name=t',
-        '-c',
-        'user.email=t@example.com',
-        'commit',
-        '-q',
-        '-m',
-        message,
-      );
+    const commit = (message: string): string => git(repo, 'commit', '-q', '-m', message);
     commit('init');
     // History and a tag the checkout must leave behind, as actions/checkout's defaults do.
     git(repo, 'tag', 'v0.1.0');
@@ -188,8 +238,11 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
     snapshot = await source.guestSource();
   });
   afterAll(async () => {
-    await snapshot.release();
-    rmSync(scratch, { force: true, recursive: true });
+    try {
+      await snapshot.release();
+    } finally {
+      rmSync(scratch, { force: true, recursive: true });
+    }
   });
 
   const request = (
@@ -248,7 +301,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       expect(second).toContain('no secret');
       expect(readdirSync(req.logDir)).toContain('00-checkout.log');
       expect(result.timings.cloneSeconds).toBeGreaterThan(0);
-      expect(vmRemains(deps.vm)).toBe(false);
+      expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );
@@ -272,7 +325,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       const result = await runInVm(req, deps);
       expect(result).toMatchObject({ reason: 'passed', verdict: 'pass' });
       expect(readFileSync(join(req.logDir, '03-step-3.log'), 'utf8')).toContain('odd-keys-ok');
-      expect(vmRemains(deps.vm)).toBe(false);
+      expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );
@@ -286,7 +339,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       const result = await runInVm(req, deps);
       expect(result).toMatchObject({ reason: 'step-failed', verdict: 'fail' });
       expect(result.steps.map((s) => s.outcome)).toEqual(['failure', 'skipped']);
-      expect(vmRemains(deps.vm)).toBe(false);
+      expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );
@@ -301,7 +354,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       expect(result).toMatchObject({ reason: 'step-failed', verdict: 'fail' });
       expect(result.steps.map((s) => s.outcome)).toEqual(['failure', 'skipped']);
       expect(result.steps[0]!.exitCode).toBe(7);
-      expect(vmRemains(deps.vm)).toBe(false);
+      expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );
@@ -312,7 +365,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       await waitForFreeSlot();
       const req = request('background', [
         step(1, 'sleep 6001 &\necho started', { shell: 'default' }),
-        step(2, 'pgrep -f "sleep 6001" > /dev/null && echo child still running'),
+        step(2, pgrepScript('sleep 6001', 'echo child still running', 'echo child gone; exit 1')),
       ]);
       const deps = realDeps();
       const result = await runInVm(req, deps);
@@ -320,7 +373,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       expect(result.steps[0]!.seconds).toBeLessThan(30);
       expect(logOf(req, '01-step-1.log')).toContain('started');
       expect(logOf(req, '02-step-2.log')).toContain('child still running');
-      expect(vmRemains(deps.vm)).toBe(false);
+      expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );
@@ -338,7 +391,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       expect(result).toMatchObject({ reason: 'step-failed', verdict: 'fail' });
       expect(result.steps.map((s) => s.outcome)).toEqual(['timeout', 'success']);
       expect(logOf(req, '02-step-2.log')).toContain('no survivor');
-      expect(vmRemains(deps.vm)).toBe(false);
+      expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );
@@ -358,7 +411,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
       expect(result.steps.map((s) => s.outcome)).toEqual(['timeout', 'skipped']);
       expect(logOf(req, '01-step-1.log')).toContain('working');
-      expect(vmRemains(deps.vm)).toBe(false);
+      expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );
@@ -431,7 +484,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
       expect(result.steps.map((s) => s.outcome)).toEqual(['timeout']);
       expect(seen).toEqual({ afterCutShort: 'pgrep=1', whileRunning: '6007 6008 6009 pgrep=0' });
-      expect(vmRemains(deps.vm)).toBe(false);
+      expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );
@@ -457,7 +510,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
       expect(result.steps[0]!.outcome).toBe('failure');
       expect(logOf(req, '01-step-1.log')).toContain('waiting');
-      expect(vmRemains(deps.vm)).toBe(false);
+      expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );
@@ -471,19 +524,20 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       const runVm = `${VM_NAME_PREFIX}${suffix}`;
       // The sweep deletes every VM under its prefix, so refuse to run beside one that is not ours.
       assertVmPrefix(SWEEP_TEST_PREFIX);
-      const foreign = listVms().filter((vm) => vm.name.startsWith(SWEEP_TEST_PREFIX));
+      const foreign = (await listVms()).filter((vm) => vm.name.startsWith(SWEEP_TEST_PREFIX));
       expect(foreign.map((vm) => vm.name)).toEqual([]);
       try {
         await tart.clone(GOLDEN_IMAGE, sweptVm);
         await tart.clone(GOLDEN_IMAGE, runVm);
         const result = await sweepVms(tart, SWEEP_TEST_PREFIX);
         expect(result).toEqual({ deleted: [sweptVm], failed: [] });
-        expect(vmRemains(sweptVm)).toBe(false);
-        expect(vmRemains(runVm)).toBe(true);
+        expect(await vmRemains(sweptVm)).toBe(false);
+        expect(await vmRemains(runVm)).toBe(true);
         expect(await tart.list()).toContain('hugi-golden');
       } finally {
         for (const vm of [sweptVm, runVm]) {
-          if (vmRemains(vm)) {
+          // oxlint-disable-next-line no-await-in-loop -- cleanup, one at a time
+          if (await vmRemains(vm)) {
             // oxlint-disable-next-line no-await-in-loop -- cleanup, one at a time
             await tart.delete(vm);
           }
@@ -496,7 +550,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
   test(
     'a service run aborted mid-step resolves interrupted, leaves no VM, and reports how long it took',
     async () => {
-      await waitForFreeSlot();
+      await waitForFreeSlot(SERVICE_VM_PREFIX);
       const req = request('service-shutdown', [step(1, 'echo waiting\nsleep 6006')]);
       const interrupt = new AbortController();
       const deps = realDeps(interrupt.signal, SERVICE_VM_PREFIX);
@@ -554,7 +608,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       expect(abort.at).toBeGreaterThan(0);
       expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
       expect(deps.vm.startsWith(SERVICE_VM_PREFIX)).toBe(true);
-      expect(vmRemains(deps.vm)).toBe(false);
+      expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );
@@ -567,7 +621,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
     git(repo, 'checkout', '-q', '-B', branch, sha);
     writeFileSync(join(repo, 'mise.toml'), toml);
     git(repo, 'add', 'mise.toml');
-    git(repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', branch);
+    git(repo, 'commit', '-q', '-m', branch);
     const head = git(repo, 'rev-parse', 'HEAD');
     const source = await openHostSource({ kind: 'local', path: repo }, head, {
       cacheDir: join(scratch, 'cache'),
@@ -609,7 +663,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
         expect(report).toContain('toolchain=1.95.0');
         expect(report).toContain('rustc 1.95.0');
         expect(report).not.toContain('RUSTUP_TOOLCHAIN');
-        expect(vmRemains(deps.vm)).toBe(false);
+        expect(await vmRemains(deps.vm)).toBe(false);
       } finally {
         await config.snapshot.release();
       }
@@ -649,7 +703,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
         expect(report).toContain('toolchain=1.97.1');
         expect(report).toContain('rustc 1.97.1');
         expect(report).toMatch(/"RUSTUP_TOOLCHAIN": ?"1\.97\.1"/);
-        expect(vmRemains(deps.vm)).toBe(false);
+        expect(await vmRemains(deps.vm)).toBe(false);
       } finally {
         await config.snapshot.release();
       }
@@ -683,7 +737,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       const path = /PATH=(.*)/.exec(logOf(req, '02-step-2.log'))?.[1] ?? '';
       expect(path).toStartWith('/opt/added:/Users/admin/.local/share/mise/installs/');
       expect(path).not.toContain('/mise/shims');
-      expect(vmRemains(deps.vm)).toBe(false);
+      expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );
