@@ -191,8 +191,9 @@ const logOf = (req: RunRequest, file: string): string =>
  */
 const pgrepScript = (pattern: string, onMatch: string, onNone: string): string =>
   [
-    `found=$(pgrep -f '${pattern}' 2>&1)`,
-    'status=$?',
+    // The step's shell runs with -e, so the status is caught on the same line instead of exiting.
+    'status=0',
+    `found=$(pgrep -f '${pattern}' 2>&1) || status=$?`,
     `if [ "$status" -eq 0 ]; then ${onMatch}`,
     `elif [ "$status" -eq 1 ]; then ${onNone}`,
     'else echo "pgrep scan failed with status $status: $found"; exit 2; fi',
