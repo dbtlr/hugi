@@ -267,6 +267,15 @@ export type MatrixEntries =
   | { readonly matrix: Record<string, string> }
   | { readonly problem: MatrixEntryProblem };
 
+/** Split `key=value` at the first equals sign; undefined when the key is empty or there is no equals. */
+export function splitKeyValue(entry: string): readonly [key: string, value: string] | undefined {
+  const equals = entry.indexOf('=');
+  if (equals <= 0) {
+    return undefined;
+  }
+  return [entry.slice(0, equals), entry.slice(equals + 1)];
+}
+
 /**
  * Parse `key=value` entries, split at the first equals sign. Values stay strings; the lane reader
  * compares them as GitHub does. The map has no prototype, so no key reaches `Object.prototype`.
@@ -274,18 +283,18 @@ export type MatrixEntries =
 export function readMatrixEntries(written: readonly string[]): MatrixEntries {
   const matrix = emptyMap<string>();
   for (const entry of written) {
-    const equals = entry.indexOf('=');
-    if (equals <= 0) {
+    const pair = splitKeyValue(entry);
+    if (pair === undefined) {
       return { problem: { entry, kind: 'not-key-value' } };
     }
-    const key = entry.slice(0, equals);
+    const [key, value] = pair;
     if (isPrototypeKey(key)) {
       return { problem: { entry, key, kind: 'reserved-key' } };
     }
     if (Object.hasOwn(matrix, key)) {
       return { problem: { key, kind: 'repeated-key' } };
     }
-    matrix[key] = entry.slice(equals + 1);
+    matrix[key] = value;
   }
   return { matrix };
 }

@@ -1,7 +1,7 @@
 /** Parsing of `hugi run`'s lane, `--matrix`, and `--needs` arguments into the lane reader's inputs. */
 import { UsageError } from '@loomcli/core';
 
-import { readMatrixEntries } from '../lane/matrix';
+import { readMatrixEntries, splitKeyValue } from '../lane/matrix';
 import type { MatrixEntryProblem } from '../lane/matrix';
 import { emptyMap, isPrototypeKey, workflowPath } from '../lane/names';
 import type { EventContext, LaneRef } from '../lane/step-plan';
@@ -48,11 +48,11 @@ export function parseLaneArgument(text: string): Pick<LaneRef, 'job' | 'workflow
 
 /** Split `key=value` at the first equals sign; both sides must be non-empty. */
 function parsePair(entry: string, flag: string): [string, string] {
-  const equals = entry.indexOf('=');
-  if (equals <= 0) {
+  const pair = splitKeyValue(entry);
+  if (pair === undefined) {
     throw new RunUsageError(`${flag} "${entry}" is not key=value.`);
   }
-  return [entry.slice(0, equals), entry.slice(equals + 1)];
+  return [pair[0], pair[1]];
 }
 
 function refusePrototypeKey(key: string, flag: string, entry: string): void {
