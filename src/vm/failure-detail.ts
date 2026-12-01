@@ -7,8 +7,23 @@ import type { StepResult } from './run-request';
 
 type FailedStep = Pick<StepResult, 'error' | 'exitCode' | 'index' | 'name' | 'outcome'>;
 
-const namingStep = (step: { readonly index: number; readonly name: string }): string =>
-  `step ${step.index} "${step.name}" `;
+type StepRef = { readonly index: number; readonly name: string };
+
+const namingStep = (step: StepRef): string => `step ${step.index} "${step.name}" `;
+
+/** `interrupted during step 2 "Test"`. */
+export const describeInterrupt = (step: StepRef): string =>
+  `interrupted during ${namingStep(step).trimEnd()}`;
+
+/** `job timed out after 30 minutes`, plus ` during step 2 "Test"` when a step was running. */
+export function describeJobTimeout(minutes: number, step?: StepRef): string {
+  const base = `job timed out after ${minutes} minutes`;
+  return step ? `${base} during ${namingStep(step).trimEnd()}` : base;
+}
+
+/** The infrastructure failure of a step that never finished: `<error> (during step 2 "Test")`. */
+export const describeVmLoss = (step: StepRef, error: string | undefined): string =>
+  `${error ?? 'the VM was lost'} (during ${namingStep(step).trimEnd()})`;
 
 /** `step 2 "Test" failed with exit code 3`, `… timed out`, or `… failed: <error>`. */
 export function describeFailure(result: FailedStep): string {
@@ -21,13 +36,15 @@ export function describeFailure(result: FailedStep): string {
 
 /**
  * The cause in a detail that `describeFailure` wrote for `step`: `exit 3`, `timed out`, or the
- * error text. Any other detail, such as "interrupted during step 2" or a boot failure, is the
- * cause as it stands.
+ * error text. A job timeout that hit the failing step is `job timed out after N minutes`. Any
+ * other detail, such as a job timeout that names no step or "fetching the source timed out", is
+ * the cause as it stands.
  */
-export function failureCause(
-  detail: string,
-  step: { readonly index: number; readonly name: string },
-): string {
+export function failureCause(detail: string, step: StepRef): string {
+  const timeout = /^(job timed out after \d+ minutes) (during .+)$/u.exec(detail);
+  if (timeout && timeout[2] === `during ${namingStep(step).trimEnd()}`) {
+    return timeout[1] ?? detail;
+  }
   const prefix = namingStep(step);
   if (!detail.startsWith(prefix)) {
     return detail;

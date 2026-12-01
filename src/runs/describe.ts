@@ -16,9 +16,10 @@ export function failingStep(record: FinishedRecord): RecordedStep | undefined {
 
 /**
  * The lane status a run's record stands for: its state, its cause and failing step when it
- * failed (the bare cause, as the description already names the step), and its run id, so the description leads to `hugi logs <id>`. A running run is pending.
- * A run with no verdict posts no status, so it has none. The status reporter is the only place
- * that turns a `LaneStatus` into a description.
+ * failed, and its run id, so the description leads to `hugi logs <id>`. The cause is bare, since
+ * the description already names the step. A running run is pending. A run with no verdict posts
+ * no status, so it has none. The status reporter is the only place that turns a `LaneStatus` into
+ * a description.
  */
 export function laneStatusOf(record: RunRecord): LaneStatus | undefined {
   if (record.state === 'running') {

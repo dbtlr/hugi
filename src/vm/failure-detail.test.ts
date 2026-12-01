@@ -1,6 +1,12 @@
 import { expect, test } from 'bun:test';
 
-import { describeFailure, failureCause } from './failure-detail';
+import {
+  describeFailure,
+  describeInterrupt,
+  describeJobTimeout,
+  describeVmLoss,
+  failureCause,
+} from './failure-detail';
 
 const step = { index: 2, name: 'Test' };
 
@@ -23,9 +29,27 @@ test('the bare cause comes back from the detail of the step it names', () => {
 });
 
 test('a detail that does not name the failing step is the cause as it stands', () => {
-  expect(failureCause('interrupted during step 2', step)).toBe('interrupted during step 2');
+  expect(failureCause('job timed out after 30 minutes', step)).toBe(
+    'job timed out after 30 minutes',
+  );
+  expect(failureCause('fetching the source timed out', step)).toBe('fetching the source timed out');
   expect(failureCause('the VM did not boot', step)).toBe('the VM did not boot');
   expect(failureCause('step 3 "Test" failed with exit code 3', step)).toBe(
     'step 3 "Test" failed with exit code 3',
+  );
+});
+
+test('a stop detail names the step it hit, in the wording the run record keeps', () => {
+  expect(describeInterrupt(step)).toBe('interrupted during step 2 "Test"');
+  expect(describeJobTimeout(30, step)).toBe('job timed out after 30 minutes during step 2 "Test"');
+  expect(describeJobTimeout(30)).toBe('job timed out after 30 minutes');
+  expect(describeVmLoss(step, undefined)).toBe('the VM was lost (during step 2 "Test")');
+  expect(describeVmLoss(step, 'ssh died')).toBe('ssh died (during step 2 "Test")');
+});
+
+test('a job timeout in the failing step has the bare cause, without the step repeated', () => {
+  expect(failureCause(describeJobTimeout(30, step), step)).toBe('job timed out after 30 minutes');
+  expect(failureCause(describeJobTimeout(30, { index: 3, name: 'Other' }), step)).toBe(
+    'job timed out after 30 minutes during step 3 "Other"',
   );
 });

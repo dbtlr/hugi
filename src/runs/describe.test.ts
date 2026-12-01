@@ -88,7 +88,10 @@ test("a failing step's detail gives the README's description form, not a repeat 
   expect(descriptionOf(failedTest('step 2 "Test" failed: no such file'))).toBe(
     `Failed at Test: no such file [run ${RUN_ID}]`,
   );
-  expect(descriptionOf(failedTest('interrupted during step 2'))).toBe(
-    `Failed at Test: interrupted during step 2 [run ${RUN_ID}]`,
-  );
+  expect(
+    descriptionOf(
+      failedTest('job timed out after 30 minutes during step 2 "Test"'),
+      'c'.repeat(40),
+    ),
+  ).toBe(`Failed at Test: job timed out after 30 minutes [run ${RUN_ID}] (merge cccccccccccc)`);
 });

@@ -26,7 +26,12 @@ import type { ActionStep, PlanStep, RunStep, StepWhen } from '../lane/step-plan'
 import type { MiseActionResolution } from '../toolchain/types';
 import { buildWorkspaceScript, checkoutStepIndex } from './checkout';
 import { withDeadline } from './deadline';
-import { describeFailure } from './failure-detail';
+import {
+  describeFailure,
+  describeInterrupt,
+  describeJobTimeout,
+  describeVmLoss,
+} from './failure-detail';
 import {
   carriedGithubEnv,
   githubEnvironment,
@@ -515,17 +520,16 @@ function stopFor(
   end: Exclude<StepEnd, 'exited' | 'step-timeout'>,
   result: StepResult,
 ): Required<PlanOutcome> {
-  const during = `during step ${result.index} "${result.name}"`;
   if (end === 'interrupted') {
-    return { detail: `interrupted ${during}`, reason: 'interrupted' };
+    return { detail: describeInterrupt(result), reason: 'interrupted' };
   }
   if (end === 'job-timeout') {
     return {
-      detail: `job timed out after ${ctx.request.plan.timeoutMinutes} minutes ${during}`,
+      detail: describeJobTimeout(ctx.request.plan.timeoutMinutes, result),
       reason: 'timeout',
     };
   }
-  return { detail: `${result.error ?? 'the VM was lost'} (${during})`, reason: 'infrastructure' };
+  return { detail: describeVmLoss(result, result.error), reason: 'infrastructure' };
 }
 
 function hostContext(ctx: StepRunContext): HostStepContext {
@@ -753,7 +757,7 @@ export async function runSteps(ctx: StepRunContext, results: StepResult[]): Prom
     }
     if (remainingMs <= 0) {
       walk.stop = {
-        detail: `job timed out after ${ctx.request.plan.timeoutMinutes} minutes`,
+        detail: describeJobTimeout(ctx.request.plan.timeoutMinutes),
         reason: 'timeout',
       };
       results.push(skipped(step));
