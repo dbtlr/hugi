@@ -36,4 +36,24 @@ describe('the pull request a run links to', () => {
       number: 42,
     });
   });
+
+  test('has no number when the run names none and two pull requests share its head branch', () => {
+    const pulls = [
+      { baseRef: 'main', headRef: 'feature', number: 41, state: 'open' },
+      { baseRef: 'release', headRef: 'feature', number: 42, state: 'open' },
+    ];
+    expect(linkedPullRequest(pulls, [run({})])).toEqual({ headRef: 'feature' });
+  });
+
+  test('is the one pull request whose head branch the run’s is', () => {
+    const pulls = [
+      { baseRef: 'main', headRef: 'other', number: 41, state: 'open' },
+      { baseRef: 'main', headRef: 'feature', number: 42, state: 'open' },
+    ];
+    expect(linkedPullRequest(pulls, [run({})])).toEqual({
+      baseRef: 'main',
+      headRef: 'feature',
+      number: 42,
+    });
+  });
 });

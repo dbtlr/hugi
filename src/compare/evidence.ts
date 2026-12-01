@@ -33,7 +33,7 @@ export type LinkedPullRequest = {
 
 /**
  * The pull request a pull-request entry's runs or commit link to: the number a run carries, else
- * the commit's pull request whose head branch a run's head branch is (or its only one), else just
+ * the one pull request of the commit whose head branch a run's head branch is (or its only one), else just
  * a run's head branch.
  */
 export function linkedPullRequest(
@@ -44,8 +44,9 @@ export function linkedPullRequest(
   const numbered = runs.flatMap((run) => run.pullRequestNumbers)[0];
   const byNumber = pulls.find((pull) => pull.number === numbered);
   // A number a run names wins; the commit's records only add to it, and never replace it.
-  const byBranch =
-    numbered === undefined ? pulls.find((pull) => branches.includes(pull.headRef)) : undefined;
+  // A head branch that two pull requests share names neither, so only a single match counts.
+  const sameBranch = pulls.filter((pull) => branches.includes(pull.headRef));
+  const byBranch = numbered === undefined && sameBranch.length === 1 ? sameBranch[0] : undefined;
   const sole = numbered === undefined && pulls.length === 1 ? pulls[0] : undefined;
   const pull = byNumber ?? byBranch ?? sole;
   if (pull !== undefined) {
