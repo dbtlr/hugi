@@ -7,7 +7,8 @@ import { json } from '@loomcli/plugins/format';
 import { helpCommand } from '@loomcli/plugins/help/extension';
 
 import { messageOf } from '../errors';
-import { readPullRequest } from '../github/pull-request';
+import { createGitHubReader } from '../github/client';
+import type { Fetch } from '../github/pull-request';
 import { openHostSource, openPullRequestSource } from '../source/host-source';
 import type { HostSourceOptions } from '../source/host-source';
 import {
@@ -120,7 +121,8 @@ const textView: View<LaneReport> = { render: renderReport };
 export type RunCommandOverrides = {
   readonly runInVm?: RunLaneDeps['runInVm'];
   readonly openSource?: RunLaneDeps['openSource'];
-  readonly readPullRequest?: RunLaneDeps['readPullRequest'];
+  /** How the GitHub reader calls GitHub's API; production uses the runtime's `fetch`. */
+  readonly fetch?: Fetch;
   readonly openPullRequestSource?: RunLaneDeps['openPullRequestSource'];
 };
 
@@ -208,10 +210,10 @@ export function runCommand(overrides: RunCommandOverrides = {}) {
           ((spec, facts) => openPullRequestSource(spec, facts, sourceOptions)),
         openSource:
           overrides.openSource ?? ((spec, commit) => openHostSource(spec, commit, sourceOptions)),
-        readPullRequest:
-          overrides.readPullRequest ??
-          ((repository, number) =>
-            readPullRequest(repository, number, (url, init) => fetch(url, init))),
+        readPullRequest: (repository, number) =>
+          createGitHubReader({
+            fetch: overrides.fetch ?? ((url, init) => fetch(url, init)),
+          }).pullRequest(repository, number),
         runInVm:
           overrides.runInVm ??
           ((vmRequest) =>

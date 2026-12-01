@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { processHandle } from '@loomcli/core';
 
 import { messageOf } from '../errors';
-import { PullRequestReadError } from '../github/pull-request';
+import { GitHubReadError } from '../github/client';
 import type { PullRequestFacts } from '../github/pull-request';
 import type { GuestSource, HostSource } from '../source/host-source';
 import {
@@ -747,7 +747,12 @@ describe('a pull request runs at its merge commit', () => {
     const report = await runLane(pullRequest, {
       ...deps,
       readPullRequest: async () => {
-        throw new PullRequestReadError("GitHub's anonymous rate limit is used up.");
+        throw new GitHubReadError(
+          'example/project',
+          'GET /repos/example/project/pulls/7',
+          "GitHub's anonymous rate limit of 60 requests an hour is used up (status 429) at GET /repos/example/project/pulls/7; try again later.",
+          429,
+        );
       },
     });
     expect(report).toMatchObject({ reason: 'infrastructure', verdict: 'none' });

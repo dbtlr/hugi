@@ -6,8 +6,7 @@ import { join } from 'node:path';
 import { mockProcess } from '@loomcli/testing';
 
 import { createApp } from '../app';
-import { PullRequestReadError } from '../github/pull-request';
-import type { PullRequestFacts } from '../github/pull-request';
+import type { Fetch } from '../github/pull-request';
 import {
   AmbiguousRefError,
   NoCurrentMergeError,
@@ -373,40 +372,56 @@ test('an empty --ref-name is a usage error and never runs the VM', async () => {
 
 const HEAD_SHA = 'c'.repeat(40);
 
-const PULL_REQUEST: PullRequestFacts = {
-  baseRef: 'main',
-  headRef: 'feature',
-  headSha: HEAD_SHA,
-  mergeCommitSha: SHA,
+/** GitHub's answer for pull request 7, as its single-pull-request endpoint writes it. */
+const PULL_REQUEST = {
+  base: { ref: 'main' },
+  head: { ref: 'feature', sha: HEAD_SHA },
+  merge_commit_sha: SHA,
   mergeable: true,
   number: 7,
   state: 'open',
 };
 
-/** Runs `hugi run` with a pull request reader and merge opener in place of GitHub. */
+/** One answer from GitHub's API. */
+type Answer = { readonly status: number; readonly body: unknown };
+
+/** Runs `hugi run` with GitHub's API answering `answer` and a merge opener in place of git. */
 async function hugiPull(
   argv: string[],
   pull: {
-    readonly read?: () => Promise<PullRequestFacts>;
+    readonly answer?: Answer;
     readonly open?: () => Promise<HostSource>;
   } = {},
 ) {
   const requests: RunRequest[] = [];
   const opened: string[] = [];
+  const github: { url: string; headers: Readonly<Record<string, string>> }[] = [];
+  const { body, status } = pull.answer ?? { body: PULL_REQUEST, status: 200 };
+  const fetch: Fetch = async (url, init) => {
+    github.push({ headers: init.headers, url });
+    return Response.json(body, { status });
+  };
   const mock = mockProcess({ argv, env: {}, stdin: '' });
   const exitCode = await createApp({
+    fetch,
     openPullRequestSource: pull.open ?? (async () => source()),
     openSource: async (_spec, commit) => {
       opened.push(commit);
       return source(undefined, commit);
     },
-    readPullRequest: pull.read ?? (async () => PULL_REQUEST),
     runInVm: async (request) => {
       requests.push(request);
       return result({});
     },
   }).run({ process: mock });
-  return { exitCode, opened, requests, stderr: mock.stderr.text, stdout: mock.stdout.text };
+  return {
+    exitCode,
+    github,
+    opened,
+    requests,
+    stderr: mock.stderr.text,
+    stdout: mock.stdout.text,
+  };
 }
 
 const PULL_ARGS = ['run', 'example/project', 'pull/7', 'ci.yml:build', '--logs', LOGS];
@@ -425,6 +440,20 @@ test('pull/<n> runs the pull request at its merge commit and reports the head', 
   });
 });
 
+test('pull/<n> reads the pull request anonymously from GitHub', async () => {
+  const { github } = await hugiPull(PULL_ARGS);
+  expect(github).toEqual([
+    {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'hugi',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      url: 'https://api.github.com/repos/example/project/pulls/7',
+    },
+  ]);
+});
+
 test('--event pull_request with pull/<n> is the same run', async () => {
   const { exitCode, requests } = await hugiPull([...PULL_ARGS, '--event', 'pull_request']);
   expect(exitCode).toBe(0);
@@ -432,17 +461,23 @@ test('--event pull_request with pull/<n> is the same run', async () => {
 });
 
 test.each([
-  ['a missing pull request', new PullRequestReadError('pull request 7 does not exist')],
-  ['a rate-limited API', new PullRequestReadError("GitHub's anonymous rate limit is used up")],
-])('%s has no verdict and exits 3', async (_name, error) => {
+  [
+    'a missing pull request',
+    404,
+    "GitHub's API answered 404 for GET /repos/example/project/pulls/7: it does not exist, or the repository is not public.",
+  ],
+  [
+    'a rate-limited API',
+    429,
+    "GitHub's anonymous rate limit of 60 requests an hour is used up (status 429) at GET /repos/example/project/pulls/7; try again later.",
+  ],
+])('%s has no verdict and exits 3', async (_name, status, message) => {
   const { exitCode, requests, stdout } = await hugiPull(PULL_ARGS, {
-    read: async () => {
-      throw error;
-    },
+    answer: { body: { message: 'whatever' }, status },
   });
   expect(exitCode).toBe(3);
   expect(requests).toHaveLength(0);
-  expect(stdout).toContain(`verdict: none (infrastructure: ${error.message})`);
+  expect(stdout).toContain(`verdict: none (infrastructure: ${message})`);
 });
 
 test('a pull request with no current merge has no verdict and exits 3', async () => {
