@@ -85,5 +85,5 @@ What `hugi compare` prints: each lane status Hugi posted on the commits it finds
 _Avoid_: Scorecard, match rate, shadow report
 
 **Not comparable**:
-The class of a comparison entry where one side has nothing to set beside the other: Hugi has no verdict, GitHub no longer serves the merge commit Hugi tested, the lane is promoted or not declared, or the hosted job cannot be paired by its name, is unfinished, has no hosted run, was cancelled, or ended some other way. Such an entry neither supports nor counts against a promotion.
+The class of a comparison entry where one side has nothing to set beside the other: Hugi has no verdict, GitHub no longer serves the merge commit Hugi tested, the commit heads more than one pull request, the lane is promoted or not declared, or the hosted job cannot be paired by its name, is unfinished, has no hosted run, was cancelled, or ended some other way. Such an entry neither supports nor counts against a promotion.
 _Avoid_: Skipped, ignored
