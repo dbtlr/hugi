@@ -1,0 +1,22 @@
+[
+  {
+    "state": "success",
+    "description": "Passed [run 2026-11-23T152115Z-5c9bf3972-mb8T7z] (merge 5c9bf39725ce)",
+    "target_url": null,
+    "context": "hugi / platform",
+    "created_at": "2026-11-23T15:30:04Z",
+    "creator": {
+      "login": "hugi-example[bot]"
+    }
+  },
+  {
+    "state": "pending",
+    "description": "Running [run 2026-11-23T152115Z-5c9bf3972-mb8T7z] (merge 5c9bf39725ce)",
+    "target_url": null,
+    "context": "hugi / platform",
+    "created_at": "2026-11-23T15:21:16Z",
+    "creator": {
+      "login": "hugi-example[bot]"
+    }
+  }
+]

@@ -4,7 +4,7 @@ Hugi runs macOS CI lanes on your own Mac and reports the verdicts to GitHub.
 
 Today it runs one lane by hand: `hugi run` takes a repository, a commit, and a lane, runs the lane in a throwaway virtual machine, and returns its verdict. The planned coordinator polls GitHub for new commits, runs each macOS lane the same way, and posts the verdict as a commit status. GitHub's hosted macOS runners are not involved, so a pull request cannot fail because a runner never arrived.
 
-> **Status:** phase 1 is done: `hugi run` runs one lane by hand and returns its verdict. Phase 2 is done: `hugi serve` runs the coordinator as a service, posting advisory statuses ([Running the coordinator](#running-the-coordinator)). Phase 3 is under way: `hugi compare`, specified in [Comparing verdicts with the hosted results](#comparing-verdicts-with-the-hosted-results), is not built yet. The measurement spike is in [`spike/ci-timing`](spike/ci-timing).
+> **Status:** phase 1 is done: `hugi run` runs one lane by hand and returns its verdict. Phase 2 is done: `hugi serve` runs the coordinator as a service, posting advisory statuses ([Running the coordinator](#running-the-coordinator)). Phase 3 is under way: `hugi compare` sets each lane's verdict beside the hosted result ([Comparing verdicts with the hosted results](#comparing-verdicts-with-the-hosted-results)). The measurement spike is in [`spike/ci-timing`](spike/ci-timing).
 >
 > The golden VM image is built by [`image/build.sh`](image/README.md).
 

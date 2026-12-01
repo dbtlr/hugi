@@ -7,6 +7,8 @@ import { logging } from '@loomcli/plugins/logging';
 import { service } from '@loomcli/plugins/service';
 import type { ProbeContext, ServiceSettings } from '@loomcli/plugins/service';
 
+import { compareCommand } from './commands/compare';
+import type { CompareCommandOverrides } from './commands/compare';
 import { configCommand } from './commands/config';
 import type { ConfigCommandOverrides } from './commands/config';
 import { logsCommand } from './commands/logs';
@@ -83,7 +85,11 @@ const SERVICE_SETTINGS = {
   stopTimeout: SERVICE_STOP_TIMEOUT_MS,
 } satisfies ServiceSettings;
 
-export function createApp(run: RunCommandOverrides = {}, config: ConfigCommandOverrides = {}) {
+export function createApp(
+  run: RunCommandOverrides = {},
+  config: ConfigCommandOverrides = {},
+  compare: CompareCommandOverrides = {},
+) {
   return new Application('hugi', {
     description: 'Run macOS CI lanes in throwaway VMs and report the verdicts to GitHub.',
     plugins: [format(), help(), logging({ to: 'file' }), service(SERVICE_SETTINGS)],
@@ -97,6 +103,7 @@ export function createApp(run: RunCommandOverrides = {}, config: ConfigCommandOv
     .command(serveCommand())
     .command(logsCommand())
     .command(configCommand(config))
+    .command(compareCommand(compare))
     .action(async ({ options, out }) => {
       await out.results({ text: options.version ? VERSION : USAGE });
     });

@@ -1,0 +1,12 @@
+[
+  {
+    "number": 495,
+    "state": "closed",
+    "head": {
+      "ref": "fix/norn-586-ready-bound"
+    },
+    "base": {
+      "ref": "main"
+    }
+  }
+]
