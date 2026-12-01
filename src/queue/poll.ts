@@ -241,7 +241,8 @@ function failureOf(error: unknown): ReadFailure {
 /**
  * The default branch head, as a `push` of that branch. Any failure to decide it, from its skip
  * instruction to its source, is its `failed` read, so the repository's pull requests are still
- * read. The reader checked the head, so recording a failure reads nothing that can fail.
+ * read. Recording a failure reads only the head's fields, which the reader checked; should a
+ * broken reader hand over no head at all, the throw is contained by `readRepository`.
  */
 async function readPush(
   deps: PollDeps,

@@ -794,7 +794,7 @@ function headOfOR(head: () => unknown) {
   });
 }
 
-describe('a poll is total: a malformed value from a dependency fails only its scope', () => {
+describe('a poll contains whatever a dependency throws, failing only its scope', () => {
   test.each([
     ['null', () => null],
     ['undefined', () => undefined],

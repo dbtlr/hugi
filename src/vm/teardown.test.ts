@@ -178,8 +178,8 @@ async function tearDownTimed(
   return { deleteStarts, elapsedMs: clock.now(), outcome };
 }
 
-// The stop may use only the budget before the delete's reserve: this ends at 40s, however long
-// the stop and the grace would take on their own.
+// The stop phase ends where the delete's reserve begins, at 40s. The grace wait is capped at it;
+// the stop's own 20s deadline already ends before it at production tuning.
 const STOP_PHASE_END_MS = TEARDOWN_BUDGET_MS - DELETE_RESERVE_MS;
 
 /** The last wait of the stop phase resolves on the next clock step, so the delete starts within one. */

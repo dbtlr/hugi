@@ -180,6 +180,11 @@ export type ComparisonReader = {
   readonly jobLog: (repository: string, jobId: number) => Promise<string | null>;
 };
 
+/**
+ * What the poller reads from GitHub. The reader is the single validator of what it hands over:
+ * shas are full, a pull request's number is a positive integer and matches the one asked for, and
+ * every status state is one GitHub documents. Callers do not check these again.
+ */
 export type GitHubReader = {
   readonly defaultBranchHead: (repository: string) => Promise<BranchHead>;
   readonly openPullRequests: (repository: string) => Promise<OpenPullRequest[]>;
