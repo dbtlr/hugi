@@ -159,6 +159,31 @@ describe('pooling attempts', () => {
     const runs = [hostedRun({ id: 100 }), hostedRun({ id: 101 })];
     expect(poolJobs(runs, jobs).map((job) => job.id)).toEqual([1, 2]);
   });
+
+  test('a later attempt of another run is not a repeat', () => {
+    const jobs = [
+      hostedJob({ id: 1, name: 'lane', runId: 100 }),
+      hostedJob({ id: 2, name: 'lane', runAttempt: 2, runId: 101 }),
+    ];
+    const runs = [hostedRun({ id: 100 }), hostedRun({ id: 101 })];
+    expect(poolJobs(runs, jobs).map((job) => job.id)).toEqual([1, 2]);
+  });
+
+  test('a job of a later attempt on another runner is not a repeat, though it ended at once', () => {
+    const jobs = [
+      hostedJob({ id: 1, name: 'lane', runnerId: 7 }),
+      hostedJob({ id: 2, name: 'lane', runAttempt: 2, runnerId: 8 }),
+    ];
+    expect(poolJobs([hostedRun()], jobs).map((job) => job.id)).toEqual([1, 2]);
+  });
+
+  test('another job of a later attempt is not a repeat, though it shares a runner and end time', () => {
+    const jobs = [
+      hostedJob({ id: 1, name: 'lane' }),
+      hostedJob({ id: 2, name: 'other', runAttempt: 2 }),
+    ];
+    expect(poolJobs([hostedRun()], jobs).map((job) => job.id)).toEqual([1, 2]);
+  });
 });
 
 describe('an ambiguous name', () => {

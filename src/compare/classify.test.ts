@@ -96,6 +96,11 @@ const cases: Expected[] = [
     'promoted',
   ],
   [
+    'a lane in a workflow whose name holds hugi, outside the Hugi workflows',
+    { lane: { ...LANE, workflow: '.github/workflows/hugi.yml' } },
+    'hugi_fails',
+  ],
+  [
     'two jobs with the name in one attempt',
     { jobs: [{}, {}] },
     'not_comparable',
@@ -135,6 +140,12 @@ const cases: Expected[] = [
     { jobs: [], runs: [hostedRun({ conclusion: 'cancelled' })] },
     'not_comparable',
     'hosted_cancelled',
+  ],
+  [
+    'a cancelled run whose jobs do not carry the name',
+    { jobs: [{ name: 'other' }], runs: [hostedRun({ conclusion: 'cancelled' })] },
+    'not_comparable',
+    'hosted_name_missing',
   ],
   [
     'jobs none of which is named so',
@@ -271,6 +282,18 @@ describe('the hosted result', () => {
       }),
     );
     expect(found.class).toBe('hugi_fails');
+  });
+
+  test('a head shared with a pull request whose run predates the window is a shared head', () => {
+    const found = classify(
+      evidence({
+        entry: PR,
+        pullRequestRuns: [prRun('feat')],
+        pulls: [pull(1, 'feat'), pull(2, 'other')],
+        runs: [prRun('other'), prRun('feat')],
+      }),
+    );
+    expect(found.reason).toBe('shared_head');
   });
 });
 

@@ -12,10 +12,12 @@ import {
   PUSH,
   pushDisagreementRoutes,
   routedFetch,
+  runsUrl,
   sourceFile,
   WINDOW,
 } from './fetch-testing';
 import type { Routes } from './fetch-testing';
+import type { NotComparableReason } from './types';
 
 const HEAD = PR_HEAD;
 const MERGE = PR_MERGE;
@@ -61,6 +63,21 @@ describe('a push the two sides disagree on', () => {
       url: 'https://github.com/example/project/actions/runs/45173024921/job/137687090595',
     });
     expect(entry?.hosted.tested).toBeUndefined();
+  });
+
+  test.each([
+    ['on another branch', { head_branch: 'release' }],
+    ['of another workflow', { path: '.github/workflows/other.yml' }],
+  ])('a run %s is not the lane’s, and its jobs are not read', async (_name, change) => {
+    const routes = await pushDisagreementRoutes();
+    const listing = `${API}/actions/workflows/ci.yml/runs?event=push&head_sha=${PUSH}&branch=main&per_page=100`;
+    const body = JSON.parse(routes[listing]!.body);
+    const [run] = body.workflow_runs;
+    body.workflow_runs.push({ ...run, ...change, id: 999 });
+    routes[listing] = { body: JSON.stringify({ ...body, total_count: 2 }) };
+    const { calls, report } = compare(routes);
+    expect((await report).entries[0]?.class).toBe('hugi_fails');
+    expect(calls.some((url) => url.includes('/runs/999/'))).toBe(false);
   });
 });
 
@@ -109,6 +126,29 @@ describe('a pull request', () => {
     const [entry] = (await report).entries;
     expect(entry?.reason).toBe('tested_merge_gone');
     expect(calls.some((url) => url.includes('/contents/'))).toBe(false);
+  });
+
+  test.each<[string, NotComparableReason]>([
+    ['without a verdict', 'hugi_no_verdict'],
+    ['whose merge is gone', 'tested_merge_gone'],
+  ])('%s carries the number of the window’s run at the commit', async (_name, reason) => {
+    const routes = await pullRequestRoutes(await fixture('pr-jobs.json'));
+    const window = runsUrl(WINDOW.since, WINDOW.until);
+    routes[window] = {
+      body: routes[window]!.body.replace(
+        '"pull_requests": []',
+        '"pull_requests": [{ "number": 495 }]',
+      ),
+    };
+    if (reason === 'hugi_no_verdict') {
+      const statuses = `${API}/commits/${HEAD}/statuses?per_page=100`;
+      routes[statuses] = { body: routes[statuses]!.body.replace('"success"', '"pending"') };
+    } else {
+      routes[`${API}/commits/5c9bf39725ce`] = { body: '{"message":"No commit"}', status: 422 };
+    }
+    const [entry] = (await compare(routes).report).entries;
+    expect(entry?.reason).toBe(reason);
+    expect(entry?.event).toEqual({ kind: 'pull_request', pullRequest: 495 });
   });
 });
 

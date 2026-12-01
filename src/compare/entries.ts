@@ -4,10 +4,14 @@
  */
 import type { CommitStatusState, PostedStatus } from '../github/client';
 import { DECLARATION_STATUS, statusNameKey } from '../github/status-name';
+import { MERGE_SHA_LENGTH } from '../github/statuses';
 import type { HugiVerdict, LaneEntry } from './types';
 
-/** The key every lane status name starts with: `hugi / ` as the poller compares names. */
-const LANE_PREFIX = statusNameKey(`${DECLARATION_STATUS} / `);
+/** The start of every lane status name's key, `hugi / ` with its space, as the poller compares names. */
+const LANE_PREFIX = `${statusNameKey(DECLARATION_STATUS)} / `;
+
+/** The merge prefix at the end of a description, as `describeStatus` writes it. */
+const MERGE_SUFFIX = new RegExp(String.raw`\(merge ([0-9a-f]{${MERGE_SHA_LENGTH}})\)$`, 'u');
 
 const VERDICTS: Readonly<Record<CommitStatusState, HugiVerdict>> = {
   error: 'none',
@@ -24,7 +28,7 @@ export type DescriptionFacts = { readonly runId?: string; readonly mergePrefix?:
  * each when present.
  */
 export function parseDescription(text: string): DescriptionFacts {
-  const merge = /\(merge ([0-9a-f]{12})\)$/u.exec(text);
+  const merge = MERGE_SUFFIX.exec(text);
   const beforeMerge = merge === null ? text : text.slice(0, merge.index).trimEnd();
   const run = /\[run ([^\]\s]+)\]$/u.exec(beforeMerge);
   return {

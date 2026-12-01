@@ -45,6 +45,28 @@ describe('the commit a checkout step checked out', () => {
     expect(checkoutCommit(log)).toEqual({ kind: 'head', sha: HEAD });
   });
 
+  test('a head whose own subject reads as a merge of branches shows the head', () => {
+    const log = step(
+      'HEAD is now at 49a2bbd Merge main into feature',
+      '[command]/usr/bin/git log -1 --format=%H',
+      HEAD,
+    );
+    expect(checkoutCommit(log)).toEqual({ kind: 'head', sha: HEAD });
+  });
+
+  test('a printed sha shorter than 40 characters is unknown', () => {
+    const log = step('[command]/usr/bin/git log -1 --format=%H', HEAD.slice(0, 39));
+    expect(checkoutCommit(log)).toEqual({ kind: 'unknown' });
+  });
+
+  test('a log cut off before its checkout prints the sha is unknown', () => {
+    const cut = [
+      '2026-11-23T15:20:56.4870610Z ##[group]Run actions/checkout@v4',
+      '2026-11-23T15:20:59.0000000Z [command]/usr/bin/git log -1 --format=%H',
+    ].join('\n');
+    expect(checkoutCommit(cut)).toEqual({ kind: 'unknown' });
+  });
+
   test('a branch checkout with no HEAD line shows the head', () => {
     const log = step(
       "Switched to a new branch 'main'",

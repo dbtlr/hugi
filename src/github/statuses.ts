@@ -49,7 +49,7 @@ export type PostedState = 'pending' | 'success' | 'failure';
 export const DESCRIPTION_LIMIT = 140;
 
 /** How many characters of a merge commit sha a description records. */
-const MERGE_SHA_LENGTH = 12;
+export const MERGE_SHA_LENGTH = 12;
 
 const HEADLINES: Readonly<Record<PostedState, string>> = {
   failure: 'Failed',

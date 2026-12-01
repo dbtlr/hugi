@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { PostedStatus } from '../github/client';
+import { describeStatus } from '../github/statuses';
 import { laneEntries, parseDescription } from './entries';
 
 const SHA = 'dea5df806413741e97a4a926dfd1f57fbca98458';
@@ -41,6 +42,22 @@ describe('the description', () => {
 
   test('no description carries nothing', () => {
     expect(parseDescription('')).toEqual({});
+  });
+
+  test('reads back what describeStatus writes, a long cause shortened before it', () => {
+    const runId = '2026-11-23T121840Z-dea5df806-BIYipf';
+    const mergeSha = '5c9bf39725ceb693d6b49956a4afa4a54536bdba';
+    const cause = 'the build broke '.repeat(20);
+    const written = [
+      describeStatus({ cause, mergeSha, runId, state: 'failure', step: 'Build' }),
+      describeStatus({ cause, runId, state: 'failure' }),
+      describeStatus({ mergeSha, state: 'pending' }),
+    ];
+    expect(written.map(parseDescription)).toEqual([
+      { mergePrefix: mergeSha.slice(0, 12), runId },
+      { runId },
+      { mergePrefix: mergeSha.slice(0, 12) },
+    ]);
   });
 });
 
@@ -87,6 +104,8 @@ describe('lane entries', () => {
     const entries = laneEntries(SHA, BOT, [
       status({ context: 'hugi', state: 'failure' }),
       status({ context: 'ci/other' }),
+      status({ context: 'hugi /x' }),
+      status({ context: 'hugi / ' }),
       status({ context: 'hugi / node_macos' }),
     ]);
     expect(entries.map((entry) => entry.statusName)).toEqual(['hugi / node_macos']);

@@ -1,12 +1,12 @@
-import { readDeclaration } from '../declaration/read';
-import type { Declaration, DeclaredLane } from '../declaration/read';
-import { messageOf } from '../errors';
 /**
  * Reads the evidence for each entry from GitHub (README, "Pairing a lane with its hosted job"),
  * stage by stage in the order the class rules use it, stopping once an early rule decides. Each
  * commit, file, merge, pull-request list and hosted-run listing is read once and shared by every
  * entry that needs it.
  */
+import { readDeclaration } from '../declaration/read';
+import type { Declaration, DeclaredLane } from '../declaration/read';
+import { messageOf } from '../errors';
 import type { CommitPullRequest, ComparisonReader, WorkflowRun } from '../github/client';
 import { laneStatusName, statusNameKey } from '../github/status-name';
 import { hostedJobName } from '../lane/hosted-name';
@@ -177,12 +177,18 @@ export function createEvidenceReader(context: EvidenceContext) {
     const pulls = await pullLists(entry.commit, () =>
       reader.commitPullRequests(repository, entry.commit),
     );
-    const pullRequestRuns = context.pullRequestRuns.filter((run) => run.headSha === entry.commit);
-    return { ...evidence, merge, pullRequestRuns, pulls };
+    return { ...evidence, merge, pulls };
   };
 
   return async (entry: LaneEntry): Promise<Evidence> => {
-    let evidence: Evidence = { entry };
+    // A pull request's runs from the window cost nothing more, and give even an early class its number.
+    let evidence: Evidence =
+      entry.event === 'pull_request'
+        ? {
+            entry,
+            pullRequestRuns: context.pullRequestRuns.filter((run) => run.headSha === entry.commit),
+          }
+        : { entry };
     if (earlyClass(evidence) !== undefined) {
       return evidence;
     }

@@ -15,8 +15,8 @@ const CHECKOUT_START = '##[group]Run actions/checkout@';
 /** The command whose output is the checked-out sha: `%H` from v4.2.0, `'%H'` (quoted output) before. */
 const LOG_COMMAND = /git log -1 --format=(%H|'%H')$/u;
 
-/** GitHub's merge commit's subject, as `HEAD is now at` prints it. */
-const MERGE_LINE = /^HEAD is now at [0-9a-f]+ Merge \S+ into \S+$/u;
+/** GitHub's merge commit's subject, `Merge <head sha> into <base sha>`, as `HEAD is now at` prints it. */
+const MERGE_LINE = /^HEAD is now at [0-9a-f]+ Merge [0-9a-f]{40} into [0-9a-f]{40}$/u;
 
 /** The log's lines without a byte order mark, terminal escapes, control characters or timestamps. */
 function plainLines(log: string): string[] {
