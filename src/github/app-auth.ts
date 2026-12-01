@@ -49,12 +49,12 @@ export class GitHubAppError extends Error {
 
 /**
  * The App's configuration, or a `ConfigError` saying how to add it. `hugi run` works without an
- * App; only the code that posts statuses needs one.
+ * App; posting statuses and `hugi compare` need one.
  */
 export function requireGitHubApp(config: HugiConfig): GitHubAppConfig {
   if (config.githubApp === undefined) {
     throw new ConfigError(
-      'github_app: is not configured, and posting commit statuses needs the Hugi GitHub App. ' +
+      'github_app: is not configured, and posting commit statuses and hugi compare need the Hugi GitHub App. ' +
         'Add github_app with app_id and private_key_path to the configuration file.',
     );
   }

@@ -311,7 +311,7 @@ hugi compare dbtlr/norn-next --since 2026-11-20  # from that date
 hugi compare dbtlr/loomcli --format json         # the same report, for agents
 ```
 
-`--since` takes a date, `YYYY-MM-DD` (midnight UTC), or a time in ISO 8601 UTC ending in `Z`, and defaults to 14 days before now. `--format` is `table` (the default) or `json`. `--config <path>` names the configuration file as for `hugi config check`. The command reads everything through GitHub's API as the Hugi GitHub App, with the configuration's `github_app` and the App's private key ([Reporting to GitHub](#reporting-to-github)), so it runs where those are, normally the service's host. It stores nothing of what it reads: no cache and no clone, so it never waits on or holds up the service. Like every command, it adds its own records to the log. The repository need not be enrolled, only have the App installed.
+`--since` takes a date, `YYYY-MM-DD` (midnight UTC), or a time in ISO 8601 UTC ending in `Z`, and defaults to 14 days before now. `--format` is `table` (the default), `json`, or `jsonl`, the same JSON on one line. `--config <path>` names the configuration file as for `hugi config check`. The command reads everything through GitHub's API as the Hugi GitHub App, with the configuration's `github_app` and the App's private key ([Reporting to GitHub](#reporting-to-github)), so it runs where those are, normally the service's host. It stores nothing of what it reads: no cache and no clone, so it never waits on or holds up the service. Like every command, it adds its own records to the log. The repository need not be enrolled, only have the App installed.
 
 ### What it compares
 
