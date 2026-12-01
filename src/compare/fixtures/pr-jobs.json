@@ -1,0 +1,137 @@
+{
+  "total_count": 6,
+  "jobs": [
+    {
+      "id": 137795352255,
+      "run_id": 45204134690,
+      "run_attempt": 1,
+      "name": "host functional (induced-failure)",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-23T15:20:53Z",
+      "completed_at": "2026-11-23T15:26:06Z",
+      "runner_id": 1000050022,
+      "html_url": "https://github.com/example/project/actions/runs/45204134690/job/137795352255",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "number": 2
+        }
+      ]
+    },
+    {
+      "id": 137795352789,
+      "run_id": 45204134690,
+      "run_attempt": 1,
+      "name": "determinism and filesystem (macOS ARM64)",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-23T15:20:54Z",
+      "completed_at": "2026-11-23T15:32:27Z",
+      "runner_id": 1000050026,
+      "html_url": "https://github.com/example/project/actions/runs/45204134690/job/137795352789",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "number": 2
+        }
+      ]
+    },
+    {
+      "id": 137795352821,
+      "run_id": 45204134690,
+      "run_attempt": 1,
+      "name": "build and test (norn-host and norn-testkit)",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-23T15:20:54Z",
+      "completed_at": "2026-11-23T15:22:06Z",
+      "runner_id": 1000050024,
+      "html_url": "https://github.com/example/project/actions/runs/45204134690/job/137795352821",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "number": 2
+        }
+      ]
+    },
+    {
+      "id": 137795352903,
+      "run_id": 45204134690,
+      "run_attempt": 1,
+      "name": "lint and document",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-23T15:20:54Z",
+      "completed_at": "2026-11-23T15:27:24Z",
+      "runner_id": 1000050023,
+      "html_url": "https://github.com/example/project/actions/runs/45204134690/job/137795352903",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "number": 2
+        }
+      ]
+    },
+    {
+      "id": 137795353147,
+      "run_id": 45204134690,
+      "run_attempt": 1,
+      "name": "build and test",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-23T15:20:54Z",
+      "completed_at": "2026-11-23T15:29:14Z",
+      "runner_id": 1000050025,
+      "html_url": "https://github.com/example/project/actions/runs/45204134690/job/137795353147",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "number": 2
+        }
+      ]
+    },
+    {
+      "id": 137795353276,
+      "run_id": 45204134690,
+      "run_attempt": 1,
+      "name": "architecture gate",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-23T15:20:54Z",
+      "completed_at": "2026-11-23T15:21:50Z",
+      "runner_id": 1000050027,
+      "html_url": "https://github.com/example/project/actions/runs/45204134690/job/137795353276",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1
+        },
+        {
+          "name": "Pull rhysd/actionlint:1.7.12",
+          "number": 2
+        }
+      ]
+    }
+  ]
+}

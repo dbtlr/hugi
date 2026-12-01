@@ -1,0 +1,12 @@
+[
+  {
+    "number": 493,
+    "state": "closed",
+    "head": {
+      "ref": "fix/mcp-semantics-and-dispatch"
+    },
+    "base": {
+      "ref": "main"
+    }
+  }
+]

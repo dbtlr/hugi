@@ -44,6 +44,8 @@ export type Fetch = (
     /** GET when absent. */
     readonly method?: string;
     readonly body?: string;
+    /** Follow redirects when absent; `manual` returns the 3xx answer so the caller can follow it. */
+    readonly redirect?: 'manual';
   },
 ) => Promise<Response>;
 

@@ -1,0 +1,18 @@
+{
+  "total_count": 1,
+  "workflow_runs": [
+    {
+      "id": 45204134690,
+      "path": ".github/workflows/ci.yml",
+      "event": "pull_request",
+      "head_sha": "49a2bbd0ed24d2955bccf57995feea018d049e99",
+      "head_branch": "fix/norn-586-ready-bound",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-11-23T15:20:31Z",
+      "run_attempt": 1,
+      "pull_requests": [],
+      "html_url": "https://github.com/example/project/actions/runs/45204134690"
+    }
+  ]
+}

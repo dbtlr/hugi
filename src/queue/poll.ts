@@ -383,7 +383,10 @@ async function readPull(
  * list shifts between pages, and reading it twice could keep a head it has since left. A number
  * that is not a positive integer, or cannot be read, throws, which fails the repository's read.
  */
-function admitted(pulls: readonly OpenPullRequest[], allowlist: readonly string[]): number[] {
+export function admitted(
+  pulls: readonly OpenPullRequest[],
+  allowlist: readonly string[],
+): number[] {
   const logins = new Set(allowlist.map((login) => login.toLowerCase()));
   const numbers = pulls
     .filter((pull) => pull.authorLogin !== null && logins.has(pull.authorLogin.toLowerCase()))

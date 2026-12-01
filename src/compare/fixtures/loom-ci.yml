@@ -1,0 +1,659 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels that pull request's run in progress. A push to main never
+# cancels another run, because each one has its own group.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Each Node process the tests start reuses compiled code instead of compiling it again.
+  NODE_COMPILE_CACHE: ${{ github.workspace }}/../node-compile-cache
+
+jobs:
+  # The changes job sorts a pull request's paths by the implementation that reads them.
+  # - typescript is code, docs, or none. A path under typescript/ other than a Markdown file at its
+  #   root is code. A file under docs/ or a Markdown file at the root or at the root of typescript/
+  #   is docs, and a pull request whose TypeScript paths are all docs runs the docs tests in place of
+  #   the Linux test jobs. A pull request with no TypeScript path at all, such as one that changes
+  #   only rust/, is none and skips the Linux TypeScript test and docs jobs.
+  # - conformance is true for TypeScript code or when a path is under conformance/.
+  # - rust is true when a path is under rust/ or conformance/.
+  # - A path under .github/, and any other path outside the four directories above except a Markdown
+  #   file at the root, is TypeScript code and sets rust too, because it may change how either is checked.
+  # Nothing under rust/ reads docs/ at build or test time, so docs/ runs only the TypeScript docs
+  # tests. A push to main, or a pull request too large to list, runs everything.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      conformance: ${{ steps.paths.outputs.conformance }}
+      rust: ${{ steps.paths.outputs.rust }}
+      typescript: ${{ steps.paths.outputs.typescript }}
+    steps:
+      - name: Sort the changed paths by implementation
+        id: paths
+        env:
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GitHub lists at most 3,000 files of a pull request, so a larger one runs everything.
+          if [ "$EVENT" != pull_request ] || [ "$CHANGED_FILES" -gt 3000 ]; then
+            printf '%s\n' typescript=code conformance=true rust=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          paths=$(gh api --paginate "repos/$REPOSITORY/pulls/$PULL_REQUEST/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)')
+          typescript_code=false
+          typescript_docs=false
+          conformance=false
+          rust=false
+          if [ -z "$paths" ]; then
+            typescript_code=true
+            rust=true
+          fi
+          while IFS= read -r path; do
+            case "$path" in
+              '') ;;
+              conformance/*) conformance=true; rust=true ;;
+              rust/*) rust=true ;;
+              docs/*) typescript_docs=true ;;
+              typescript/*/*) typescript_code=true ;;
+              typescript/*.md) typescript_docs=true ;;
+              typescript/*) typescript_code=true ;;
+              */*) typescript_code=true; rust=true ;;
+              *.md) typescript_docs=true ;;
+              *) typescript_code=true; rust=true ;;
+            esac
+          done <<< "$paths"
+          if [ "$typescript_code" = true ]; then
+            typescript=code
+            conformance=true
+          elif [ "$typescript_docs" = true ]; then
+            typescript=docs
+          else
+            typescript=none
+          fi
+          printf '%s\n' "typescript=$typescript" "conformance=$conformance" "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "Changed paths: TypeScript $typescript, Rust $rust, TypeScript conformance $conformance"
+
+  node_linux:
+    needs: changes
+    if: needs.changes.outputs.typescript == 'code'
+    name: node / ubuntu-latest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: typescript
+    env:
+      LOOM_TEST_RUNTIME: node
+      LOOM_REQUIRE_SHELLS: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          cache: pnpm
+          cache-dependency-path: typescript/pnpm-lock.yaml
+          node-version: 22.23.2
+
+      # The examples are bundled with loom build, which runs bun build, and their source runs under Bun.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the tools mise.toml pins
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+
+      - name: Install the programs the tests run
+        run: |
+          sudo apt-get update && sudo apt-get install -y zsh fish bash-completion man-db
+          # The single quotes keep the PowerShell variable from the shell.
+          # shellcheck disable=SC2016
+          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+
+      - name: Build, check types, and run process tests
+        run: pnpm verify
+
+      - name: Run the packed consumer
+        run: pnpm check:packed
+
+  node_conformance:
+    needs: changes
+    if: needs.changes.outputs.conformance == 'true'
+    name: node / conformance
+    # jsonkit doctor prints the platform, and the shared expectations are captured on Linux.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          cache: pnpm
+          cache-dependency-path: typescript/pnpm-lock.yaml
+          node-version: 22.23.2
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the examples
+        run: |
+          pnpm run build
+          pnpm run build:examples
+
+      - name: Check the shared conformance cases
+        run: pnpm run check:conformance
+
+  # The TypeScript macOS jobs declare no needs, so Hugi, which runs a job only when it has none, can
+  # run them as declared in .github/hugi.yaml. They cannot read the changes job, so they run for
+  # every change, a documentation-only one and one that changes only rust/ included.
+  node_macos:
+    name: node / macos-latest
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: typescript
+    env:
+      LOOM_TEST_RUNTIME: node
+      LOOM_REQUIRE_SHELLS: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          cache: pnpm
+          cache-dependency-path: typescript/pnpm-lock.yaml
+          node-version: 22.23.2
+
+      # The examples are bundled with loom build, which runs bun build, and their source runs under Bun.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the tools mise.toml pins
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+
+      - name: Install the programs the tests run
+        run: |
+          brew install fish
+          # The single quotes keep the PowerShell variable from the shell.
+          # shellcheck disable=SC2016
+          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+
+      - name: Build, check types, and run process tests
+        run: pnpm verify
+
+      - name: Run the packed consumer
+        run: pnpm check:packed
+
+  bun_linux:
+    needs: changes
+    if: needs.changes.outputs.typescript == 'code'
+    name: bun / ubuntu-latest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: typescript
+    env:
+      LOOM_TEST_RUNTIME: bun
+      LOOM_REQUIRE_SHELLS: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          cache: pnpm
+          cache-dependency-path: typescript/pnpm-lock.yaml
+          node-version: 22.23.2
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the tools mise.toml pins
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+
+      - name: Install the programs the tests run
+        run: |
+          sudo apt-get update && sudo apt-get install -y zsh fish bash-completion man-db
+          # The single quotes keep the PowerShell variable from the shell.
+          # shellcheck disable=SC2016
+          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+
+      # The test workers run on Bun, and so do the children a process test starts under
+      # LOOM_TEST_RUNTIME. The script runs vp's own file, because `bun --bun vp` would also make
+      # `node` on PATH start Bun, and a test that starts `node` by name needs Node.
+      - name: Build, check types, and run the tests under Bun
+        run: pnpm verify:bun
+
+      - name: Run the packed consumer
+        run: pnpm check:packed
+
+  bun_macos:
+    name: bun / macos-latest
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: typescript
+    env:
+      LOOM_TEST_RUNTIME: bun
+      LOOM_REQUIRE_SHELLS: '1'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          cache: pnpm
+          cache-dependency-path: typescript/pnpm-lock.yaml
+          node-version: 22.23.2
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the tools mise.toml pins
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+
+      - name: Install the programs the tests run
+        run: |
+          brew install fish
+          # The single quotes keep the PowerShell variable from the shell.
+          # shellcheck disable=SC2016
+          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+
+      # The test workers run on Bun, and so do the children a process test starts under
+      # LOOM_TEST_RUNTIME. The script runs vp's own file, because `bun --bun vp` would also make
+      # `node` on PATH start Bun, and a test that starts `node` by name needs Node.
+      - name: Build, check types, and run the tests under Bun
+        run: pnpm verify:bun
+
+      - name: Run the packed consumer
+        run: pnpm check:packed
+
+  # A documentation-only change runs only the tests that read files under docs/ on Linux. Each such
+  # test file carries `// @module-tag docs`. The macOS jobs run them too, as part of verify, and
+  # verify's check:types is what compiles the docs pages' TypeScript examples on such a change, so
+  # a change that gates the macOS jobs must move that check here.
+  docs:
+    needs: changes
+    if: needs.changes.outputs.typescript == 'docs'
+    name: docs / ubuntu-latest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: typescript
+    env:
+      LOOM_TEST_RUNTIME: node
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.21.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          cache: pnpm
+          cache-dependency-path: typescript/pnpm-lock.yaml
+          node-version: 22.23.2
+
+      # The installation tests run their fixtures under Node and Bun.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check that every Markdown link resolves
+        run: node scripts/check-links.mjs
+
+      - name: Check that the diagnostics reference is current
+        run: node scripts/generate-diagnostics.mjs --check
+
+      - name: Build and run the tests that read docs
+        run: pnpm run build && pnpm exec vp test --run --tagsFilter docs
+
+  # The Rust jobs run from rust/, on the toolchain rust/rust-toolchain.toml pins, when the changes
+  # job sorts a path to Rust. They declare needs, so Hugi does not run them, and the macOS one runs
+  # on GitHub's runner.
+  rust_lint:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    name: rust / lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # rustup reads rust/rust-toolchain.toml from the working directory and installs the toolchain
+      # and the components it pins.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      # The link checker reads every Markdown file in the repository, rust/ included, and a change
+      # that touches only rust/ runs no TypeScript job. It needs Node and nothing installed.
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22.23.2
+
+      - name: Check that every Markdown link resolves
+        working-directory: .
+        run: node typescript/scripts/check-links.mjs
+
+  rust_linux:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    name: rust / ubuntu-latest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      # On a pull request the checkout is GitHub's merge commit, and depth 2 brings its first
+      # parent, the base branch the pull request merges into, for the behind list check.
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # rustup reads rust/rust-toolchain.toml from the working directory and installs the toolchain
+      # and the components it pins.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Install the tools mise.toml pins
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+
+      - name: Install the shells the Rust completion tests run
+        run: |
+          sudo apt-get update && sudo apt-get install -y zsh fish bash-completion
+          command -v bash zsh fish
+          # The single quotes keep the PowerShell variable from the shell.
+          # shellcheck disable=SC2016
+          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+
+      # Rust work only shrinks rust/conformance/behind.json (ADR-0006), so a pull request may add
+      # or widen an entry only for a case whose files under conformance/expected/ it changes, or
+      # with the parts the base branch's accepted.json lists for it. -z keeps each path unquoted.
+      - name: Check that the behind list grows only for cases whose expected output changed
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-list --parents -n 1 HEAD | wc -w)" -ne 3 ]; then
+            echo "The checkout is not a merge commit, so the base branch's behind list is unknown." >&2
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/behind-base"
+          git show HEAD^1:rust/conformance/behind.json > "$RUNNER_TEMP/behind-base/behind.json"
+          git show HEAD^1:rust/conformance/accepted.json > "$RUNNER_TEMP/behind-base/accepted.json"
+          git diff -z --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-paths"
+          cargo run -p conformance-harness -- --check-growth "$RUNNER_TEMP/behind-base" --changed "$RUNNER_TEMP/changed-paths"
+
+      - name: Run the tests
+        run: cargo test --workspace --all-features
+
+      # The shared expected files are a Linux capture, because jsonkit doctor prints the platform,
+      # so the harness runs on Linux alone. It builds nothing itself.
+      - name: Build the examples the conformance harness runs
+        run: cargo build -p jsonkit -p textstat
+
+      - name: Run the conformance harness
+        run: cargo run -p conformance-harness
+
+  rust_macos:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    name: rust / macos-latest
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # rustup reads rust/rust-toolchain.toml from the working directory and installs the toolchain
+      # and the components it pins.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - name: Install the tools mise.toml pins
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+
+      - name: Install the shells the Rust completion tests run
+        run: |
+          brew install fish
+          command -v bash zsh fish
+          # The single quotes keep the PowerShell variable from the shell.
+          # shellcheck disable=SC2016
+          pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+
+      - name: Run the tests
+        run: cargo test --workspace --all-features
+
+  node:
+    name: Node LTS / verify
+    if: always()
+    needs: [changes, node_linux, node_macos, node_conformance, docs]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require macOS, and Linux or the docs tests as the change's TypeScript paths ask
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          DOCS: ${{ needs.docs.result }}
+          LINUX: ${{ needs.node_linux.result }}
+          MACOS: ${{ needs.node_macos.result }}
+          TYPESCRIPT: ${{ needs.changes.outputs.typescript }}
+        run: |
+          printf 'changes=%s typescript=%s docs=%s node_linux=%s node_macos=%s\n' "$CHANGES" "$TYPESCRIPT" "$DOCS" "$LINUX" "$MACOS"
+          test "$CHANGES" = success
+          test "$MACOS" = success
+          case "$TYPESCRIPT" in
+            code)
+              test "$LINUX" = success
+              ;;
+            docs)
+              echo "The change touches only TypeScript documentation, so only the docs tests ran on Linux."
+              test "$LINUX" = skipped && test "$DOCS" = success
+              ;;
+            none)
+              echo "The change touches no TypeScript path, so the Linux TypeScript test and docs jobs were skipped."
+              test "$LINUX" = skipped && test "$DOCS" = skipped
+              ;;
+            *)
+              echo "The changes job reported an unknown TypeScript sort: $TYPESCRIPT"
+              exit 1
+              ;;
+          esac
+      - name: Require conformance when the change touches TypeScript code or shared cases
+        env:
+          REQUIRED: ${{ needs.changes.outputs.conformance }}
+          RESULT: ${{ needs.node_conformance.result }}
+        run: |
+          printf 'conformance_required=%s node_conformance=%s\n' "$REQUIRED" "$RESULT"
+          case "$REQUIRED" in
+            true) test "$RESULT" = success ;;
+            false) test "$RESULT" = skipped ;;
+            *) exit 1 ;;
+          esac
+
+  bun:
+    name: Bun / verify
+    if: always()
+    needs: [changes, bun_linux, bun_macos, docs]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require macOS, and Linux or the docs tests as the change's TypeScript paths ask
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          DOCS: ${{ needs.docs.result }}
+          LINUX: ${{ needs.bun_linux.result }}
+          MACOS: ${{ needs.bun_macos.result }}
+          TYPESCRIPT: ${{ needs.changes.outputs.typescript }}
+        run: |
+          printf 'changes=%s typescript=%s docs=%s bun_linux=%s bun_macos=%s\n' "$CHANGES" "$TYPESCRIPT" "$DOCS" "$LINUX" "$MACOS"
+          test "$CHANGES" = success
+          test "$MACOS" = success
+          case "$TYPESCRIPT" in
+            code)
+              test "$LINUX" = success
+              ;;
+            docs)
+              echo "The change touches only TypeScript documentation, so only the docs tests ran on Linux."
+              test "$LINUX" = skipped && test "$DOCS" = success
+              ;;
+            none)
+              echo "The change touches no TypeScript path, so no Linux TypeScript job ran."
+              test "$LINUX" = skipped && test "$DOCS" = skipped
+              ;;
+            *)
+              echo "The changes job reported an unknown TypeScript sort: $TYPESCRIPT"
+              exit 1
+              ;;
+          esac
+
+  rust:
+    name: Rust / verify
+    if: always()
+    needs: [changes, rust_lint, rust_linux, rust_macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every Rust job when the change touches Rust, and none otherwise
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          LINT: ${{ needs.rust_lint.result }}
+          LINUX: ${{ needs.rust_linux.result }}
+          MACOS: ${{ needs.rust_macos.result }}
+          RUST: ${{ needs.changes.outputs.rust }}
+        run: |
+          printf 'changes=%s rust=%s rust_lint=%s rust_linux=%s rust_macos=%s\n' "$CHANGES" "$RUST" "$LINT" "$LINUX" "$MACOS"
+          test "$CHANGES" = success
+          if [ "$RUST" = true ]; then
+            test "$LINT" = success && test "$LINUX" = success && test "$MACOS" = success
+          else
+            echo "The change touches no Rust path, so no Rust job ran."
+            test "$LINT" = skipped && test "$LINUX" = skipped && test "$MACOS" = skipped
+          fi

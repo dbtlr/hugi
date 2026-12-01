@@ -1,6 +1,5 @@
 import { equal } from './conditions';
 import { LaneSelectionError } from './errors';
-import type { Value } from './expressions';
 import { emptyMap, isPrototypeKey } from './names';
 import { mapping } from './parse';
 import type { LaneRef } from './step-plan';
@@ -100,7 +99,28 @@ function combinations(matrix: Record<string, unknown>) {
   }
   checkSize(expanded.length);
   const order = [...new Set([...axes.map(([key]) => key), ...included.flatMap(Object.keys)])];
-  return expanded.map((row) => inKeyOrder(row, order));
+  const axisKeys = new Set(axes.map(([key]) => key));
+  return expanded.map((row, index) => {
+    const ordered = inKeyOrder(row, order);
+    const original = index < originals.length;
+    listedKeys.set(
+      ordered,
+      Object.keys(ordered).filter((key) => !original || axisKeys.has(key)),
+    );
+    return ordered;
+  });
+}
+
+/** The keys of each expanded row that GitHub lists in a job's name, by the row's identity. */
+const listedKeys = new WeakMap<Combination, readonly string[]>();
+
+/**
+ * The values of a row from `matrixRows` that GitHub appends to a job's name, in the workflow's key
+ * order: all of an appended row's values, but only the axes' values of an original row, since a
+ * value an `include` entry adds to an original row is left out.
+ */
+export function listedMatrixValues(row: Combination): Scalar[] {
+  return (listedKeys.get(row) ?? Object.keys(row)).map((key) => row[key]!);
 }
 
 /**
@@ -216,7 +236,7 @@ export function matrixRows(strategy: unknown): readonly Combination[] | undefine
 export function selectRow(
   all: readonly Combination[] | undefined,
   selected: LaneRef['matrix'],
-): Readonly<Record<string, Value>> {
+): Combination {
   if (all === undefined) {
     if (Object.keys(selected).length !== 0) {
       throw new LaneSelectionError('matrix values supplied for a job with no matrix');
