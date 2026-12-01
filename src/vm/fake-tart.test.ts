@@ -53,3 +53,8 @@ test('advanceUntilSettled returns the work once the clock reaches its timer', as
   const clock = new FakeClock();
   expect(await advanceUntilSettled(clock, clock.sleep(2500), 1000, 10)).toBe(true);
 });
+
+test('advanceUntilSettled returns work that the last allowed advance settles', async () => {
+  const clock = new FakeClock();
+  expect(await advanceUntilSettled(clock, clock.sleep(3000), 1000, 3)).toBe(true);
+});

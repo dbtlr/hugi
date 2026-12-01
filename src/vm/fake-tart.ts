@@ -101,6 +101,11 @@ export async function advanceUntilSettled<T>(
     }
     clock.advance(stepMs);
   }
+  // The last advance may have woken the work.
+  await settle();
+  if (progress.done) {
+    return work;
+  }
   throw new Error(
     `advanceUntilSettled: work still pending after ${maxRounds} rounds (virtual time ${clock.now()} ms); pending timers due at [${clock.pendingTimerTimes().join(', ')}] ms`,
   );
