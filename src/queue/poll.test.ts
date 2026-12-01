@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { stringify } from 'yaml';
 
+import { RESERVE_MARGIN, serviceReserve } from '../compare/reserve';
 import { createGitHubReader } from '../github/client';
 import type { CommitStatusState, GitHubReader } from '../github/client';
 import type { Fetch, PullRequestFacts } from '../github/pull-request';
@@ -1159,5 +1160,33 @@ describe("a commit's reads", () => {
     } finally {
       rows.mockRestore();
     }
+  });
+});
+
+describe('a poll’s requests', () => {
+  test('are what hugi compare holds back for one repository and one admitted pull request', async () => {
+    const world: World = {
+      commits: { [sha('1')]: { files: DECLARED }, [sha('3')]: { files: DECLARED } },
+      repos: [
+        {
+          head: sha('1'),
+          name: 'o/r',
+          pulls: [{ author: 'ada', head: sha('2'), merge: { sha: sha('3') }, number: 7 }],
+        },
+      ],
+    };
+    const urls: string[] = [];
+    const answer = github(world);
+    const counted: Fetch = async (url, init) => {
+      urls.push(url);
+      return answer(url, init);
+    };
+    const { queue } = await poll(world, ['ada'], [], () => ({
+      github: createGitHubReader({ fetch: counted, token: async () => 'ghs_token' }),
+    }));
+    expect(queue.candidates.length).toBeGreaterThan(0);
+    const load = { admittedPullRequests: 1, repositories: 1 };
+    // One poll interval before the reset leaves exactly one poll's cost above the margin.
+    expect(urls).toHaveLength(serviceReserve(load, 60, 60_000) - RESERVE_MARGIN);
   });
 });

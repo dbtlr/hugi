@@ -171,6 +171,13 @@ describe('commit', () => {
     expect(await reader(fetch).commit(REPO, SHA)).toBeNull();
   });
 
+  test('a sha that is not 40 hex characters is malformed', async () => {
+    const { fetch } = serving({
+      [`${API}/repos/${REPO}/commits/${SHA}`]: { body: JSON.stringify({ sha: SHA.slice(0, 12) }) },
+    });
+    expect((await failureOf(reader(fetch).commit(REPO, SHA))).message).toContain('malformed');
+  });
+
   test('a 500 is a failure, not an absence', async () => {
     const { fetch } = serving({
       [`${API}/repos/${REPO}/commits/${SHA}`]: { body: '{}', status: 500 },
@@ -399,11 +406,36 @@ describe('job log', () => {
     expect((await failureOf(reader(fetch).jobLog(REPO, 77))).status).toBe(403);
   });
 
-  test('a log over the size cap fails', async () => {
-    const { fetch } = serving({
-      [URL]: { body: 'x', headers: { 'content-length': String(65 * 1024 * 1024) } },
+  test('a log over the size cap is read up to the cap', async () => {
+    const MIB = 1024 * 1024;
+    const start = '2026-11-23T12:18:22Z checkout abc\n';
+    const chunk = new TextEncoder().encode('x'.repeat(MIB));
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(sent === 0 ? new TextEncoder().encode(start) : chunk);
+        sent += 1;
+        if (sent > 70) {
+          controller.close();
+        }
+      },
     });
-    expect((await failureOf(reader(fetch).jobLog(REPO, 77))).message).toContain('64 MiB');
+    const fetch: Fetch = async () =>
+      new Response(body, { headers: { 'content-length': String(70 * MIB) } });
+    const log = await reader(fetch).jobLog(REPO, 77);
+    expect(log?.length).toBe(64 * MIB);
+    expect(log?.startsWith(start)).toBe(true);
+    expect(sent).toBeLessThan(70);
+  });
+
+  test('another answer over the size cap fails', async () => {
+    const { fetch } = serving({
+      [`${API}/repos/${REPO}/contents/a?ref=${SHA}`]: {
+        body: 'x',
+        headers: { 'content-length': String(65 * 1024 * 1024) },
+      },
+    });
+    expect((await failureOf(reader(fetch).fileAt(REPO, 'a', SHA))).message).toContain('64 MiB');
   });
 });
 

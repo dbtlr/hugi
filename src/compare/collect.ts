@@ -19,10 +19,14 @@ export type CollectedCommits = {
 
 const SECOND = 1000;
 
+/** The most runs GitHub serves for one query. */
+const SERVED = 1000;
+
 /**
  * Every `pull_request` run created from `from` to `to` (whole seconds, both inclusive). A listing
  * GitHub truncates, because it serves at most 1,000 runs per query, is split in two at the middle
- * second until none is; one still truncated within one second cannot be read whole.
+ * second, from its first page alone, until none is; one still truncated within one second cannot
+ * be read whole.
  */
 async function pullRequestRunsBetween(
   reader: ComparisonReader,
@@ -33,6 +37,7 @@ async function pullRequestRunsBetween(
   const listing = await reader.workflowRuns(repository, {
     created: { from: new Date(from), to: new Date(to) },
     event: 'pull_request',
+    firstPageOver: SERVED,
   });
   if (listing.totalCount <= listing.runs.length) {
     return [...listing.runs];

@@ -9,8 +9,11 @@ import { ComparisonStoppedError } from './errors';
 /** The only cover for growth: pull requests admitted between two counts, or after the command ends. */
 export const RESERVE_MARGIN = 500;
 
-/** A poll's requests: 3 per enrolled repository and 2 per admitted open pull request. */
-const PER_REPOSITORY = 3;
+/**
+ * A poll's requests: 4 per enrolled repository (the repository, its default branch, its open
+ * pull requests and the head's statuses) and 2 per admitted open pull request.
+ */
+const PER_REPOSITORY = 4;
 const PER_PULL_REQUEST = 2;
 
 /** What the service polls on the repository's installation. */

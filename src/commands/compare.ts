@@ -29,7 +29,7 @@ import { resolveConfigPath } from '../source/locations';
 const DESCRIPTION =
   "Set each lane's verdict beside the hosted result of the same lane at the same commit.";
 
-const DETAILS = `hugi compare reads, as the Hugi GitHub App, the lane statuses Hugi posted on the repository's default branch commits since --since and on the head commits of the hosted pull_request runs created since then, pairs each with the lane's hosted job at the same commit, and classes it: agrees, hugi fails, hugi passes, selection differs, or not comparable with a reason. It stores nothing. The table lists each lane's counts and then the entries to look at; --format json prints the same report.
+const DETAILS = `hugi compare reads, as the Hugi GitHub App, the lane statuses Hugi posted on the repository's default branch commits since --since and on the head commits of the hosted pull_request runs created since then, pairs each with the lane's hosted job at the same commit, and classes it: agrees, hugi fails, hugi passes, selection differs, or not comparable with a reason. It stores nothing. The table lists each lane's counts and then the entries to look at; --format json prints the same report, and --format jsonl the same JSON on one line.
 
 --since takes a date, YYYY-MM-DD (midnight UTC), or a UTC time in ISO 8601 ending in Z; it defaults to 14 days ago. It holds back the requests the service needs until the App installation's rate limit resets, and stops at that reserve.
 

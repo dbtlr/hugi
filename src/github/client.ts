@@ -129,6 +129,8 @@ export type WorkflowRunQuery = {
   readonly created?: { readonly from: Date; readonly to: Date };
   readonly headSha?: string;
   readonly branch?: string;
+  /** Read only the first page when GitHub counts more runs than this: more than it serves. */
+  readonly firstPageOver?: number;
 };
 
 /** A listing of runs and GitHub's count of all the runs the query matches (at most 1,000 are served). */
@@ -176,7 +178,7 @@ export type ComparisonReader = {
   readonly runJobs: (repository: string, runId: number) => Promise<WorkflowJob[]>;
   /** The pull requests that hold the commit. */
   readonly commitPullRequests: (repository: string, sha: string) => Promise<CommitPullRequest[]>;
-  /** A job's log text, or `null` when GitHub no longer has it (404 or 410). */
+  /** A job's log text, its first 64 MiB when longer, or `null` when GitHub no longer has it (404 or 410). */
   readonly jobLog: (repository: string, jobId: number) => Promise<string | null>;
 };
 
@@ -210,7 +212,7 @@ const PER_PAGE = 100;
 /** A Link header that never ends cannot hold a poll: 50 pages is 5000 entries. */
 const MAX_PAGES = 50;
 
-/** The largest job log Hugi reads. */
+/** The most of a job log Hugi reads, and the largest other answer it accepts as text. */
 const MAX_LOG_BYTES = 64 * 1024 * 1024;
 
 /** What the token's time limit resolves to when it runs out first. */
@@ -451,21 +453,29 @@ class Endpoint {
     return next === undefined ? { body } : { body, next };
   }
 
-  /** The body of `response` as text, failing past `MAX_LOG_BYTES`. */
-  async #boundedText(sent: Sent): Promise<string> {
+  /**
+   * The body of `response` as text, failing past `MAX_LOG_BYTES`, or, when `prefix`, its first
+   * `MAX_LOG_BYTES`.
+   */
+  async #boundedText(sent: Sent, prefix = false): Promise<string> {
     const { response } = sent;
     const tooLarge = () =>
       this.fail(`The answer for ${this.#name} is larger than 64 MiB; Hugi reads no further.`);
-    if (Number(response.headers.get('content-length')) > MAX_LOG_BYTES) {
+    if (!prefix && Number(response.headers.get('content-length')) > MAX_LOG_BYTES) {
       throw tooLarge();
     }
     const chunks: Uint8Array[] = [];
     let size = 0;
     try {
       for await (const chunk of response.body ?? []) {
+        const room = MAX_LOG_BYTES - size;
         size += chunk.byteLength;
         if (size > MAX_LOG_BYTES) {
-          throw tooLarge();
+          if (!prefix) {
+            throw tooLarge();
+          }
+          chunks.push(chunk.subarray(0, room));
+          break;
         }
         chunks.push(chunk);
       }
@@ -513,8 +523,8 @@ class Endpoint {
   }
 
   /**
-   * A job's log. GitHub answers with a redirect to a storage host, which is followed by hand and
-   * without the token: the token is for api.github.com only.
+   * A job's log, its first `MAX_LOG_BYTES` when it is longer. GitHub answers with a redirect to a
+   * storage host, which is followed by hand and without the token: the token is for api.github.com only.
    */
   async log(url: string): Promise<string | null> {
     const sent = await this.#send(url, {
@@ -528,11 +538,11 @@ class Endpoint {
     }
     const { status, headers } = sent.response;
     if (status < 300) {
-      return this.#boundedText(sent);
+      return this.#boundedText(sent, true);
     }
     const target = this.#redirectTarget(url, headers.get('location'));
     const stored = await this.#send(target, { accept: '*/*', authorized: false });
-    return this.#boundedText(stored);
+    return this.#boundedText(stored, true);
   }
 
   /** Where a redirect leads, which must be https. */
@@ -558,11 +568,18 @@ class Endpoint {
     return parsed;
   }
 
-  /** Read every page from `url` on, following the Link header, and parse each page's entries. */
-  async readAll<Value>(url: string, entries: (body: unknown) => Parsed<Value[]>): Promise<Value[]> {
+  /**
+   * Read every page from `url` on, following the Link header, and parse each page's entries;
+   * `enough`, asked before each page after the first, stops the reading early.
+   */
+  async readAll<Value>(
+    url: string,
+    entries: (body: unknown) => Parsed<Value[]>,
+    enough: () => boolean = () => false,
+  ): Promise<Value[]> {
     const all: Value[] = [];
     let next: string | undefined = url;
-    for (let pages = 0; next !== undefined; pages += 1) {
+    for (let pages = 0; next !== undefined && !(pages > 0 && enough()); pages += 1) {
       if (pages === MAX_PAGES) {
         throw this.fail(`${this.#name} lists more than ${MAX_PAGES} pages; Hugi reads no further.`);
       }
@@ -870,6 +887,10 @@ export function createGitHubReader(options: GitHubReaderOptions): GitHubReader &
     const full = `/repos/${repository}${path}`;
     return { endpoint: new Endpoint(options, repository, full), url: `${API}${full}` };
   };
+  const defaultBranch = async (repository: string) => {
+    const { endpoint, url } = at(repository, '');
+    return endpoint.read(url, defaultBranchOf);
+  };
   return {
     commit: async (repository, ref) => {
       const { endpoint, url } = at(repository, `/commits/${encodeURIComponent(ref)}`);
@@ -904,13 +925,9 @@ export function createGitHubReader(options: GitHubReaderOptions): GitHubReader &
         eachOf(body, 'commits', branchCommitOf),
       );
     },
-    defaultBranch: async (repository) => {
-      const { endpoint, url } = at(repository, '');
-      return endpoint.read(url, defaultBranchOf);
-    },
+    defaultBranch,
     defaultBranchHead: async (repository) => {
-      const repo = at(repository, '');
-      const branch = await repo.endpoint.read(repo.url, defaultBranchOf);
+      const branch = await defaultBranch(repository);
       const head = at(repository, `/branches/${encodeURIComponent(branch)}`);
       return head.endpoint.read(head.url, (body) => branchHeadOf(body, branch));
     },
@@ -955,14 +972,19 @@ export function createGitHubReader(options: GitHubReaderOptions): GitHubReader &
           : `/actions/workflows/${encodeURIComponent(query.workflowFile)}/runs`;
       const { endpoint, url } = at(repository, scope);
       let totalCount: number | undefined;
-      const runs = await endpoint.readAll(`${url}?${runQueryString(query)}`, (body) => {
-        const total = isMapping(body) ? body.total_count : undefined;
-        if (!isId(total) && total !== 0) {
-          return new Malformed('it has no total_count');
-        }
-        totalCount ??= total;
-        return entriesUnder(body, 'workflow_runs', workflowRunOf);
-      });
+      const over = query.firstPageOver;
+      const runs = await endpoint.readAll(
+        `${url}?${runQueryString(query)}`,
+        (body) => {
+          const total = isMapping(body) ? body.total_count : undefined;
+          if (!isId(total) && total !== 0) {
+            return new Malformed('it has no total_count');
+          }
+          totalCount ??= total;
+          return entriesUnder(body, 'workflow_runs', workflowRunOf);
+        },
+        () => over !== undefined && totalCount !== undefined && totalCount > over,
+      );
       return { runs, totalCount: totalCount ?? runs.length };
     },
   };

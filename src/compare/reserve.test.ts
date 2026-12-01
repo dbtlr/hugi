@@ -7,13 +7,13 @@ const MINUTE = 60_000;
 
 describe('the service’s reserve', () => {
   test('is its poll cost over the time left before the reset, plus 500', () => {
-    // 3 per repository and 2 per admitted pull request: 3 * 2 + 2 * 3 = 12 per 60 s poll, for 30 minutes.
-    expect(serviceReserve({ admittedPullRequests: 3, repositories: 2 }, 60, 30 * MINUTE)).toBe(860);
+    // 4 per repository and 2 per admitted pull request: 4 * 2 + 2 * 3 = 14 per 60 s poll, for 30 minutes.
+    expect(serviceReserve({ admittedPullRequests: 3, repositories: 2 }, 60, 30 * MINUTE)).toBe(920);
   });
 
   test('counts a part of a poll interval as its share of the cost, rounded up', () => {
     expect(serviceReserve({ admittedPullRequests: 3, repositories: 2 }, 60, 1.5 * MINUTE + 1)).toBe(
-      519,
+      522,
     );
   });
 
@@ -62,12 +62,12 @@ describe('the request budget', () => {
   test('stops before the remaining requests fall below the reserve, naming the reset', async () => {
     const { beforeRequest, onRateLimit, resetIn } = budget();
     await beforeRequest();
-    onRateLimit({ limit: 5000, remaining: 861, resetAt: resetIn(30 * MINUTE) });
+    onRateLimit({ limit: 5000, remaining: 921, resetAt: resetIn(30 * MINUTE) });
     await beforeRequest();
-    onRateLimit({ limit: 5000, remaining: 860, resetAt: resetIn(30 * MINUTE) });
+    onRateLimit({ limit: 5000, remaining: 920, resetAt: resetIn(30 * MINUTE) });
     const error = await stopped(beforeRequest());
-    expect(error.message).toContain('860 of 5000');
-    expect(error.message).toContain('860 requests');
+    expect(error.message).toContain('920 of 5000');
+    expect(error.message).toContain('920 requests');
     expect(error.message).toContain('2026-11-30T12:30:00.000Z');
   });
 
@@ -85,7 +85,7 @@ describe('the request budget', () => {
   test('works the reserve out again after a count', async () => {
     const { advance, beforeRequest, onRateLimit, resetIn } = budget([0, 10]);
     await beforeRequest();
-    // 6 per poll for 30 polls: 680. Then 26 per poll, with 29 minutes left: 1254.
+    // 8 per poll for 30 polls: 740. Then 28 per poll, with 29 minutes left: 1312.
     onRateLimit({ limit: 5000, remaining: 1000, resetAt: resetIn(30 * MINUTE) });
     await beforeRequest();
     advance(MINUTE);

@@ -80,6 +80,47 @@ describe('the commits checked', () => {
     expect(calls.filter((url) => url.includes('/actions/runs'))).toHaveLength(5);
   });
 
+  test('a truncated listing is split from its first page, without reading the rest', async () => {
+    const middle = new Date('2026-11-21T00:00:00Z');
+    const after = new Date('2026-11-21T00:00:01Z');
+    const page2 = 'https://api.github.com/repositories/1/actions/runs?page=2';
+    const { calls, fetch } = routedFetch({
+      ...base,
+      [runsUrl(SINCE, UNTIL)]: {
+        body: listing(1500, [prRun(1, sha('c'))]),
+        headers: { link: `<${page2}>; rel="next"` },
+      },
+      [page2]: { body: listing(1500, [prRun(2, sha('d'))]) },
+      [runsUrl(SINCE, middle)]: { body: listing(1, [prRun(1, sha('c'))]) },
+      [runsUrl(after, UNTIL)]: { body: listing(1, [prRun(3, sha('e'))]) },
+    });
+    const collected = await collectCommits(
+      createGitHubReader({ fetch, token: async () => 't' }),
+      'example/project',
+      { since: SINCE, until: UNTIL },
+    );
+    expect(calls).not.toContain(page2);
+    expect(collected.commits).toEqual([sha('a'), sha('b'), sha('c'), sha('e')]);
+  });
+
+  test('a run listed twice, as a listing shifts between pages, is kept once', async () => {
+    const page2 = 'https://api.github.com/repositories/1/actions/runs?page=2';
+    const { fetch } = routedFetch({
+      ...base,
+      [runsUrl(SINCE, UNTIL)]: {
+        body: listing(2, [prRun(1, sha('c'))]),
+        headers: { link: `<${page2}>; rel="next"` },
+      },
+      [page2]: { body: listing(2, [prRun(1, sha('c'))]) },
+    });
+    const collected = await collectCommits(
+      createGitHubReader({ fetch, token: async () => 't' }),
+      'example/project',
+      { since: SINCE, until: UNTIL },
+    );
+    expect(collected.pullRequestRuns.map((run) => run.id)).toEqual([1]);
+  });
+
   test('a listing still truncated within one second stops the comparison', async () => {
     const second = new Date('2026-11-20T00:00:00Z');
     const { fetch } = routedFetch({
