@@ -401,6 +401,11 @@ describe('a failed read is one error naming the repository and endpoint', () => 
     expect(failure.status).toBe(403);
   });
 
+  test('a 404 with a token is no claim that the repository is private', async () => {
+    const failure = await failing({ body: '{"message":"Not Found"}', status: 404 });
+    expect(failure.message).toBe(`GitHub's API answered 404 for ${endpoint}.`);
+  });
+
   test('a 401 carries its status', async () => {
     const failure = await failing({ body: '{}', status: 401 });
     expect(failure.status).toBe(401);
