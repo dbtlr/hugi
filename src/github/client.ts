@@ -974,7 +974,8 @@ export function createGitHubReader(options: GitHubReaderOptions): GitHubReader &
           if (!isId(total) && total !== 0) {
             return new Malformed('it has no total_count');
           }
-          totalCount ??= total;
+          // The largest count any page reports, so a run created while the pages are read is not missed.
+          totalCount = Math.max(totalCount ?? 0, total);
           return entriesUnder(body, 'workflow_runs', workflowRunOf);
         },
         () => over !== undefined && totalCount !== undefined && totalCount > over,

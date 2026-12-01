@@ -156,6 +156,34 @@ describe('the listing of a commit’s runs', () => {
     expect(routes[PUSH_RUNS].body).toContain('ci.yml@main');
     expect((await compare(routes).report).entries[0]?.class).toBe('hugi_fails');
   });
+
+  test('matches a run whose path carries a ref with slashes', async () => {
+    const routes = await pushDisagreementRoutes();
+    routes[PUSH_RUNS] = {
+      body: routes[PUSH_RUNS]!.body.replace('ci.yml"', 'ci.yml@refs/heads/main"'),
+    };
+    expect((await compare(routes).report).entries[0]?.class).toBe('hugi_fails');
+  });
+
+  test('that grows while its pages are read, repeating a run, stops the report', async () => {
+    // A run created between the two page reads shifts the listing: the second page repeats the
+    // first page's run and counts one more, and the new run is served on neither page.
+    const routes = await pushDisagreementRoutes();
+    const page = routes[PUSH_RUNS]!.body;
+    routes[PUSH_RUNS] = { body: page, headers: { link: `<${PUSH_RUNS}&page=2>; rel="next"` } };
+    routes[`${PUSH_RUNS}&page=2`] = {
+      body: page.replace('"total_count": 1', '"total_count": 2'),
+    };
+    const failure = await compare(routes).report.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(ComparisonStoppedError);
+    expect(failure).toHaveProperty(
+      'message',
+      expect.stringContaining('lists more runs than it serves'),
+    );
+  });
 });
 
 describe('what two lane entries on a commit share', () => {

@@ -67,9 +67,9 @@ function once<Value>(): (key: string, make: () => Promise<Value>) => Promise<Val
   };
 }
 
-/** A run's workflow path without the `@<ref>` GitHub may append to it. */
-function workflowPathOf(path: string): string {
-  return path.replace(/@[^/]*$/u, '');
+/** Whether a run's path is the workflow's, alone or with the `@<ref>` GitHub may append to it. */
+function isWorkflowPath(path: string, workflow: string): boolean {
+  return path === workflow || path.startsWith(`${workflow}@`);
 }
 
 /** The lane the declaration names with the entry's status name, if any. */
@@ -138,7 +138,7 @@ export function createEvidenceReader(context: EvidenceContext) {
   const hostedAt = (commit: string, workflow: string, event: EntryEvent) =>
     hostedRuns(`${commit}\0${workflow}\0${event}`, async () => {
       const runs = (await runsAt(commit, event)).filter(
-        (run) => workflowPathOf(run.path) === workflow,
+        (run) => isWorkflowPath(run.path, workflow),
       );
       const jobs = [];
       for (const run of runs) {
