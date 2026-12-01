@@ -9,12 +9,7 @@ import { readDeclaration } from '../declaration/read';
 import type { CommitFiles, DeclaredLane } from '../declaration/read';
 import { messageOf } from '../errors';
 import { GitHubReadError } from '../github/client';
-import type {
-  BranchHead,
-  CommitStatusState,
-  GitHubReader,
-  OpenPullRequest,
-} from '../github/client';
+import type { BranchHead, GitHubReader, OpenPullRequest } from '../github/client';
 import { pullRequestEvent, pullRequestRef } from '../github/pull-request';
 import type { PullRequestFacts } from '../github/pull-request';
 import { loadWorkflow } from '../lane/parse';
@@ -28,7 +23,6 @@ import { GUEST_RUNNER_PATHS } from '../vm';
 import type {
   CommitRead,
   CommitSnapshot,
-  CommitStatuses,
   LaneDecision,
   PullRequestReadFailure,
   ReadFailure,
@@ -152,42 +146,6 @@ function decideLane(
   return { kind: runs ? 'runs' : 'left-out', lane };
 }
 
-const STATUS_STATES: ReadonlySet<unknown> = new Set<CommitStatusState>([
-  'success',
-  'failure',
-  'error',
-  'pending',
-]);
-
-function isStatusState(value: unknown): value is CommitStatusState {
-  return STATUS_STATES.has(value);
-}
-
-/**
- * The statuses on `commit`, checked to be a map of context names to states and copied, so the
- * queue derived from them reads only plain, well-formed values. Anything else is the commit's
- * failed read, marked unexpected.
- */
-async function readStatuses(
-  github: GitHubReader,
-  repository: string,
-  commit: string,
-): Promise<CommitStatuses> {
-  const read: unknown = await github.commitStatuses(repository, commit);
-  if (!(read instanceof Map)) {
-    throw new Error('the commit statuses were not read as a map');
-  }
-  const entries: Iterable<readonly [unknown, unknown]> = read;
-  const statuses = new Map<string, CommitStatusState>();
-  for (const [name, state] of entries) {
-    if (typeof name !== 'string' || !isStatusState(state)) {
-      throw new Error('the commit statuses hold an entry that is not a context name and a state');
-    }
-    statuses.set(name, state);
-  }
-  return statuses;
-}
-
 /**
  * What a commit's lane declaration decides for its event: there is none, it is refused, or each
  * declared lane runs or is left out.
@@ -225,7 +183,7 @@ async function readCommit(
   if (declaration.kind === 'none') {
     return { kind: 'no-declaration' };
   }
-  const statuses = await readStatuses(github, repository, commit);
+  const statuses = await github.commitStatuses(repository, commit);
   return declaration.kind === 'refused'
     ? { cause: declaration.cause, kind: 'refused', statuses }
     : { kind: 'lanes', lanes: declaration.lanes, statuses };
@@ -268,7 +226,7 @@ function isReadFailure(error: unknown): error is GitHubReadError | SourceError {
 
 /**
  * Why a read failed; any error other than a failed GitHub or git read is marked unexpected. It
- * never throws, whatever was thrown, so recording a failure cannot fail the poll.
+ * contains whatever was thrown, so recording a failure cannot fail the poll.
  */
 function failureOf(error: unknown): ReadFailure {
   let expected = false;
@@ -280,39 +238,19 @@ function failureOf(error: unknown): ReadFailure {
   return expected ? { cause: messageOf(error) } : { cause: messageOf(error), unexpected: true };
 }
 
-/** The default branch head's branch and sha, read and checked before anything can fail on them. */
-type HeadAt = { readonly branch: string; readonly sha: string };
-
-/**
- * The default branch head's branch and sha, checked to be text. A head that is not an object, or
- * whose branch or sha is not text or cannot be read, throws, which fails the repository's read.
- */
-function headAt(head: unknown): HeadAt {
-  if (typeof head !== 'object' || head === null) {
-    throw new Error('the default branch head was not read as an object');
-  }
-  const branch: unknown = Reflect.get(head, 'branch');
-  const sha: unknown = Reflect.get(head, 'sha');
-  if (typeof branch !== 'string' || typeof sha !== 'string') {
-    throw new Error("the default branch head's branch or sha is not text");
-  }
-  return { branch, sha };
-}
-
 /**
  * The default branch head, as a `push` of that branch. Any failure to decide it, from its skip
  * instruction to its source, is its `failed` read, so the repository's pull requests are still
- * read. `at` was read before, so recording a failure reads nothing that can fail.
+ * read. The reader checked the head, so recording a failure reads nothing that can fail.
  */
 async function readPush(
   deps: PollDeps,
   repository: string,
-  at: HeadAt,
   head: BranchHead,
 ): Promise<CommitSnapshot> {
   const snapshot = (read: CommitRead): CommitSnapshot => ({
-    commit: at.sha,
-    event: { branch: at.branch, kind: 'push' },
+    commit: head.sha,
+    event: { branch: head.branch, kind: 'push' },
     read,
     repository,
   });
@@ -320,14 +258,14 @@ async function readPush(
     if (skipsWorkflows(head.message)) {
       return snapshot({ kind: 'skipped' });
     }
-    return snapshot(await readPushAt(deps, repository, at));
+    return snapshot(await readPushAt(deps, repository, head));
   } catch (error) {
     return snapshot({ kind: 'failed', ...failureOf(error) });
   }
 }
 
 /** The default branch head's read, at its source. */
-async function readPushAt(deps: PollDeps, repository: string, head: HeadAt) {
+async function readPushAt(deps: PollDeps, repository: string, head: BranchHead) {
   const source = await deps.openPush(repository, head.sha);
   const considered: Considered = {
     context: {
@@ -349,15 +287,10 @@ async function readPull(
   number: number,
 ): Promise<CommitSnapshot> {
   const facts = await deps.github.pullRequest(repository, number);
-  // Read and checked before the opener can fail, so recording its outcome reads nothing that can
-  // fail, and the queue sorts and keys by plain, well-formed values.
+  // The reader checked the facts name this pull request and its head, so recording the opener's
+  // outcome reads nothing that can fail.
   const pullRequest = pullRequestRef(facts);
-  const commit: unknown = pullRequest.headSha;
-  if (typeof commit !== 'string' || pullRequest.number !== number) {
-    throw new TypeError(
-      `the facts read for pull request ${number} lack a head sha or name another pull request`,
-    );
-  }
+  const commit = pullRequest.headSha;
   const event: CommitSnapshot['event'] = { kind: 'pull_request', pullRequest };
   const snapshot = (read: CommitRead): CommitSnapshot => ({ commit, event, read, repository });
   let source: CommitSource;
@@ -380,8 +313,8 @@ async function readPull(
 /**
  * The numbers of the pull requests whose author the allowlist admits, compared
  * case-insensitively, each once: a listing read page by page can repeat a pull request when the
- * list shifts between pages, and reading it twice could keep a head it has since left. A number
- * that is not a positive integer, or cannot be read, throws, which fails the repository's read.
+ * list shifts between pages, and reading it twice could keep a head it has since left. The reader
+ * checked each number is a positive integer.
  */
 export function admitted(
   pulls: readonly OpenPullRequest[],
@@ -390,12 +323,7 @@ export function admitted(
   const logins = new Set(allowlist.map((login) => login.toLowerCase()));
   const numbers = pulls
     .filter((pull) => pull.authorLogin !== null && logins.has(pull.authorLogin.toLowerCase()))
-    .map(({ number }) => {
-      if (!Number.isSafeInteger(number) || number <= 0) {
-        throw new Error('a listed pull request has no positive integer number');
-      }
-      return number;
-    });
+    .map(({ number }) => number);
   return [...new Set(numbers)];
 }
 
@@ -404,8 +332,8 @@ export function admitted(
  * repository-level read (the repository, its default branch, the open-pull-request listing) fails
  * the repository; a failed read of the default branch head's source fails only that head; a failed
  * read of one pull request skips only that pull request. Each value a failure is recorded under,
- * the head's sha and branch and each pull request's number, is read and checked in the
- * repository-level read, so recording a failure cannot itself fail.
+ * the head's sha and branch and each pull request's number, comes from the reader's checked
+ * values, so recording a failure cannot itself fail.
  */
 async function readRepositoryScopes(
   config: Pick<HugiConfig, 'allowlist'>,
@@ -413,16 +341,14 @@ async function readRepositoryScopes(
   repository: string,
 ): Promise<RepositorySnapshot> {
   let head: BranchHead;
-  let at: HeadAt;
   let pulls: number[];
   try {
     head = await deps.github.defaultBranchHead(repository);
-    at = headAt(head);
     pulls = admitted(await deps.github.openPullRequests(repository), config.allowlist);
   } catch (error) {
     return { kind: 'failed', repository, ...failureOf(error) };
   }
-  const defaultBranch = await readPush(deps, repository, at, head);
+  const defaultBranch = await readPush(deps, repository, head);
   const pullRequests: CommitSnapshot[] = [];
   const pullRequestFailures: PullRequestReadFailure[] = [];
   for (const number of pulls) {
@@ -455,12 +381,10 @@ async function readRepository(
 
 /**
  * Read every enrolled repository, one at a time in configuration order. Given a valid
- * configuration, it never rejects, whatever its dependencies return, throw, or reject with: a
- * read that fails, or answers a value of the wrong shape, is recorded as the `failed` read of the
- * repository, default branch head, or pull request it belongs to, and the others are still read.
- * The values `deriveQueue` reads from the snapshot, each commit's sha, its default branch or pull
- * request number, and its statuses, are checked as they are read, so deriving the queue from the
- * snapshot never throws.
+ * configuration, it never rejects, whatever its dependencies throw or reject with: a read that
+ * fails is recorded as the `failed` read of the repository, default branch head, or pull request
+ * it belongs to, and the others are still read. It does not re-check what the GitHub reader
+ * returns; the reader validates each value it hands over.
  */
 export async function pollRepositories(
   config: Pick<HugiConfig, 'allowlist' | 'repositories'>,
