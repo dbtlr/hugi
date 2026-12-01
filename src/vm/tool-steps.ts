@@ -26,12 +26,12 @@ import {
   mergeToolEnvironments,
   parseConfigListing,
   parseToolEnvironment,
-  pinnedSpecs,
+  pinSpec,
   requestedVersions,
   ToolOutputError,
   versionConflicts,
-  workflowPins,
 } from './tool-environment';
+import type { ToolPin } from './tool-environment';
 
 /** The name of the step that installs the tools from the repository's mise config. */
 export const MISE_CONFIG_STEP_NAME = 'Install tools from mise config';
@@ -107,8 +107,8 @@ type GuestScriptOptions = {
 };
 
 /** The environment of the tool environment's computation and of the workflow's tools. */
-export function workflowEnvironment(request: RunRequest): Environment {
-  return { ...githubEnvironment(request.event), ...toolVersionEnvironment(request.tools) };
+export function workflowEnvironment(request: RunRequest, pins: readonly ToolPin[]): Environment {
+  return { ...githubEnvironment(request.event), ...toolVersionEnvironment(pins) };
 }
 
 /**
@@ -119,17 +119,17 @@ export function workflowEnvironment(request: RunRequest): Environment {
  * are the ones the workflow tools set (ADR-0008). Both come from the same inputs as the first
  * environment and before the checkout, so nothing in the repository can have changed them.
  */
-export function toolEnvironmentScript(request: RunRequest): string {
-  return guestScript('tool-env', workflowEnvironment(request), [
+export function toolEnvironmentScript(request: RunRequest, pins: readonly ToolPin[]): string {
+  return guestScript('tool-env', workflowEnvironment(request, pins), [
     `cd ${shellQuote(GUEST_RUNNER_PATHS.temp)}`,
     `MISE_NO_ENV=1 mise env --json > ${shellQuote(GUEST_TOOL_FILES.environment)}`,
-    ...(request.toolSource === 'mise' ? workflowToolLines(request) : []),
+    ...(request.toolSource === 'mise' ? workflowToolLines(request, pins) : []),
   ]);
 }
 
 /** The lines that write the workflow tools' bin directories and their environment alone, from `runner.temp`. */
-function workflowToolLines(request: RunRequest): string[] {
-  const pinned = pinnedSpecs(request.tools);
+function workflowToolLines(request: RunRequest, pins: readonly ToolPin[]): string[] {
+  const pinned = pins.map(pinSpec);
   const bins = ` > ${shellQuote(GUEST_TOOL_FILES.workflowBins)}`;
   const dir = GUEST_TOOL_FILES.workflowConfigDir;
   const isolation = Object.entries(miseIsolation(dir))
@@ -147,6 +147,7 @@ function workflowToolLines(request: RunRequest): string[] {
 export function runToolEnvironment(
   ctx: HostStepContext,
   request: RunRequest,
+  pins: readonly ToolPin[],
   remainingMs: number,
 ): Promise<HostStepRun<Environment>> {
   return runHostStep(
@@ -154,7 +155,7 @@ export function runToolEnvironment(
     { index: 0, name: 'Tool environment' },
     remainingMs,
     async (tools): Promise<HostStepVerdict<Environment>> => {
-      const exitCode = await tools.exec(toolEnvironmentScript(request));
+      const exitCode = await tools.exec(toolEnvironmentScript(request, pins));
       if (exitCode !== 0) {
         const commands = request.toolSource === 'mise' ? 'mise env or mise bin-paths' : 'mise env';
         return { error: `${commands} exited with code ${exitCode}`, exitCode, ok: false };
@@ -221,10 +222,10 @@ function configRequestsScript(request: RunRequest): string {
  * Installs the config's tools with mise's lockfile off, then writes the config's tool environment,
  * computed in the workspace the way the first one is.
  */
-function configInstallScript(request: RunRequest): string {
+function configInstallScript(request: RunRequest, pins: readonly ToolPin[]): string {
   const env = {
     ...miseConfigEnvironment(request.event, request.plan.env),
-    ...toolVersionEnvironment(request.tools),
+    ...toolVersionEnvironment(pins),
     MISE_LOCKFILE: 'false',
   };
   return guestScript('mise-config install', env, [
@@ -275,7 +276,7 @@ async function workspaceConfigFiles(
       'the lane declares tools: mise, but mise loaded no config file inside the workspace',
     );
   }
-  tools.log.write(`mise config files in the workspace: ${files.join(', ')}\n`);
+  tools.log.note(`mise config files in the workspace: ${files.join(', ')}\n`);
   return { files };
 }
 
@@ -286,6 +287,7 @@ async function workspaceConfigFiles(
 async function installFromMiseConfig(
   tools: HostStepTools,
   request: RunRequest,
+  pins: readonly ToolPin[],
   first: Environment,
 ): Promise<HostStepVerdict<Environment>> {
   const found = await workspaceConfigFiles(tools, request);
@@ -304,11 +306,11 @@ async function installFromMiseConfig(
     await tools.readFile(GUEST_TOOL_FILES.configRequests),
     found.files,
   );
-  const conflicts = versionConflicts(workflowPins(request.tools), requested);
+  const conflicts = versionConflicts(pins, requested);
   if (conflicts.length > 0) {
     return failed(conflicts.join('\n'));
   }
-  const installFailure = await runScript(tools, configInstallScript(request), 'mise install');
+  const installFailure = await runScript(tools, configInstallScript(request, pins), 'mise install');
   if (installFailure) {
     return installFailure;
   }
@@ -332,12 +334,13 @@ export function runMiseConfigStep(
   ctx: HostStepContext,
   index: number,
   request: RunRequest,
+  pins: readonly ToolPin[],
   first: Environment,
   remainingMs: number,
 ): Promise<HostStepRun<Environment>> {
   return runHostStep(ctx, { index, name: MISE_CONFIG_STEP_NAME }, remainingMs, async (tools) => {
     try {
-      return await installFromMiseConfig(tools, request, first);
+      return await installFromMiseConfig(tools, request, pins, first);
     } catch (error) {
       return outputProblem(error);
     }

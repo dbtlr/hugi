@@ -11,6 +11,7 @@ import { refValues } from '../lane/refs';
 import type { EventContext } from '../lane/step-plan';
 import { GUEST_COMMAND_FILES, GUEST_RUNNER_PATHS } from './guest-paths';
 import { shellQuote } from './shell';
+import type { ToolPin } from './tool-environment';
 
 export type Environment = Readonly<Record<string, string>>;
 
@@ -271,20 +272,14 @@ export function prependPaths(
 
 /**
  * mise's per-tool version overrides (`MISE_NODE_VERSION=22.23.2`) for the
- * request's tool specs, so mise resolves the workflow's tools to the pinned
+ * workflow's tool pins, so mise resolves the workflow's tools to the pinned
  * versions whatever a config file says. A spec with no `@version` sets nothing.
  */
-export function toolVersionEnvironment(tools: readonly string[]): Environment {
+export function toolVersionEnvironment(pins: readonly ToolPin[]): Environment {
   const env: Record<string, string> = {};
-  for (const spec of tools) {
-    const at = spec.lastIndexOf('@');
-    if (at > 0) {
-      const name = spec
-        .slice(0, at)
-        .toUpperCase()
-        .replaceAll(/[^A-Z0-9]/g, '_');
-      env[`MISE_${name}_VERSION`] = spec.slice(at + 1);
-    }
+  for (const { tool, version } of pins) {
+    const name = tool.toUpperCase().replaceAll(/[^A-Z0-9]/g, '_');
+    env[`MISE_${name}_VERSION`] = version;
   }
   return env;
 }

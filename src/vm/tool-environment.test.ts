@@ -9,7 +9,7 @@ import {
   requestedVersions,
   ToolOutputError,
   versionConflicts,
-  workflowPins,
+  toolPins,
 } from './tool-environment';
 
 const WORKSPACE = '/mock/workspace';
@@ -35,11 +35,17 @@ describe('canonicalToolName', () => {
   });
 });
 
-describe('workflowPins', () => {
-  test('reads name and version, and skips a spec with no version', () => {
-    expect(workflowPins(['nodejs@22.23.2', 'bun@1.4.4', 'rust'])).toEqual([
-      { name: 'node', version: '22.23.2' },
-      { name: 'bun', version: '1.4.4' },
+describe('toolPins', () => {
+  test('reads the tool as written and the version, and skips a spec with no version', () => {
+    expect(toolPins(['nodejs@22.23.2', 'bun@1.4.4', 'rust', '@scope'])).toEqual([
+      { tool: 'nodejs', version: '22.23.2' },
+      { tool: 'bun', version: '1.4.4' },
+    ]);
+  });
+
+  test('splits on the last @, so a backend with one in its name keeps it', () => {
+    expect(toolPins(['npm:@scope/pkg@1.2.3'])).toEqual([
+      { tool: 'npm:@scope/pkg', version: '1.2.3' },
     ]);
   });
 });
@@ -212,7 +218,7 @@ describe('versionConflicts', () => {
 
   test('names the tool, both versions and the file when they differ as written', () => {
     const conflicts = versionConflicts(
-      [{ name: 'node', version: '22.23.2' }],
+      [{ tool: 'node', version: '22.23.2' }],
       new Map([['node', { file, versions: ['22'] }]]),
     );
     expect(conflicts).toEqual([
@@ -220,10 +226,19 @@ describe('versionConflicts', () => {
     ]);
   });
 
+  test('matches a pin written with an alias to the config by the canonical name', () => {
+    expect(
+      versionConflicts(
+        [{ tool: 'nodejs', version: '22.23.2' }],
+        new Map([['node', { file, versions: ['22'] }]]),
+      ),
+    ).toEqual([`node: the workflow pins 22.23.2, but ${file} requests 22; make the two agree`]);
+  });
+
   test('accepts the same version as written', () => {
     expect(
       versionConflicts(
-        [{ name: 'node', version: '22.23.2' }],
+        [{ tool: 'node', version: '22.23.2' }],
         new Map([['node', { file, versions: ['22.23.2'] }]]),
       ),
     ).toEqual([]);
@@ -231,7 +246,7 @@ describe('versionConflicts', () => {
 
   test('fails when the config requests several versions of a workflow tool', () => {
     const conflicts = versionConflicts(
-      [{ name: 'pnpm', version: '1' }],
+      [{ tool: 'pnpm', version: '1' }],
       new Map([['pnpm', { file, versions: ['1', '2'] }]]),
     );
     expect(conflicts[0]).toContain('pnpm');
@@ -242,7 +257,7 @@ describe('versionConflicts', () => {
   test('ignores tools only one side names', () => {
     expect(
       versionConflicts(
-        [{ name: 'node', version: '22' }],
+        [{ tool: 'node', version: '22' }],
         new Map([['actionlint', { file, versions: ['1.7.0'] }]]),
       ),
     ).toEqual([]);

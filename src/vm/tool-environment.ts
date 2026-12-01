@@ -20,23 +20,23 @@ export function canonicalToolName(name: string): string {
   return Object.hasOwn(ALIASES, bare) ? ALIASES[bare]! : bare;
 }
 
-export type ToolPin = { readonly name: string; readonly version: string };
+/** A workflow tool's pinned version, with the tool named as the spec wrote it (`nodejs`, not `node`). */
+export type ToolPin = { readonly tool: string; readonly version: string };
 
-/** The specs that pin a version: `tool@version`. */
-export const pinnedSpecs = (specs: readonly string[]): string[] =>
-  specs.filter((spec) => spec.lastIndexOf('@') > 0);
-
-/** The workflow tools' pins from `tool@version` specs; a spec with no version pins nothing. */
-export function workflowPins(specs: readonly string[]): ToolPin[] {
+/** The pins in `tool@version` specs; a spec with no version pins nothing. */
+export function toolPins(specs: readonly string[]): ToolPin[] {
   const pins: ToolPin[] = [];
   for (const spec of specs) {
     const at = spec.lastIndexOf('@');
     if (at > 0) {
-      pins.push({ name: canonicalToolName(spec.slice(0, at)), version: spec.slice(at + 1) });
+      pins.push({ tool: spec.slice(0, at), version: spec.slice(at + 1) });
     }
   }
   return pins;
 }
+
+/** The `tool@version` spec a pin came from, as mise takes it. */
+export const pinSpec = (pin: ToolPin): string => `${pin.tool}@${pin.version}`;
 
 /**
  * A tool environment is `mise env --json`'s object of text values, with a non-empty `PATH`. Every
@@ -179,19 +179,20 @@ export function requestedVersions(
 /** One line for each workflow tool whose pin differs from the config's request, or is requested several times. */
 export function versionConflicts(pins: readonly ToolPin[], requested: RequestedVersions): string[] {
   const conflicts: string[] = [];
-  for (const pin of pins) {
-    const request = requested.get(pin.name);
+  for (const { tool, version } of pins) {
+    const name = canonicalToolName(tool);
+    const request = requested.get(name);
     if (request === undefined) {
       continue;
     }
     const { file, versions } = request;
     if (versions.length > 1) {
       conflicts.push(
-        `${pin.name}: the workflow pins ${pin.version}, but ${file} requests several versions (${versions.join(', ')}); make the two agree`,
+        `${name}: the workflow pins ${version}, but ${file} requests several versions (${versions.join(', ')}); make the two agree`,
       );
-    } else if (versions[0] !== pin.version) {
+    } else if (versions[0] !== version) {
       conflicts.push(
-        `${pin.name}: the workflow pins ${pin.version}, but ${file} requests ${versions[0]}; make the two agree`,
+        `${name}: the workflow pins ${version}, but ${file} requests ${versions[0]}; make the two agree`,
       );
     }
   }

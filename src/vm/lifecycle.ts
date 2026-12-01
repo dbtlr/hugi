@@ -25,6 +25,7 @@ import type { StepTuning } from './step-executor';
 import type { Clock, Tart, VmProcess } from './tart';
 import { DELETE_RESERVE_MS, teardown, TEARDOWN_BUDGET_MS } from './teardown';
 import type { TeardownOutcome, TeardownTuning } from './teardown';
+import { toolPins } from './tool-environment';
 import { assertVmPrefix } from './vm-prefix';
 
 /** The prefix of a run's VM, which the run deletes when it ends. */
@@ -254,6 +255,7 @@ async function perform(
       clock,
       interrupt: deps.interrupt,
       jobDeadline,
+      pins: toolPins(request.tools),
       request,
       tart,
       tuning,

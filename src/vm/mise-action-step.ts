@@ -45,12 +45,12 @@ import {
   configFilesInWorkspace,
   configFilesOutsideWorkspace,
   parseConfigListing,
-  pinnedSpecs,
+  pinSpec,
   requestedVersions,
   ToolOutputError,
   versionConflicts,
-  workflowPins,
 } from './tool-environment';
+import type { ToolPin } from './tool-environment';
 import { configListingLines, guestScript, shellSettingKeys } from './tool-steps';
 
 /** What the step runs with. */
@@ -58,8 +58,8 @@ export type MiseActionInput = {
   readonly index: number;
   readonly name: string;
   readonly settings: MiseActionSettings;
-  /** The workflow tools' specs. */
-  readonly tools: readonly string[];
+  /** The workflow tools' pins. */
+  readonly pins: readonly ToolPin[];
   /** The environment the tool environment was computed with, where the workflow tools' bins are found. */
   readonly workflowEnv: Environment;
   /**
@@ -184,7 +184,7 @@ async function execScript(step: Step, script: string): Promise<number> {
 function exportVariable(step: Step, name: string, value: string, shown = true): void {
   step.writes.env.push([name, value]);
   if (shown) {
-    step.tools.log.write(`Setting ${name}=${value}\n`);
+    step.tools.log.note(`Setting ${name}=${value}\n`);
   }
 }
 
@@ -198,7 +198,7 @@ function exportDefault(step: Step, name: string, value: string): void {
 /** `core.addPath`: a directory in front of `PATH` for later steps and the step's own commands. */
 function addPath(step: Step, directory: string): void {
   step.writes.path.push(directory);
-  step.tools.log.write(`Adding ${directory} to PATH\n`);
+  step.tools.log.note(`Adding ${directory} to PATH\n`);
 }
 
 /** Whether the overlap check runs: whenever the step adds the shims or exports `PATH`. */
@@ -275,7 +275,7 @@ async function checkVersion(step: Step): Promise<Verdict | undefined> {
  * without checking them.
  */
 async function findWorkflowBins(step: Step): Promise<string[] | Verdict> {
-  const pinned = pinnedSpecs(step.input.tools);
+  const pinned = step.input.pins.map(pinSpec);
   if (pinned.length === 0 || !checksOverlap(step.input.settings)) {
     return [];
   }
@@ -371,7 +371,7 @@ async function checkConfig(step: Step): Promise<Verdict | undefined> {
     );
   }
   const files = configFilesInWorkspace(listing);
-  step.tools.log.write(`mise config files: ${files.length === 0 ? 'none' : files.join(', ')}\n`);
+  step.tools.log.note(`mise config files: ${files.length === 0 ? 'none' : files.join(', ')}\n`);
   const read = await runScript(step, 'requests', directory, [
     `mise ls --current --json > ${shellQuote(step.files.configRequests)}`,
   ]);
@@ -379,7 +379,7 @@ async function checkConfig(step: Step): Promise<Verdict | undefined> {
     return hugisOwn(step, `mise ls --current exited with code ${read}`);
   }
   const requested = requestedVersions(await step.tools.readFile(step.files.configRequests), files);
-  const conflicts = versionConflicts(workflowPins(step.input.tools), requested);
+  const conflicts = versionConflicts(step.input.pins, requested);
   return conflicts.length === 0 ? undefined : hugisOwn(step, conflicts.join('\n'));
 }
 
@@ -450,7 +450,7 @@ async function install(step: Step): Promise<number | Verdict> {
     return locked;
   }
   if (locked) {
-    step.tools.log.write('Detected a mise lock file, running `mise install --locked`\n');
+    step.tools.log.note('Detected a mise lock file, running `mise install --locked`\n');
   }
   const command = ['mise install', ...(locked ? ['--locked'] : [])];
   return runScript(step, 'install', workingDirectory(settings), [
@@ -532,7 +532,7 @@ async function exportEnvironment(step: Step): Promise<Verdict | undefined> {
     exportVariable(step, name, value, false);
   }
   const names = read.pairs.map(([name]) => name);
-  step.tools.log.write(`Exported ${names.length === 0 ? 'no variables' : names.join(', ')}\n`);
+  step.tools.log.note(`Exported ${names.length === 0 ? 'no variables' : names.join(', ')}\n`);
   if (settings.exportPath) {
     // Added last-first, so mise's first entry comes first on PATH.
     for (const entry of managedPaths(await step.tools.readFile(step.files.paths)).toReversed()) {
@@ -645,7 +645,7 @@ export async function runMiseActionStep(
         // GitHub's runner reads the action's GITHUB_ENV once it ends, refusing some names.
         const kept = carriedGithubEnv(writes.env);
         for (const message of kept.refused) {
-          tools.log.write(`Error: ${message}\n`);
+          tools.log.note(`Error: ${message}\n`);
         }
         carried = kept.env;
       }

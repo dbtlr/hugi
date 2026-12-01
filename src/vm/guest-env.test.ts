@@ -13,6 +13,7 @@ import {
   toolVersionEnvironment,
 } from './guest-env';
 import { GUEST_RUNNER_PATHS } from './guest-paths';
+import { toolPins } from './tool-environment';
 
 const event = {
   event: 'push',
@@ -345,7 +346,9 @@ test("a step's GITHUB_PATH additions go in front of earlier ones, without duplic
 
 test('pinned tools become mise per-tool version overrides', () => {
   expect(
-    toolVersionEnvironment(['node@22.23.2', 'pnpm@10.0.0', 'powershell-core@7.7.0', 'bun']),
+    toolVersionEnvironment(
+      toolPins(['node@22.23.2', 'pnpm@10.0.0', 'powershell-core@7.7.0', 'bun']),
+    ),
   ).toEqual({
     MISE_NODE_VERSION: '22.23.2',
     MISE_PNPM_VERSION: '10.0.0',
