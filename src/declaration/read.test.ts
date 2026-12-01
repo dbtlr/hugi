@@ -480,6 +480,20 @@ describe('lane identity', () => {
     });
   });
 
+  test('lanes of different job ids are never compared, so equal rows of two jobs are distinct', async () => {
+    const matrix = { strategy: { matrix: { n: [1] } } };
+    const result = await read('lanes:\n  - workflow: ci.yml\n    jobs: [a, b]\n', {
+      [CI]: workflow({ a: matrix, b: matrix }),
+    });
+    expect(result).toEqual({
+      kind: 'lanes',
+      lanes: [
+        { job: 'a', matrix: { n: 1 }, tools: 'workflow', workflow: CI },
+        { job: 'b', matrix: { n: 1 }, tools: 'workflow', workflow: CI },
+      ],
+    });
+  });
+
   test('different rows of one job, and the same job id with another row, are distinct', async () => {
     const result = await read(
       'lanes:\n  - workflow: ci.yml\n    jobs: [a]\n    matrix: { n: 1 }\n  - workflow: .github/hugi/ci.yml\n    jobs: [a]\n    matrix: { n: 2 }\n',

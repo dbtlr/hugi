@@ -17,13 +17,16 @@ export function stepLogName(index: number, name: string): string {
 }
 
 /**
- * An open log file on the host; `write` appends, `close` flushes and reports any write error.
+ * An open log file on the host; `write` appends, `note` appends a note of Hugi's own, and `close`
+ * flushes and reports any write error. A note starts on a line of its own, even after output with
+ * no final newline.
  * Output that arrives once `close` has begun is dropped: a guest call aborted at its deadline can
  * still deliver a chunk, and it must not fail the step whose log is already complete.
  */
 export type LogFile = {
   readonly path: string;
   readonly write: (chunk: string) => void;
+  readonly note: (text: string) => void;
   readonly close: () => Promise<void>;
 };
 
@@ -45,6 +48,16 @@ export async function openLogFile(logDir: string, fileName: string): Promise<Log
   // process before the VM is deleted.
   const failure = watchForFailure(stream);
   let closing = false;
+  let midLine = false;
+  const write = (chunk: string) => {
+    if (chunk === '') {
+      return;
+    }
+    midLine = !chunk.endsWith('\n');
+    if (!closing) {
+      stream.write(chunk);
+    }
+  };
   return {
     close: async () => {
       closing = true;
@@ -54,11 +67,8 @@ export async function openLogFile(logDir: string, fileName: string): Promise<Log
         throw error;
       }
     },
+    note: (text) => write(midLine && text !== '' ? `\n${text}` : text),
     path,
-    write: (chunk) => {
-      if (!closing) {
-        stream.write(chunk);
-      }
-    },
+    write,
   };
 }

@@ -12,8 +12,11 @@ import { acquireServeLock } from './service/lock';
 import { createProbe } from './service/probe';
 import { writeServiceState } from './service/state';
 import { resolveServeLockPath, resolveServiceStateDir } from './source/locations';
-import { FakeClock, FakeSpawn } from './vm/fake-tart';
-import { DEFAULT_TUNING } from './vm/lifecycle';
+import { advanceUntilSettled, FakeClock, FakeSpawn } from './vm/fake-tart';
+import { DEFAULT_TUNING, runInVm } from './vm/lifecycle';
+import type { RunDeps } from './vm/lifecycle';
+import type { RunRequest } from './vm/run-request';
+import { createTartCli } from './vm/tart-cli';
 import {
   TART_DELETE_DEADLINE_MS,
   TART_ESCALATION_MS,
@@ -28,23 +31,110 @@ test('--version prints the package version', async () => {
   expect(mock.stdout.text.trim()).toBe(pkg.version);
 });
 
-test('--help works without any command declared', async () => {
+test('--help prints the usage and the command list', async () => {
   const mock = mockProcess({ argv: ['--help'], env: {}, stdin: '' }),
     exitCode = await createApp().run({ process: mock });
   expect(exitCode).toBe(0);
-  expect(mock.stdout.text).toContain('hugi');
+  const help = mock.stdout.text;
+  expect(help).toContain('USAGE\n  hugi [options]\n  hugi <command> [options]\n');
+  expect(help).toContain('\nCOMMANDS\n');
+  for (const command of ['service', 'run', 'serve', 'logs', 'config', 'compare']) {
+    expect(help).toMatch(new RegExp(`^  ${command}\\b`, 'mu'));
+  }
+  expect(help).toContain('Run hugi <command> --help for command details.');
 });
 
-test('the shutdown budget covers the worst-case teardown of an interrupted run', () => {
-  const t = DEFAULT_TUNING;
-  // End the tart call in flight (it may ignore SIGTERM), kill the running step and copy its log
-  // (each bounded by the housekeeping deadline), then tear the VM down within its budget. An
-  // interrupted run starts no other guest call (lifecycle.test.ts measures this end to end).
-  const worstCaseMs = TART_ESCALATION_MS + 2 * t.housekeepingMs + t.teardownBudgetMs;
-  expect(t.teardownBudgetMs).toBe(TEARDOWN_BUDGET_MS);
-  expect(worstCaseMs).toBe(167_000);
-  expect(SHUTDOWN_BUDGET_MS).toBeGreaterThanOrEqual(worstCaseMs + 10_000);
-});
+/**
+ * An interrupt in the worst guest it can meet: `tart run`, `stop` and `delete` hang and ignore
+ * SIGTERM, every guest call answered takes 29 s (just inside its 30 s deadline) and ignores
+ * SIGTERM, and the step launcher hangs. The interrupt comes as the launcher starts. Resolves to the
+ * virtual time from the interrupt to `runInVm` returning.
+ */
+async function msFromInterruptToShutdown(): Promise<{ ms: number; deleted: boolean }> {
+  const clock = new FakeClock();
+  const interrupt = new AbortController();
+  let interruptedAt: number | undefined;
+  let bashCalls = 0;
+  const hung = { hangs: true, ignoresSigterm: true };
+  const fake = new FakeSpawn(clock, (args) => {
+    if (['run', 'stop', 'delete'].includes(args[0] ?? '')) {
+      return hung;
+    }
+    if (args[0] !== 'exec') {
+      return {};
+    }
+    if (args.includes('bash')) {
+      bashCalls += 1;
+      // The checkout and the tool environment come first; the launcher is the third `bash -s`.
+      if (bashCalls === 3) {
+        interruptedAt = clock.now();
+        interrupt.abort();
+        return hung;
+      }
+      return {};
+    }
+    return args.at(-1)?.endsWith('/tool-environment.json')
+      ? { output: '{"PATH":"/usr/bin"}' }
+      : { ignoresSigterm: true, output: '0', takesMs: 29_000 };
+  });
+  const logDir = await mkdtemp(join(tmpdir(), 'hugi-shutdown-'));
+  try {
+    const request: RunRequest = {
+      event: {
+        event: 'push',
+        refName: 'main',
+        refType: 'branch',
+        repository: 'dbtlr/hugi',
+        sha: 'abc123',
+      },
+      image: 'hugi-golden',
+      logDir,
+      plan: {
+        env: {},
+        lane: { job: 'test', matrix: {}, workflow: '.github/workflows/ci.yml' },
+        name: 'test',
+        steps: [
+          {
+            continueOnError: false,
+            env: {},
+            index: 1,
+            kind: 'run',
+            name: 'Step 1',
+            script: 'echo 1',
+            shell: 'bash',
+            when: 'success',
+          },
+        ],
+        timeoutMinutes: 10,
+      },
+      source: { cloneUrl: 'https://github.com/dbtlr/hugi.git', kind: 'remote' },
+      toolSource: 'workflow',
+      tools: [],
+    };
+    const deps: RunDeps = {
+      clock,
+      interrupt: interrupt.signal,
+      newId: () => 'test1',
+      tart: createTartCli(fake.spawn, clock),
+      warn: () => undefined,
+    };
+    const result = await advanceUntilSettled(clock, runInVm(request, deps), 250);
+    expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+    return {
+      deleted: fake.calls.some((call) => call.args[0] === 'delete'),
+      ms: clock.now() - (interruptedAt ?? Number.NaN),
+    };
+  } finally {
+    await rm(logDir, { force: true, recursive: true });
+  }
+}
+
+test('an interrupted run finishes, its VM deleted, within the shutdown budget', async () => {
+  const { deleted, ms } = await msFromInterruptToShutdown();
+  expect(deleted).toBe(true);
+  expect(ms).toBeGreaterThan(0);
+  expect(ms).toBeLessThanOrEqual(SHUTDOWN_BUDGET_MS);
+}, 60_000);
 
 test('the teardown budget holds a full stop and two full delete attempts, escalation included', () => {
   const stopPhaseMs = TART_STOP_DEADLINE_MS + 2 * DEFAULT_TUNING.stopGraceMs;

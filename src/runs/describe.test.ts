@@ -71,3 +71,27 @@ test('a running run is pending, and a run with no verdict has no status', () => 
   expect(laneStatusOf(sampleRunningRecord())).toEqual({ runId: RUN_ID, state: 'pending' });
   expect(laneStatusOf(sampleRecord({ verdict: 'none' }))).toBeUndefined();
 });
+
+const failedTest = (detail: string) =>
+  sampleRecord({
+    detail,
+    steps: [{ index: 2, log: '02-test.log', name: 'Test', outcome: 'failure' }],
+  });
+
+test("a failing step's detail gives the README's description form, not a repeat of the step", () => {
+  expect(descriptionOf(failedTest('step 2 "Test" failed with exit code 3'), 'c'.repeat(40))).toBe(
+    `Failed at Test: exit 3 [run ${RUN_ID}] (merge cccccccccccc)`,
+  );
+  expect(descriptionOf(failedTest('step 2 "Test" timed out'))).toBe(
+    `Failed at Test: timed out [run ${RUN_ID}]`,
+  );
+  expect(descriptionOf(failedTest('step 2 "Test" failed: no such file'))).toBe(
+    `Failed at Test: no such file [run ${RUN_ID}]`,
+  );
+  expect(
+    descriptionOf(
+      failedTest('job timed out after 30 minutes during step 2 "Test"'),
+      'c'.repeat(40),
+    ),
+  ).toBe(`Failed at Test: job timed out after 30 minutes [run ${RUN_ID}] (merge cccccccccccc)`);
+});

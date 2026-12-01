@@ -39,7 +39,7 @@ const include = (count: number) => [
 ];
 
 describe('the keys of a matrix', () => {
-  test('accepts the cap in axes, expanded without copying rows per axis', () => {
+  test('accepts the cap in axes as one row with every key', () => {
     const rows = matrixRows({ matrix: axes(MAX_MATRIX_KEYS) })!;
     expect(rows).toHaveLength(1);
     expect(Object.keys(rows[0]!)).toHaveLength(MAX_MATRIX_KEYS);

@@ -37,5 +37,12 @@ jobs:
       - name: Build
         run: bun run build
 
+      # The compiled binary must report the version the package declares.
       - name: Smoke test the binary
-        run: ./dist/hugi --version
+        run: |
+          built="$(./dist/hugi --version)"
+          declared="$(jq -r .version package.json)"
+          if [ "$built" != "$declared" ]; then
+            echo "dist/hugi --version printed '$built'; package.json declares '$declared'" >&2
+            exit 1
+          fi

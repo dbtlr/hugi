@@ -27,6 +27,12 @@ import type { MiseActionResolution } from '../toolchain/types';
 import { buildWorkspaceScript, checkoutStepIndex } from './checkout';
 import { withDeadline } from './deadline';
 import {
+  describeFailure,
+  describeInterrupt,
+  describeJobTimeout,
+  describeVmLoss,
+} from './failure-detail';
+import {
   carriedGithubEnv,
   githubEnvironment,
   parseEnvFile,
@@ -50,6 +56,7 @@ import type { RunRequest, StepResult } from './run-request';
 import { shellQuote } from './shell';
 import { buildStepLauncher } from './step-launcher';
 import type { Clock, Tart } from './tart';
+import type { ToolPin } from './tool-environment';
 import {
   runMiseConfigStep,
   runToolEnvironment,
@@ -71,6 +78,8 @@ export type StepRunContext = {
   readonly clock: Clock;
   readonly vm: string;
   readonly request: RunRequest;
+  /** The pins in `request.tools`, parsed once. */
+  readonly pins: readonly ToolPin[];
   readonly interrupt: AbortSignal;
   /** Aborts when the VM process exits after boot. */
   readonly vmLost: AbortSignal;
@@ -216,25 +225,13 @@ async function copyLog(
   epilogue = '',
 ): Promise<string> {
   const log = await openLogFile(ctx.request.logDir, stepLogName(step.index, step.name));
-  let midLine = false;
-  const write = (chunk: string) => {
-    if (chunk !== '') {
-      midLine = !chunk.endsWith('\n');
-      log.write(chunk);
-    }
-  };
-  const note = (text: string) => {
-    if (text !== '') {
-      write(midLine ? `\n${text}` : text);
-    }
-  };
   try {
-    const copied = await copyGuestFile(guestCall(ctx), files.log, write);
+    const copied = await copyGuestFile(guestCall(ctx), files.log, log.write);
     if (!copied.ok) {
       ctx.warn(`could not copy the log of step ${step.index} from ${ctx.vm}: ${copied.why}`);
-      note(`hugi: could not copy this step's log from the VM (${copied.why})\n`);
+      log.note(`hugi: could not copy this step's log from the VM (${copied.why})\n`);
     }
-    note(epilogue);
+    log.note(epilogue);
   } finally {
     await log.close();
   }
@@ -373,7 +370,7 @@ function cutShortBy(timedOut: boolean, jobLimited: boolean): StepEnd {
 function runnerEnvironment(ctx: StepRunContext, carried: CarriedState): Environment {
   const runner = {
     ...githubEnvironment(ctx.request.event),
-    ...toolVersionEnvironment(ctx.request.tools),
+    ...toolVersionEnvironment(ctx.pins),
     ...carried.toolEnvironment,
   };
   if (!carried.afterMiseAction) {
@@ -500,14 +497,6 @@ async function runOneStep(
   };
 }
 
-function describeFailure(result: StepResult): string {
-  if (result.outcome === 'timeout') {
-    return `step ${result.index} "${result.name}" timed out`;
-  }
-  const how = result.error ? `failed: ${result.error}` : `failed with exit code ${result.exitCode}`;
-  return `step ${result.index} "${result.name}" ${how}`;
-}
-
 /** The synthetic first step that installs the request's tools; absent when there are none. */
 function installToolsStep(tools: readonly string[]): RunStep | undefined {
   if (tools.length === 0) {
@@ -531,17 +520,16 @@ function stopFor(
   end: Exclude<StepEnd, 'exited' | 'step-timeout'>,
   result: StepResult,
 ): Required<PlanOutcome> {
-  const during = `during step ${result.index} "${result.name}"`;
   if (end === 'interrupted') {
-    return { detail: `interrupted ${during}`, reason: 'interrupted' };
+    return { detail: describeInterrupt(result), reason: 'interrupted' };
   }
   if (end === 'job-timeout') {
     return {
-      detail: `job timed out after ${ctx.request.plan.timeoutMinutes} minutes ${during}`,
+      detail: describeJobTimeout(ctx.request.plan.timeoutMinutes, result),
       reason: 'timeout',
     };
   }
-  return { detail: `${result.error ?? 'the VM was lost'} (${during})`, reason: 'infrastructure' };
+  return { detail: describeVmLoss(result, result.error), reason: 'infrastructure' };
 }
 
 function hostContext(ctx: StepRunContext): HostStepContext {
@@ -603,7 +591,7 @@ async function computeToolEnvironment(
   if (walk.stop || walk.failed || remainingMs <= 0) {
     return;
   }
-  const run = await runToolEnvironment(hostContext(ctx), ctx.request, remainingMs);
+  const run = await runToolEnvironment(hostContext(ctx), ctx.request, ctx.pins, remainingMs);
   if (run.end === 'exited' && run.result.outcome === 'success' && run.value) {
     walk.carried = { ...walk.carried, toolEnvironment: run.value };
     return;
@@ -678,9 +666,9 @@ async function runMiseAction(
       extraPath: carried.extraPath,
       index: step.index,
       name: step.name,
+      pins: ctx.pins,
       settings: action.settings,
-      tools: ctx.request.tools,
-      workflowEnv: workflowEnvironment(ctx.request),
+      workflowEnv: workflowEnvironment(ctx.request, ctx.pins),
       ...(carried.toolEnvironment?.PATH === undefined
         ? {}
         : { toolPath: carried.toolEnvironment.PATH }),
@@ -714,6 +702,7 @@ async function runMiseConfig(
     hostContext(ctx),
     step.index,
     ctx.request,
+    ctx.pins,
     first,
     remainingMs,
   );
@@ -768,7 +757,7 @@ export async function runSteps(ctx: StepRunContext, results: StepResult[]): Prom
     }
     if (remainingMs <= 0) {
       walk.stop = {
-        detail: `job timed out after ${ctx.request.plan.timeoutMinutes} minutes`,
+        detail: describeJobTimeout(ctx.request.plan.timeoutMinutes),
         reason: 'timeout',
       };
       results.push(skipped(step));

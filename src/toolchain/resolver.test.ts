@@ -524,6 +524,22 @@ test.each<{ contents: string | undefined; inputs: Record<string, string>; reason
   (await expectFailure(resolution)).toThrow(reason);
 });
 
+test.each(['../.tool-versions', '/.tool-versions'])(
+  'a bun-version-file of %j is rejected before any file is read',
+  async (versionFile) => {
+    const requested: string[] = [];
+    const resolution = resolveToolchains(
+      plan(action('oven-sh/setup-bun@v2', { 'bun-version-file': versionFile })),
+      async (path) => {
+        requested.push(path);
+        return 'bun 1.4.4\n';
+      },
+    );
+    (await expectFailure(resolution)).toThrow(UnsupportedActionError);
+    expect(requested).toEqual([]);
+  },
+);
+
 test.each([
   undefined,
   '{}',

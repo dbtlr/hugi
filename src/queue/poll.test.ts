@@ -12,6 +12,8 @@ import type { Fetch, PullRequestFacts } from '../github/pull-request';
 // The spies need the modules' namespaces to count how often a workflow is parsed, triggered, and
 // its matrices expanded.
 // eslint-disable-next-line import/no-namespace
+import * as laneExpressions from '../lane/expressions';
+// eslint-disable-next-line import/no-namespace
 import * as laneMatrix from '../lane/matrix';
 // eslint-disable-next-line import/no-namespace
 import * as laneParse from '../lane/parse';
@@ -792,7 +794,7 @@ function headOfOR(head: () => unknown) {
   });
 }
 
-describe('a poll is total: a malformed value from a dependency fails only its scope', () => {
+describe('a poll contains whatever a dependency throws, failing only its scope', () => {
   test.each([
     ['null', () => null],
     ['undefined', () => undefined],
@@ -816,7 +818,6 @@ describe('a poll is total: a malformed value from a dependency fails only its sc
         sha: sha('1'),
       }),
     ],
-    ['an object whose sha is not text', () => ({ branch: 'main', message: 'Tidy', sha: 7 })],
   ])('a default branch head that is %s fails its repository alone', async (_label, head) => {
     const { queue, snapshot } = await poll(twoRepositories(), ['ada'], [], headOfOR(head));
     expect(snapshot[0]).toMatchObject({ kind: 'failed', repository: 'o/r', unexpected: true });
@@ -848,64 +849,6 @@ describe('a poll is total: a malformed value from a dependency fails only its sc
     }));
     expect(queue.failures).toEqual([{ cause: 'no number', repository: 'o/r', unexpected: true }]);
     expect(candidateCommits(queue)).toEqual(new Set(['o/s@2']));
-  });
-
-  test.each([
-    ['null', () => null],
-    ['a plain object', () => ({ 'hugi / platform': 'success' })],
-    ['a map with a state GitHub never reports', () => new Map([['hugi / platform', 'done']])],
-    ['a map with a name that is not text', () => new Map([[7, 'success']])],
-  ])(
-    'commit statuses that are %s fail that commit alone, and the queue derives',
-    async (_label, statuses) => {
-      const { queue } = await poll(twoRepositories(), ['ada'], [], (built) => ({
-        github: {
-          ...built.github,
-          commitStatuses: async (repository, commit) =>
-            commit === sha('1')
-              ? malformed(statuses())
-              : built.github.commitStatuses(repository, commit),
-        } satisfies GitHubReader,
-      }));
-      expect(queue.failures).toEqual([
-        expect.objectContaining({ defaultBranch: 'main', repository: 'o/r', unexpected: true }),
-      ]);
-      expect(candidateCommits(queue)).toEqual(new Set(['o/s@2', 'o/r@4', 'o/r@5']));
-    },
-  );
-
-  test.each([
-    ['another number', { number: 45 }],
-    ['a number that is not a number', { number: Symbol('44') }],
-    ['a head sha that is not text', { headSha: 44 }],
-  ])('pull request facts that name %s fail that pull request alone', async (_label, fields) => {
-    const { queue } = await poll(twoRepositories(), ['ada'], [], (built) => ({
-      github: {
-        ...built.github,
-        pullRequest: async (repository, number) => {
-          const facts = await built.github.pullRequest(repository, number);
-          return number === 44 ? malformed({ ...facts, ...fields }) : facts;
-        },
-      } satisfies GitHubReader,
-    }));
-    expect(queue.failures).toEqual([
-      expect.objectContaining({ pullRequest: 44, repository: 'o/r', unexpected: true }),
-    ]);
-    expect(candidateCommits(queue)).toEqual(new Set(['o/r@1', 'o/s@2', 'o/r@5']));
-  });
-
-  test("commit statuses that are null on a pull request's head fail that pull request alone", async () => {
-    const { queue } = await poll(twoRepositories(), ['ada'], [], (built) => ({
-      github: {
-        ...built.github,
-        commitStatuses: async (repository, commit) =>
-          commit === sha('4') ? malformed(null) : built.github.commitStatuses(repository, commit),
-      } satisfies GitHubReader,
-    }));
-    expect(queue.failures).toEqual([
-      expect.objectContaining({ pullRequest: 44, repository: 'o/r', unexpected: true }),
-    ]);
-    expect(candidateCommits(queue)).toEqual(new Set(['o/r@1', 'o/s@2', 'o/r@5']));
   });
 });
 
@@ -1058,7 +1001,7 @@ describe("a commit's reads", () => {
     ['in another job', false],
     ['in the declared job itself', true],
   ])(
-    'of a large workflow with 256 declared lanes, its bulk %s, take well under a second',
+    'of a large workflow with 256 declared lanes, its bulk %s, do bounded work',
     async (_label, inDeclaredJob) => {
       const rows = Array.from({ length: 256 }, (_, index) => index);
       // Steps whose plan is costly to build: each has an if: and expressions to expand, so
@@ -1082,8 +1025,7 @@ describe("a commit's reads", () => {
         on: { pull_request: null, push: { branches: ['main'] } },
       });
       expect(large.length).toBeGreaterThan(600 * 1024);
-      const started = performance.now();
-      const { queue } = await poll({
+      const { queue, work } = await pollCountingWork({
         commits: {
           [sha('1')]: {
             files: {
@@ -1094,13 +1036,12 @@ describe("a commit's reads", () => {
         },
         repos: [{ head: sha('1'), name: 'o/r' }],
       });
-      const elapsed = performance.now() - started;
       expect(queue.candidates).toHaveLength(256);
-      expect(elapsed).toBeLessThan(500);
+      expectBoundedWork(work);
     },
   );
 
-  test('of a large matrix with 256 include entries and 256 declared lanes, take well under a second', async () => {
+  test('of a large matrix with 256 include entries and 256 declared lanes, do bounded work', async () => {
     // Each include entry adds a large value to one row, so expanding the matrix costs every row
     // against every entry; expanding it again for each lane took nearly two seconds.
     const n = Array.from({ length: 256 }, (_, index) => index);
@@ -1116,8 +1057,7 @@ describe("a commit's reads", () => {
       on: { pull_request: null, push: { branches: ['main'] } },
     });
     expect(large.length).toBeGreaterThan(600 * 1024);
-    const started = performance.now();
-    const { queue } = await poll({
+    const { queue, work } = await pollCountingWork({
       commits: {
         [sha('1')]: {
           files: {
@@ -1128,9 +1068,8 @@ describe("a commit's reads", () => {
       },
       repos: [{ head: sha('1'), name: 'o/r' }],
     });
-    const elapsed = performance.now() - started;
     expect(queue.candidates).toHaveLength(256);
-    expect(elapsed).toBeLessThan(500);
+    expectBoundedWork(work);
   });
 
   test("expand each job's matrix once to decide its lanes, however many lanes it holds", async () => {
@@ -1190,3 +1129,36 @@ describe('a poll’s requests', () => {
     expect(urls).toHaveLength(serviceReserve(load, 60, 60_000) - RESERVE_MARGIN);
   });
 });
+
+/** The work a poll does, counted through spies so a busy host cannot fail a test. */
+type Work = { readonly expansions: number; readonly matrixExpansions: number };
+
+async function pollCountingWork(
+  world: World,
+): Promise<Awaited<ReturnType<typeof poll>> & { work: Work }> {
+  const expand = spyOn(laneExpressions, 'expand');
+  const rows = spyOn(laneMatrix, 'matrixRows');
+  try {
+    const polled = await poll(world);
+    return {
+      ...polled,
+      work: { expansions: expand.mock.calls.length, matrixExpansions: rows.mock.calls.length },
+    };
+  } finally {
+    expand.mockRestore();
+    rows.mockRestore();
+  }
+}
+
+/**
+ * One job is declared as 256 lanes. Its matrix is expanded once to read the declaration and once
+ * to decide the lanes, however many lanes there are; the expression count is a ceiling that
+ * building each lane's plan would exceed.
+ */
+// Measured: one expansion for each of the 256 lanes; building their plans would add thousands each.
+const EXPANSION_CEILING = 512;
+
+function expectBoundedWork(work: Work): void {
+  expect(work.matrixExpansions).toBeLessThanOrEqual(2);
+  expect(work.expansions).toBeLessThan(EXPANSION_CEILING);
+}

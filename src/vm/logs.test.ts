@@ -63,3 +63,26 @@ test('output that arrives after close is dropped, not raised', async () => {
     process.off('uncaughtException', record);
   }
 });
+
+test('a note starts on its own line after output with no final newline, and not after a complete line', async () => {
+  const log = await openLogFile(scratch, '03-notes.log');
+  log.write('partial');
+  log.note('first note\n');
+  log.note('second note\n');
+  log.write('more');
+  log.write(' output\n');
+  log.note('third note\n');
+  await log.close();
+  expect(await readFile(log.path, 'utf8')).toBe(
+    'partial\nfirst note\nsecond note\nmore output\nthird note\n',
+  );
+});
+
+test('an empty note writes nothing, and leaves the line state alone', async () => {
+  const log = await openLogFile(scratch, '04-empty-note.log');
+  log.write('partial');
+  log.note('');
+  log.note('after\n');
+  await log.close();
+  expect(await readFile(log.path, 'utf8')).toBe('partial\nafter\n');
+});

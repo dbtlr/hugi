@@ -125,7 +125,7 @@ export async function runHostStep<Value>(
     const verdict = finished.value;
     if (!verdict.ok) {
       const error = verdict.error ?? `${step.name} failed`;
-      log.write(`Error: ${error}\n`);
+      log.note(`Error: ${error}\n`);
       return {
         end: failureIsInfrastructure ? 'infrastructure' : 'exited',
         result: {

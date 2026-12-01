@@ -112,3 +112,26 @@ test('the step log is closed and kept whichever way the step ends', async () => 
   const run = await pending;
   expect(await readFile(run.result.logFile ?? '', 'utf8')).toBe('');
 });
+
+test("a failing step's error note starts on its own line after output with no final newline", async () => {
+  const { ctx } = await context();
+  const run = await runHostStep(ctx, step, 5000, async (tools) => {
+    tools.log.write('partial output');
+    return { error: 'it broke', ok: false };
+  });
+  expect(await readFile(run.result.logFile ?? '', 'utf8')).toBe(
+    'partial output\nError: it broke\n',
+  );
+});
+
+test('a note a body writes after unterminated output starts on its own line', async () => {
+  const { ctx } = await context();
+  const run = await runHostStep(ctx, step, 5000, async (tools) => {
+    tools.log.write('partial output');
+    tools.log.note('Exported no variables\n');
+    return { ok: true };
+  });
+  expect(await readFile(run.result.logFile ?? '', 'utf8')).toBe(
+    'partial output\nExported no variables\n',
+  );
+});
