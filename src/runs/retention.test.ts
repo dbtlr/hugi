@@ -188,6 +188,17 @@ describe('retention by size', () => {
     expect((await applyRetention(runsDir, limits, { now: NOW })).deleted).toEqual([]);
   });
 
+  test('a symlink to a directory inside a run counts as the link, not as the directory contents', async () => {
+    const id = await addRun('aaaaaa', 20, 10);
+    const outside = join(root, 'outside-dir');
+    await mkdir(outside);
+    await writeFile(join(outside, 'big'), '');
+    await truncate(join(outside, 'big'), 50_000);
+    await symlink(outside, join(runsDir, id, 'dirlink'));
+    const limits = { maxAgeDays: 30, maxSizeGb: 10_000 / GB };
+    expect((await applyRetention(runsDir, limits, { now: NOW })).deleted).toEqual([]);
+  });
+
   test('does not follow a symlinked directory named like a run, nor count what it points to', async () => {
     const real = await addRun('aaaaaa', 20, 1000);
     const outside = join(root, 'outside');

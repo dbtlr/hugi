@@ -375,18 +375,28 @@ async function runFirstCandidate(
   withLanes: readonly string[],
   github: ServePorts['fetch'] = laneGitHub(pull),
   detailsOrigin?: string,
+  /** What the VM runner does besides ending the run: throw `failure`, and the log the ports use. */
+  options: { failure?: Error; log?: ServePorts['log'] } = {},
 ) {
   const stop = new AbortController();
   const seen: { request: RunRequest; deps: RunDeps }[] = [];
   const runInVm = async (request: RunRequest, deps: RunDeps): Promise<RunResult> => {
     seen.push({ deps, request });
     stop.abort();
+    if (options.failure !== undefined) {
+      throw options.failure;
+    }
     return PASSED;
   };
   const git = fakeGit(withLanes);
   const { argvs, clock, ports, started } = portsOf(
     (command, args) => (command.endsWith('git') ? git(args) : { output: '[]' }),
-    { fetch: github, runInVm, signal: stop.signal },
+    {
+      fetch: github,
+      runInVm,
+      signal: stop.signal,
+      ...(options.log === undefined ? {} : { log: options.log }),
+    },
   );
   const deps = serveDeps(ports);
   const admitting = { ...config, allowlist: ['dbtlr'] };
@@ -443,6 +453,20 @@ describe("a candidate's run, through the coordinator", () => {
 });
 
 describe('the coordinator after a run', () => {
+  test("a VM run that throws is logged as an error through the service's log", async () => {
+    const errors: string[] = [];
+    const log = {
+      error: (message: string) => errors.push(message),
+      info: () => {},
+      warn: () => {},
+    };
+    await runFirstCandidate(false, [BRANCH_HEAD], laneGitHub(false), undefined, {
+      failure: new Error('tart vanished'),
+      log,
+    });
+    expect(errors).toEqual([expect.stringContaining('tart vanished')]);
+  });
+
   test("a service run's record lands in the runs directory", async () => {
     const run = await runFirstCandidate(false, [BRANCH_HEAD]);
     const runs = await readdir(run.paths.runsDir);

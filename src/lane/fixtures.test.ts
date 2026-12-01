@@ -111,6 +111,12 @@ test.each(fixtures)("$oracle matches the spike's ordered, expanded run steps", a
     });
     expect(plan.steps.map(({ index }) => index)).toEqual([1, 2, 3, 4, 5, 7, 8, 9]);
   }
+  if (fixture.oracle === 'norn-platform') {
+    const folding = plan.steps.find(
+      (step) => step.kind === 'run' && step.name === 'Folding-root spelling bar',
+    );
+    expect(folding?.env).toEqual({ LANE_FEATURES: 'induced-failure' });
+  }
   if (fixture.oracle === 'mimir-build') {
     expect(plan.steps[5]?.env).toEqual({ ASSET: 'mimir-darwin-arm64' });
     expect(plan.steps[6]?.env).toEqual({
