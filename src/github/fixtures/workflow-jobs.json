@@ -1,0 +1,57 @@
+{
+  "total_count": 6,
+  "jobs": [
+    {
+      "id": 137687090072,
+      "run_id": 45173024921,
+      "run_attempt": 1,
+      "name": "build and test (norn-host and norn-testkit)",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-23T12:18:22Z",
+      "completed_at": "2026-11-23T12:19:31Z",
+      "runner_id": 1000049924,
+      "html_url": "https://github.com/example/project/actions/runs/45173024921/job/137687090072",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "number": 2
+        },
+        {
+          "name": "Run Swatinem/rust-cache@v2",
+          "number": 3
+        }
+      ]
+    },
+    {
+      "id": 137687090428,
+      "run_id": 45173024921,
+      "run_attempt": 1,
+      "name": "architecture gate",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-23T12:18:22Z",
+      "completed_at": "2026-11-23T12:19:00Z",
+      "runner_id": 1000049925,
+      "html_url": "https://github.com/example/project/actions/runs/45173024921/job/137687090428",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1
+        },
+        {
+          "name": "Pull rhysd/actionlint:1.7.12",
+          "number": 2
+        },
+        {
+          "name": "Run actions/checkout@v7",
+          "number": 3
+        }
+      ]
+    }
+  ]
+}

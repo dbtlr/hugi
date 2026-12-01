@@ -1,7 +1,8 @@
 /**
  * Reads what the poller needs from GitHub's REST API with an installation token: a repository's
  * default branch head with its message, its open pull requests, one pull request's merge facts,
- * and a commit's statuses. Every read is bounded by a time limit, and every failure is one
+ * and a commit's statuses, and, for `hugi compare`, a repository's commits, posted statuses, files
+ * and hosted workflow runs, jobs and job logs. Every read is bounded by a time limit, and every failure is one
  * `GitHubReadError` naming the repository and the endpoint.
  */
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -28,13 +29,27 @@ export class GitHubReadError extends Error {
   readonly endpoint: string;
   /** The HTTP status GitHub answered, when it answered one. */
   readonly status?: number;
+  /**
+   * The Hugi GitHub App permission the read needs, such as `Actions: read`, when GitHub refused
+   * it because the App's installation lacks that permission.
+   */
+  readonly missingPermission?: string;
 
-  constructor(repository: string, endpoint: string, message: string, status?: number) {
+  constructor(
+    repository: string,
+    endpoint: string,
+    message: string,
+    status?: number,
+    missingPermission?: string,
+  ) {
     super(message);
     this.repository = repository;
     this.endpoint = endpoint;
     if (status !== undefined) {
       this.status = status;
+    }
+    if (missingPermission !== undefined) {
+      this.missingPermission = missingPermission;
     }
   }
 }
@@ -60,6 +75,111 @@ export type OpenPullRequest = {
   readonly baseRef: string;
 };
 
+/** A commit on a branch, with the time it was committed. */
+export type BranchCommit = { readonly sha: string; readonly committedAt: Date };
+
+/** A status as GitHub lists it: every post is an entry, so a context may appear many times. */
+export type PostedStatus = {
+  readonly context: string;
+  readonly state: CommitStatusState;
+  readonly description: string | null;
+  readonly targetUrl: string | null;
+  readonly createdAt: Date;
+  /** The poster's login, such as `hugi[bot]`; `null` when the account is gone. */
+  readonly creatorLogin: string | null;
+};
+
+/** A hosted workflow run. */
+export type WorkflowRun = {
+  readonly id: number;
+  /** The workflow file, such as `.github/workflows/ci.yml`. */
+  readonly path: string;
+  readonly event: string;
+  readonly headSha: string;
+  readonly headBranch: string | null;
+  readonly status: string;
+  readonly conclusion: string | null;
+  readonly createdAt: Date;
+  readonly runAttempt: number;
+  readonly pullRequestNumbers: readonly number[];
+  readonly htmlUrl: string;
+};
+
+/** One job of a hosted workflow run. */
+export type WorkflowJob = {
+  readonly id: number;
+  readonly runId: number;
+  readonly runAttempt: number;
+  readonly name: string;
+  readonly status: string;
+  readonly conclusion: string | null;
+  readonly startedAt: string | null;
+  readonly completedAt: string | null;
+  readonly runnerId: number | null;
+  readonly htmlUrl: string;
+  readonly stepCount: number;
+};
+
+/** What `workflowRuns` lists: every field is optional, and each one narrows the listing. */
+export type WorkflowRunQuery = {
+  /** A workflow file name such as `ci.yml`; absent lists the runs of every workflow. */
+  readonly workflowFile?: string;
+  readonly event?: string;
+  /** Runs created from `from` to `to`, both inclusive. */
+  readonly created?: { readonly from: Date; readonly to: Date };
+  readonly headSha?: string;
+  readonly branch?: string;
+};
+
+/** A listing of runs and GitHub's count of all the runs the query matches (at most 1,000 are served). */
+export type WorkflowRunListing = {
+  readonly totalCount: number;
+  readonly runs: readonly WorkflowRun[];
+};
+
+/** A pull request holding a commit. */
+export type CommitPullRequest = {
+  readonly number: number;
+  readonly headRef: string;
+  readonly baseRef: string;
+  readonly state: string;
+};
+
+/** The requests left in the token's rate limit window, from GitHub's `x-ratelimit-*` headers. */
+export type RateLimit = {
+  readonly remaining: number;
+  readonly limit: number;
+  readonly resetAt: Date;
+};
+
+/** The reads `hugi compare` adds to the poller's: a repository's commits, statuses, files and hosted runs. */
+export type ComparisonReader = {
+  /** The repository's default branch name. */
+  readonly defaultBranch: (repository: string) => Promise<string>;
+  /** The branch's commits committed at or after `since`, newest first, as GitHub lists them. */
+  readonly commitsSince: (
+    repository: string,
+    branch: string,
+    since: Date,
+  ) => Promise<BranchCommit[]>;
+  /** Every status posted to the commit, newest first as GitHub lists them. */
+  readonly statusList: (repository: string, sha: string) => Promise<PostedStatus[]>;
+  /** The full sha of `ref`, or `null` when GitHub does not serve it (404 or 422). */
+  readonly commit: (repository: string, ref: string) => Promise<string | null>;
+  /** The text of `path` at `sha`, or `null` when the file does not exist there. */
+  readonly fileAt: (repository: string, path: string, sha: string) => Promise<string | null>;
+  readonly workflowRuns: (
+    repository: string,
+    query: WorkflowRunQuery,
+  ) => Promise<WorkflowRunListing>;
+  /** Every job of a run, including those of earlier attempts. */
+  readonly runJobs: (repository: string, runId: number) => Promise<WorkflowJob[]>;
+  /** The pull requests that hold the commit. */
+  readonly commitPullRequests: (repository: string, sha: string) => Promise<CommitPullRequest[]>;
+  /** A job's log text, or `null` when GitHub no longer has it (404 or 410). */
+  readonly jobLog: (repository: string, jobId: number) => Promise<string | null>;
+};
+
 export type GitHubReader = {
   readonly defaultBranchHead: (repository: string) => Promise<BranchHead>;
   readonly openPullRequests: (repository: string) => Promise<OpenPullRequest[]>;
@@ -76,6 +196,10 @@ export type GitHubReaderOptions = {
   readonly token: TokenProvider;
   /** How long each request may take, its body included. */
   readonly timeoutMs?: number;
+  /** Awaited before every request this reader sends; a throw stops the request. */
+  readonly beforeRequest?: () => void | Promise<void>;
+  /** Called with each answer's `x-ratelimit-*` headers, when it carries all three. */
+  readonly onRateLimit?: (limit: RateLimit) => void;
 };
 
 const API = 'https://api.github.com';
@@ -86,8 +210,14 @@ const PER_PAGE = 100;
 /** A Link header that never ends cannot hold a poll: 50 pages is 5000 entries. */
 const MAX_PAGES = 50;
 
+/** The largest job log Hugi reads. */
+const MAX_LOG_BYTES = 64 * 1024 * 1024;
+
 /** What the token's time limit resolves to when it runs out first. */
 const EXPIRED = Symbol('expired');
+
+/** The media type that makes the contents API answer with the file itself. */
+const RAW_ACCEPT = 'application/vnd.github.raw+json';
 
 const STATUS_STATES: readonly CommitStatusState[] = ['success', 'failure', 'error', 'pending'];
 
@@ -120,6 +250,24 @@ function nextLink(header: string | null): string | undefined {
 
 /** One page's body, and the next page's URL when the listing continues. */
 type Page = { readonly body: unknown; readonly next?: string };
+
+/** How one request is sent. */
+type Request = {
+  readonly accept: string;
+  /** Whether the installation token goes with it; only requests to api.github.com may. */
+  readonly authorized: boolean;
+  /** Answer with a redirect instead of following it. */
+  readonly manual?: boolean;
+  /** Statuses that mean the thing is not there, which is no failure. */
+  readonly absent?: readonly number[];
+};
+
+/** An answer whose status is acceptable, and the time limit that still bounds its body. */
+type Sent = {
+  readonly response: Response;
+  /** The error for a body read that ran out of time, or `undefined` while there is time. */
+  readonly timedOut: () => GitHubReadError | undefined;
+};
 
 /** One endpoint of one repository: every request it makes, and how a failure reads. */
 class Endpoint {
@@ -167,12 +315,37 @@ class Endpoint {
     return token;
   }
 
+  /** The permission the App needs for this endpoint, as GitHub's settings name it. */
+  get #permission(): string {
+    if (this.#name.includes('/actions/')) {
+      return 'Actions: read';
+    }
+    if (/\/pulls(?:[/?]|$)/u.test(this.#name)) {
+      return 'Pull requests: read';
+    }
+    if (/\/status(?:es)?(?:[/?]|$)/u.test(this.#name)) {
+      return 'Commit statuses: read';
+    }
+    return 'Contents: read';
+  }
+
+  /** Whether a 403's body says the App's installation lacks a permission. */
+  async #refusedForPermission(response: Response): Promise<boolean> {
+    try {
+      const body: unknown = await response.json();
+      return isMapping(body) && body.message === 'Resource not accessible by integration';
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * The error for an answer that is not 2xx. A 403 or 429 is a rate limit when the token's
    * requests are used up, or when GitHub's secondary rate limit, which applies while requests
-   * remain, asks the client to wait with `retry-after`.
+   * remain, asks the client to wait with `retry-after`. Any other 403 that says "Resource not
+   * accessible by integration" is a permission the App's installation lacks.
    */
-  #statusFailure(response: Response): GitHubReadError {
+  async #statusFailure(response: Response): Promise<GitHubReadError> {
     const { status } = response;
     const remaining = response.headers.get('x-ratelimit-remaining');
     const retryAfter = response.headers.get('retry-after');
@@ -189,12 +362,50 @@ class Endpoint {
         status,
       );
     }
+    if (status === 403 && (await this.#refusedForPermission(response))) {
+      const permission = this.#permission;
+      return new GitHubReadError(
+        this.#repository,
+        this.#name,
+        `The Hugi GitHub App lacks the "${permission}" permission that ${this.#name} needs; grant it in the App's settings, then accept it on the installation of ${this.#repository}.`,
+        status,
+        permission,
+      );
+    }
     return this.fail(`GitHub's API answered ${status} for ${this.#name}.`, status);
   }
 
-  /** Read one page at `url`; a timeout covers the answer and its body. */
-  async page(url: string): Promise<Page> {
-    const token = await this.#token();
+  /** Report the answer's rate limit headers to `onRateLimit`, when it carries all three. */
+  #reportRateLimit(response: Response): void {
+    const report = this.#options.onRateLimit;
+    if (report === undefined) {
+      return;
+    }
+    const [limit, remaining, reset] = ['limit', 'remaining', 'reset'].map((name) =>
+      response.headers.get(`x-ratelimit-${name}`),
+    );
+    if ([limit, remaining, reset].some((value) => value == null || !/^\d+$/u.test(value))) {
+      return;
+    }
+    report({
+      limit: Number(limit),
+      remaining: Number(remaining),
+      resetAt: new Date(Number(reset) * 1000),
+    });
+  }
+
+  /**
+   * Send one request, after `beforeRequest`, and report its rate limit. The answer is returned
+   * with the time limit's signal, which also bounds reading the body; `null` is an answer whose
+   * status is in `absent`, and any other non-2xx answer fails (a redirect, when `manual`).
+   */
+  async #send(url: string, request: Request & { readonly absent?: undefined }): Promise<Sent>;
+  async #send(url: string, request: Request): Promise<Sent | null>;
+  async #send(url: string, request: Request): Promise<Sent | null> {
+    await this.#options.beforeRequest?.();
+    const headers: Record<string, string> = request.authorized
+      ? { ...API_HEADERS, Accept: request.accept, Authorization: `Bearer ${await this.#token()}` }
+      : { Accept: request.accept, 'User-Agent': API_HEADERS['User-Agent'] };
     const timeoutMs = this.#timeoutMs;
     const signal = AbortSignal.timeout(timeoutMs);
     const timedOut = () =>
@@ -202,22 +413,35 @@ class Endpoint {
     let response: Response;
     try {
       response = await this.#options.fetch(url, {
-        headers: { ...API_HEADERS, Authorization: `Bearer ${token}` },
+        headers,
         signal,
+        ...(request.manual ? { redirect: 'manual' as const } : {}),
       });
     } catch (error) {
       throw signal.aborted
         ? timedOut()
         : this.fail(`Cannot reach GitHub's API for ${this.#name}: ${messageOf(error)}`);
     }
-    if (!response.ok) {
-      throw this.#statusFailure(response);
+    this.#reportRateLimit(response);
+    if (request.absent?.includes(response.status)) {
+      return null;
     }
+    const redirected = request.manual && response.status >= 300 && response.status < 400;
+    if (!response.ok && !redirected) {
+      throw await this.#statusFailure(response);
+    }
+    return { response, timedOut: () => (signal.aborted ? timedOut() : undefined) };
+  }
+
+  /** Read one page at `url`; a timeout covers the answer and its body. */
+  async page(url: string): Promise<Page> {
+    const sent = await this.#send(url, { accept: API_HEADERS.Accept, authorized: true });
+    const { response } = sent;
     let body: unknown;
     try {
       body = await response.json();
     } catch (error) {
-      throw signal.aborted ? timedOut() : this.malformed(messageOf(error));
+      throw sent.timedOut() ?? this.malformed(messageOf(error));
     }
     const next = nextLink(response.headers.get('link'));
     if (next !== undefined && !next.startsWith(`${API}/`)) {
@@ -225,6 +449,104 @@ class Endpoint {
       throw this.malformed('its next page is not on api.github.com');
     }
     return next === undefined ? { body } : { body, next };
+  }
+
+  /** The body of `response` as text, failing past `MAX_LOG_BYTES`. */
+  async #boundedText(sent: Sent): Promise<string> {
+    const { response } = sent;
+    const tooLarge = () =>
+      this.fail(`The answer for ${this.#name} is larger than 64 MiB; Hugi reads no further.`);
+    if (Number(response.headers.get('content-length')) > MAX_LOG_BYTES) {
+      throw tooLarge();
+    }
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      for await (const chunk of response.body ?? []) {
+        size += chunk.byteLength;
+        if (size > MAX_LOG_BYTES) {
+          throw tooLarge();
+        }
+        chunks.push(chunk);
+      }
+    } catch (error) {
+      if (error instanceof GitHubReadError) {
+        throw error;
+      }
+      throw (
+        sent.timedOut() ??
+        this.fail(`Cannot read the answer for ${this.#name}: ${messageOf(error)}`)
+      );
+    }
+    return new TextDecoder().decode(Buffer.concat(chunks));
+  }
+
+  /**
+   * The text at `url`, asked for as `accept`, or `null` when the answer's status is in `absent`.
+   */
+  async text(url: string, accept: string, absent: readonly number[]): Promise<string | null> {
+    const sent = await this.#send(url, { absent, accept, authorized: true });
+    return sent === null ? null : this.#boundedText(sent);
+  }
+
+  /** The JSON at `url`, or `null` when the answer's status is in `absent`. */
+  async readOrAbsent<Value>(
+    url: string,
+    absent: readonly number[],
+    parse: (body: unknown) => Parsed<Value>,
+  ): Promise<Value | null> {
+    const sent = await this.#send(url, { absent, accept: API_HEADERS.Accept, authorized: true });
+    if (sent === null) {
+      return null;
+    }
+    let body: unknown;
+    try {
+      body = await sent.response.json();
+    } catch (error) {
+      throw sent.timedOut() ?? this.malformed(messageOf(error));
+    }
+    const parsed = parse(body);
+    if (parsed instanceof Malformed) {
+      throw this.malformed(`${parsed.detail}.`);
+    }
+    return parsed;
+  }
+
+  /**
+   * A job's log. GitHub answers with a redirect to a storage host, which is followed by hand and
+   * without the token: the token is for api.github.com only.
+   */
+  async log(url: string): Promise<string | null> {
+    const sent = await this.#send(url, {
+      absent: [404, 410],
+      accept: API_HEADERS.Accept,
+      authorized: true,
+      manual: true,
+    });
+    if (sent === null) {
+      return null;
+    }
+    const { status, headers } = sent.response;
+    if (status < 300) {
+      return this.#boundedText(sent);
+    }
+    const target = this.#redirectTarget(url, headers.get('location'));
+    const stored = await this.#send(target, { accept: '*/*', authorized: false });
+    return this.#boundedText(stored);
+  }
+
+  /** Where a redirect leads, which must be https. */
+  #redirectTarget(from: string, location: string | null): string {
+    let target: URL | undefined;
+    try {
+      target = location === null ? undefined : new URL(location, from);
+    } catch {
+      target = undefined;
+    }
+    if (target?.protocol !== 'https:') {
+      throw this.fail(`GitHub's redirect for ${this.#name} does not lead to an https URL.`);
+    }
+    return target.href;
   }
 
   /** Read the one body at `url` and parse it. */
@@ -343,13 +665,222 @@ function statusOf(entry: unknown): Parsed<Status> {
   return { context: entry.context, state: entry.state };
 }
 
+/** A positive-integer field. */
+function isId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+/** A string, or `null` for null or a missing field; `undefined` for anything else. */
+function nullableString(value: unknown): string | null | undefined {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  return typeof value === 'string' ? value : undefined;
+}
+
+/** The time a field holds, or `undefined` when it is not an ISO timestamp. */
+function dateOf(value: unknown): Date | undefined {
+  const date = typeof value === 'string' ? new Date(value) : undefined;
+  return date === undefined || Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+function branchCommitOf(entry: unknown): Parsed<BranchCommit> {
+  if (!isMapping(entry) || typeof entry.sha !== 'string' || !FULL_SHA.test(entry.sha)) {
+    return new Malformed('a commit has no full sha');
+  }
+  const committer = isMapping(entry.commit) ? entry.commit.committer : undefined;
+  const committedAt = isMapping(committer) ? dateOf(committer.date) : undefined;
+  if (committedAt === undefined) {
+    return new Malformed(`commit ${entry.sha} has no committer date`);
+  }
+  return { committedAt, sha: entry.sha };
+}
+
+function postedStatusOf(entry: unknown): Parsed<PostedStatus> {
+  const status = statusOf(entry);
+  if (status instanceof Malformed || !isMapping(entry)) {
+    return status instanceof Malformed ? status : new Malformed('a status is not a mapping');
+  }
+  const description = nullableString(entry.description);
+  const targetUrl = nullableString(entry.target_url);
+  const createdAt = dateOf(entry.created_at);
+  const creatorLogin = entry.creator == null ? null : loginOf(entry.creator);
+  if (description === undefined || targetUrl === undefined) {
+    return new Malformed(
+      `status "${status.context}" has a description or target_url that is not text`,
+    );
+  }
+  if (createdAt === undefined || creatorLogin === undefined) {
+    return new Malformed(
+      `status "${status.context}" has no created_at or a creator without a login`,
+    );
+  }
+  return { ...status, createdAt, creatorLogin, description, targetUrl };
+}
+
+function fullShaOf(body: unknown): Parsed<string> {
+  return isMapping(body) && typeof body.sha === 'string' && FULL_SHA.test(body.sha)
+    ? body.sha
+    : new Malformed('it has no full sha');
+}
+
+function pullRequestNumbersOf(value: unknown): number[] | undefined {
+  if (value === undefined) {
+    return [];
+  }
+  if (!Array.isArray(value) || !value.every((entry) => isMapping(entry) && isId(entry.number))) {
+    return undefined;
+  }
+  return value.map((entry: { number: number }) => entry.number);
+}
+
+function workflowRunOf(entry: unknown): Parsed<WorkflowRun> {
+  if (!isMapping(entry) || !isId(entry.id)) {
+    return new Malformed('a workflow run has no id');
+  }
+  const at = `workflow run ${entry.id}`;
+  const headBranch = nullableString(entry.head_branch);
+  const conclusion = nullableString(entry.conclusion);
+  const createdAt = dateOf(entry.created_at);
+  const pullRequestNumbers = pullRequestNumbersOf(entry.pull_requests);
+  if (
+    !nonEmptyString(entry.path) ||
+    !nonEmptyString(entry.event) ||
+    !nonEmptyString(entry.status) ||
+    !nonEmptyString(entry.html_url)
+  ) {
+    return new Malformed(`${at} has no path, event, status or html_url`);
+  }
+  if (typeof entry.head_sha !== 'string' || !FULL_SHA.test(entry.head_sha)) {
+    return new Malformed(`${at}'s head_sha is not a full sha`);
+  }
+  if (headBranch === undefined || conclusion === undefined || !isId(entry.run_attempt)) {
+    return new Malformed(`${at} has a head_branch, conclusion or run_attempt of the wrong type`);
+  }
+  if (createdAt === undefined || pullRequestNumbers === undefined) {
+    return new Malformed(`${at} has no created_at or a pull_requests list that is not numbered`);
+  }
+  return {
+    conclusion,
+    createdAt,
+    event: entry.event,
+    headBranch,
+    headSha: entry.head_sha,
+    htmlUrl: entry.html_url,
+    id: entry.id,
+    path: entry.path,
+    pullRequestNumbers,
+    runAttempt: entry.run_attempt,
+    status: entry.status,
+  };
+}
+
+function workflowJobOf(entry: unknown): Parsed<WorkflowJob> {
+  if (!isMapping(entry) || !isId(entry.id)) {
+    return new Malformed('a job has no id');
+  }
+  const at = `job ${entry.id}`;
+  const conclusion = nullableString(entry.conclusion);
+  const startedAt = nullableString(entry.started_at);
+  const completedAt = nullableString(entry.completed_at);
+  const runnerId = entry.runner_id ?? null;
+  if (!isId(entry.run_id) || !isId(entry.run_attempt)) {
+    return new Malformed(`${at} has no run_id or run_attempt`);
+  }
+  if (
+    !nonEmptyString(entry.name) ||
+    !nonEmptyString(entry.status) ||
+    !nonEmptyString(entry.html_url)
+  ) {
+    return new Malformed(`${at} has no name, status or html_url`);
+  }
+  if (conclusion === undefined || startedAt === undefined || completedAt === undefined) {
+    return new Malformed(`${at} has a conclusion or time that is not text`);
+  }
+  if (runnerId !== null && typeof runnerId !== 'number') {
+    return new Malformed(`${at}'s runner_id is not a number`);
+  }
+  return {
+    completedAt,
+    conclusion,
+    htmlUrl: entry.html_url,
+    id: entry.id,
+    name: entry.name,
+    runAttempt: entry.run_attempt,
+    runId: entry.run_id,
+    runnerId,
+    startedAt,
+    status: entry.status,
+    stepCount: Array.isArray(entry.steps) ? entry.steps.length : 0,
+  };
+}
+
+function commitPullRequestOf(entry: unknown): Parsed<CommitPullRequest> {
+  if (!isMapping(entry) || !isId(entry.number) || !nonEmptyString(entry.state)) {
+    return new Malformed('a pull request has no number or state');
+  }
+  const { base, head } = entry;
+  if (
+    !isMapping(head) ||
+    !isMapping(base) ||
+    !nonEmptyString(head.ref) ||
+    !nonEmptyString(base.ref)
+  ) {
+    return new Malformed(`pull request ${entry.number} has no head.ref or base.ref`);
+  }
+  return { baseRef: base.ref, headRef: head.ref, number: entry.number, state: entry.state };
+}
+
+/** The entries under `field` of a page that is a mapping, as `eachOf` parses them. */
+function entriesUnder<Value>(
+  body: unknown,
+  field: string,
+  parse: (entry: unknown) => Parsed<Value>,
+): Parsed<Value[]> {
+  return isMapping(body) ? eachOf(body[field], field, parse) : new Malformed(`it has no ${field}`);
+}
+
+/** GitHub's timestamp for a query, without fractional seconds. */
+function queryTime(time: Date): string {
+  return encodeURIComponent(time.toISOString().replace(/\.\d{3}Z$/u, 'Z'));
+}
+
+/** The query string of a workflow run listing. */
+function runQueryString(query: WorkflowRunQuery): string {
+  const parts: string[] = [];
+  if (query.event !== undefined) {
+    parts.push(`event=${encodeURIComponent(query.event)}`);
+  }
+  if (query.created !== undefined) {
+    parts.push(`created=${queryTime(query.created.from)}..${queryTime(query.created.to)}`);
+  }
+  if (query.headSha !== undefined) {
+    parts.push(`head_sha=${encodeURIComponent(query.headSha)}`);
+  }
+  if (query.branch !== undefined) {
+    parts.push(`branch=${encodeURIComponent(query.branch)}`);
+  }
+  parts.push(`per_page=${PER_PAGE}`);
+  return parts.join('&');
+}
+
 /** A reader of GitHub's API that sends the provider's token with every request. */
-export function createGitHubReader(options: GitHubReaderOptions): GitHubReader {
+export function createGitHubReader(options: GitHubReaderOptions): GitHubReader & ComparisonReader {
   const at = (repository: string, path: string) => {
     const full = `/repos/${repository}${path}`;
     return { endpoint: new Endpoint(options, repository, full), url: `${API}${full}` };
   };
   return {
+    commit: async (repository, ref) => {
+      const { endpoint, url } = at(repository, `/commits/${encodeURIComponent(ref)}`);
+      return endpoint.readOrAbsent(url, [404, 422], fullShaOf);
+    },
+    commitPullRequests: async (repository, sha) => {
+      const { endpoint, url } = at(repository, `/commits/${sha}/pulls`);
+      return endpoint.readAll(`${url}?per_page=${PER_PAGE}`, (body) =>
+        eachOf(body, 'pull requests', commitPullRequestOf),
+      );
+    },
     commitStatuses: async (repository, sha) => {
       const { endpoint, url } = at(repository, `/commits/${sha}/status`);
       const statuses = await endpoint.readAll(`${url}?per_page=${PER_PAGE}`, (body) =>
@@ -366,11 +897,31 @@ export function createGitHubReader(options: GitHubReaderOptions): GitHubReader {
       }
       return latest;
     },
+    commitsSince: async (repository, branch, since) => {
+      const { endpoint, url } = at(repository, '/commits');
+      const query = `sha=${encodeURIComponent(branch)}&since=${encodeURIComponent(since.toISOString())}`;
+      return endpoint.readAll(`${url}?${query}&per_page=${PER_PAGE}`, (body) =>
+        eachOf(body, 'commits', branchCommitOf),
+      );
+    },
+    defaultBranch: async (repository) => {
+      const { endpoint, url } = at(repository, '');
+      return endpoint.read(url, defaultBranchOf);
+    },
     defaultBranchHead: async (repository) => {
       const repo = at(repository, '');
       const branch = await repo.endpoint.read(repo.url, defaultBranchOf);
       const head = at(repository, `/branches/${encodeURIComponent(branch)}`);
       return head.endpoint.read(head.url, (body) => branchHeadOf(body, branch));
+    },
+    fileAt: async (repository, path, sha) => {
+      const escaped = path.split('/').map(encodeURIComponent).join('/');
+      const { endpoint, url } = at(repository, `/contents/${escaped}`);
+      return endpoint.text(`${url}?ref=${encodeURIComponent(sha)}`, RAW_ACCEPT, [404]);
+    },
+    jobLog: async (repository, jobId) => {
+      const { endpoint, url } = at(repository, `/actions/jobs/${jobId}/logs`);
+      return endpoint.log(url);
     },
     openPullRequests: async (repository) => {
       const { endpoint, url } = at(repository, '/pulls');
@@ -384,6 +935,35 @@ export function createGitHubReader(options: GitHubReaderOptions): GitHubReader {
         const facts = factsOf(body, number);
         return typeof facts === 'string' ? new Malformed(facts) : facts;
       });
+    },
+    runJobs: async (repository, runId) => {
+      const { endpoint, url } = at(repository, `/actions/runs/${runId}/jobs`);
+      return endpoint.readAll(`${url}?filter=all&per_page=${PER_PAGE}`, (body) =>
+        entriesUnder(body, 'jobs', workflowJobOf),
+      );
+    },
+    statusList: async (repository, sha) => {
+      const { endpoint, url } = at(repository, `/commits/${sha}/statuses`);
+      return endpoint.readAll(`${url}?per_page=${PER_PAGE}`, (body) =>
+        eachOf(body, 'statuses', postedStatusOf),
+      );
+    },
+    workflowRuns: async (repository, query) => {
+      const scope =
+        query.workflowFile === undefined
+          ? '/actions/runs'
+          : `/actions/workflows/${encodeURIComponent(query.workflowFile)}/runs`;
+      const { endpoint, url } = at(repository, scope);
+      let totalCount: number | undefined;
+      const runs = await endpoint.readAll(`${url}?${runQueryString(query)}`, (body) => {
+        const total = isMapping(body) ? body.total_count : undefined;
+        if (!isId(total) && total !== 0) {
+          return new Malformed('it has no total_count');
+        }
+        totalCount ??= total;
+        return entriesUnder(body, 'workflow_runs', workflowRunOf);
+      });
+      return { runs, totalCount: totalCount ?? runs.length };
     },
   };
 }

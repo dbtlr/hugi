@@ -200,13 +200,31 @@ export type InstallationTokenOptions = {
   readonly timeoutMs?: number;
 };
 
-type Provider = { readonly token: TokenProvider; readonly invalidate: () => void };
+type Provider = {
+  readonly token: TokenProvider;
+  readonly invalidate: () => void;
+  readonly installation: () => Promise<InstallationInfo>;
+};
 
-type Installation = { readonly token: string; readonly refreshAtMs: number };
+/** A repository's installation of the App: its id, and the slug that names the App's bot. */
+export type InstallationInfo = { readonly id: number; readonly appSlug: string };
+
+type Installation = {
+  readonly token: string;
+  readonly refreshAtMs: number;
+  /** The slug is `undefined` when the lookup's answer carried none. */
+  readonly installation: { readonly id: number; readonly appSlug: string | undefined };
+};
 
 function installationIdOf(body: unknown): number | undefined {
   return isMapping(body) && typeof body.id === 'number' && Number.isInteger(body.id)
     ? body.id
+    : undefined;
+}
+
+function appSlugOf(body: unknown): string | undefined {
+  return isMapping(body) && typeof body.app_slug === 'string' && body.app_slug !== ''
+    ? body.app_slug
     : undefined;
 }
 
@@ -226,12 +244,25 @@ export type InstallationTokens = ((repository: string) => TokenProvider) & {
   readonly invalidate: (repository: string) => void;
 };
 
+/** What `hugi compare` also asks of the tokens: the installation behind each repository. */
+export type InstallationLookup = {
+  /**
+   * The repository's installation, so a caller can tell the App's statuses (posted by
+   * `<appSlug>[bot]`) from others and group repositories by installation. It is read with the
+   * token's mint, so it costs no request once the repository's token was minted, and it outlives
+   * the token's invalidation.
+   */
+  readonly installationOf: (repository: string) => Promise<InstallationInfo>;
+};
+
 /**
  * A `TokenProvider` for each repository, minting an installation token on first use and again
  * once the cached one is within `REFRESH_MARGIN_MS` of expiring. Concurrent callers share one
  * mint. The token is scoped to the one repository.
  */
-export function createInstallationTokens(options: InstallationTokenOptions): InstallationTokens {
+export function createInstallationTokens(
+  options: InstallationTokenOptions,
+): InstallationTokens & InstallationLookup {
   const now = options.now ?? Date.now;
   const { platform } = options;
   const keyPath = expandHome(options.app.privateKeyPath, options.home);
@@ -295,15 +326,21 @@ export function createInstallationTokens(options: InstallationTokenOptions): Ins
         `GitHub's answer for ${tokenEndpoint} has no usable token and expires_at.`,
       );
     }
-    return { refreshAtMs: minted.expiresAtMs - REFRESH_MARGIN_MS, token: minted.token };
+    return {
+      installation: { appSlug: appSlugOf(found), id },
+      refreshAtMs: minted.expiresAtMs - REFRESH_MARGIN_MS,
+      token: minted.token,
+    };
   };
 
   const providerFor = (repository: string): Provider => {
     let cached: Installation | undefined;
+    let known: Installation['installation'] | undefined;
     let inflight: Promise<Installation> | undefined;
     const refresh = async (): Promise<Installation> => {
       try {
         cached = await mint(repository);
+        known = cached.installation;
         return cached;
       } finally {
         inflight = undefined;
@@ -316,10 +353,24 @@ export function createInstallationTokens(options: InstallationTokenOptions): Ins
       inflight ??= refresh();
       return (await inflight).token;
     };
-    return { invalidate: () => void (cached = undefined), token };
+    const installation = async (): Promise<InstallationInfo> => {
+      if (known === undefined) {
+        await token();
+      }
+      if (known?.appSlug === undefined) {
+        const endpoint = `GET /repos/${repository}/installation`;
+        throw new GitHubAppError(
+          repository,
+          endpoint,
+          `GitHub's answer for ${endpoint} has no app_slug.`,
+        );
+      }
+      return { appSlug: known.appSlug, id: known.id };
+    };
+    return { installation, invalidate: () => void (cached = undefined), token };
   };
 
-  const forRepository = (repository: string): TokenProvider => {
+  const providerOf = (repository: string): Provider => {
     if (!isRepositoryName(repository)) {
       throw new GitHubAppError(
         repository,
@@ -332,10 +383,11 @@ export function createInstallationTokens(options: InstallationTokenOptions): Ins
       provider = providerFor(repository);
       providers.set(repository, provider);
     }
-    return provider.token;
+    return provider;
   };
 
-  return Object.assign(forRepository, {
+  return Object.assign((repository: string) => providerOf(repository).token, {
+    installationOf: (repository: string) => providerOf(repository).installation(),
     invalidate: (repository: string) => providers.get(repository)?.invalidate(),
   });
 }

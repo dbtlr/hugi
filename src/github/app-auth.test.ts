@@ -497,3 +497,47 @@ describe('the App configuration', () => {
     expect(expandHome('~other/x', '/home/mock')).toBe('~other/x');
   });
 });
+
+const found = () => Response.json({ app_slug: 'hugi-example', id: 99 });
+
+describe('the installation of a repository', () => {
+  test('is the installation id and the App slug the lookup reports', async () => {
+    const { fetch } = fakeGitHub({ installation: found() });
+    expect(await tokens(fetch).installationOf(REPO)).toEqual({ appSlug: 'hugi-example', id: 99 });
+  });
+
+  test('costs no request once the token was minted, and survives invalidating the token', async () => {
+    const { calls, fetch } = fakeGitHub({ installation: found() });
+    const forRepository = tokens(fetch);
+    await forRepository(REPO)();
+    expect(calls).toHaveLength(2);
+    expect(await forRepository.installationOf(REPO)).toEqual({ appSlug: 'hugi-example', id: 99 });
+    forRepository.invalidate(REPO);
+    expect(await forRepository.installationOf(REPO)).toEqual({ appSlug: 'hugi-example', id: 99 });
+    expect(calls).toHaveLength(2);
+  });
+
+  test('a lookup first makes the token, which the next read reuses', async () => {
+    const { calls, fetch } = fakeGitHub({ installation: found() });
+    const forRepository = tokens(fetch);
+    await forRepository.installationOf(REPO);
+    expect(await forRepository(REPO)()).toBe('ghs_token_1');
+    expect(calls).toHaveLength(2);
+  });
+
+  test('an answer without an app_slug is refused', async () => {
+    const { fetch } = fakeGitHub();
+    const error = await failureOf(tokens(fetch).installationOf(REPO));
+    expect(error.endpoint).toBe(`GET /repos/${REPO}/installation`);
+    expect(error.message).toContain('has no app_slug');
+  });
+
+  test('an App that is not installed is the same failure as for a token', async () => {
+    const { fetch } = fakeGitHub({
+      installation: new Response('{"message":"Not Found"}', { status: 404 }),
+    });
+    expect((await failureOf(tokens(fetch).installationOf(REPO))).message).toContain(
+      'is not installed',
+    );
+  });
+});

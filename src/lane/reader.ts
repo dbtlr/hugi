@@ -169,6 +169,8 @@ function jobMatrixRows(strategy: unknown): readonly Combination[] | undefined {
 type SelectedJob = {
   readonly job: Record<string, unknown>;
   readonly needs: readonly string[];
+  /** The selected matrix row; `undefined` for a job with no matrix. */
+  readonly row: Combination | undefined;
   readonly values: LaneValues;
 };
 
@@ -193,13 +195,10 @@ function selectJob(
   }
   const needs = neededJobs(job.needs);
   refuseUnneededJobs(event, needs);
-  const values = laneValues(
-    event,
-    paths,
-    selectRow(jobMatrixRows(job.strategy), lane.matrix),
-    needs,
-  );
-  return { job, needs, values };
+  const rows = jobMatrixRows(job.strategy);
+  const row = selectRow(rows, lane.matrix);
+  const values = laneValues(event, paths, row, needs);
+  return { job, needs, row: rows === undefined ? undefined : row, values };
 }
 
 /**
@@ -256,9 +255,46 @@ function readLaneFrom(
     return {
       env,
       lane,
-      name: expand(job.name ?? lane.job, settings, 'name'),
+      name: expandedName(job, lane, settings),
       steps,
       timeoutMinutes: timeout(job['timeout-minutes'] ?? 360, settings),
+    };
+  } catch (cause) {
+    throw withContext(`job "${lane.job}"`, cause, LaneReadError);
+  }
+}
+
+/** The job's `name:`, or its id when it has none, with its expressions expanded for the lane. */
+function expandedName(job: Record<string, unknown>, lane: LaneRef, settings: Context): string {
+  return expand(job.name ?? lane.job, settings, 'name');
+}
+
+/** A lane's job name as the reader expands it, with what GitHub's naming rule needs beside it. */
+export type LaneJobName = {
+  readonly name: string;
+  /** The `name:` as written, absent when the job has none. */
+  readonly written: string | undefined;
+  /** The lane's matrix row; `undefined` for a job with no matrix. */
+  readonly row: Combination | undefined;
+};
+
+/**
+ * The lane's job name for a workflow already loaded with `loadWorkflow`, expanded exactly as
+ * `readLaneFrom` expands the plan's name, without deciding the job's `if:` or reading its steps.
+ */
+export function readLaneJobName(
+  workflow: Record<string, unknown>,
+  lane: LaneRef,
+  event: EventContext,
+  paths: RunnerPaths,
+): LaneJobName {
+  try {
+    const { job, row, values } = selectJob(workflow, lane, event, paths);
+    const name = expandedName(job, lane, jobSettingScope(values));
+    return {
+      name,
+      row,
+      written: job.name === undefined ? undefined : scalar(job.name, 'name'),
     };
   } catch (cause) {
     throw withContext(`job "${lane.job}"`, cause, LaneReadError);
