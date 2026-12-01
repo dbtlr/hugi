@@ -37,7 +37,7 @@ The read-only page `hugi serve` serves for one run, from its record and step log
 _Avoid_: Dashboard, run view, log viewer
 
 **Hosted result**:
-The outcome of the same lane at the same commit on GitHub's hosted runners, which shadow compares verdicts against. For a pull request, both are reported on the head commit, but the hosted run may have tested an older merge commit than Hugi's run.
+The outcome of the same lane at the same commit on GitHub's hosted runners, which shadow compares verdicts against: a pass, or a fail for a failed or timed-out job. For a pull request, both are reported on the head commit, but the hosted run may have tested an older merge commit than Hugi's run.
 _Avoid_: Hosted verdict
 
 **Hugi workflow**:
@@ -77,5 +77,13 @@ The period in which an enrolled repository's verdicts are posted as advisory sta
 _Avoid_: Dry run, trial, beta
 
 **Promotion**:
-The change that makes a repository's verdict a required check and moves its lanes' jobs out of GitHub's workflow into a Hugi workflow, so GitHub no longer runs them, after the verdicts matched through shadow.
+The change that makes a repository's verdict a required check and moves its lanes' jobs out of GitHub's workflow into a Hugi workflow, so GitHub no longer runs the lanes' macOS jobs. A person decides it from the comparison report, once an outage alert and a rehearsed fallback exist.
 _Avoid_: Graduation, cutover
+
+**Comparison report**:
+What `hugi compare` prints: each lane status Hugi posted on the commits it finds in a window, set beside the hosted result of the same lane at the same commit and classed as agreeing, disagreeing, differing in selection, or not comparable. It is evidence for a promotion, never a decision.
+_Avoid_: Scorecard, match rate, shadow report
+
+**Not comparable**:
+The class of a comparison entry where one side has nothing to set beside the other: Hugi has no verdict, GitHub no longer serves the merge commit Hugi tested, the commit heads more than one pull request, the lane is promoted or not declared, or the hosted job cannot be paired by its name, is unfinished, has no hosted run, was cancelled, or ended some other way. Such an entry neither supports nor counts against a promotion.
+_Avoid_: Skipped, ignored
