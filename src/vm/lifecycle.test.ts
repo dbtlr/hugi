@@ -1313,10 +1313,15 @@ describe('tools from the mise config (ADR-0006)', () => {
 
   test('runs straight after the checkout, in order, and later steps run with the merged PATH', async () => {
     const h = harness({ mise, steps: {} });
-    const result = await run(h, miseRequest([checkout(), runStep(2)]));
+    // Read as it is, so the "Tool environment" step is checked for a mise lane of several steps.
+    const result = await advanceUntilSettled(
+      h.clock,
+      runInVmAsIs(miseRequest([checkout(), runStep(2)]), h.deps),
+    );
     expect(result.reason).toBe('passed');
     expect(result.steps.map((step) => [step.name, step.outcome])).toEqual([
       ['Install tools', 'success'],
+      ['Tool environment', 'success'],
       ['actions/checkout@v7', 'success'],
       ['Install tools from mise config', 'success'],
       ['Step 2', 'success'],
