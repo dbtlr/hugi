@@ -578,9 +578,9 @@ function stepsOf(
 }
 
 /**
- * Compute the tool environment before the first plan step, once "Install tools" has passed. It is
- * recorded as a step whether it passes or fails, so its log is reachable; a failure is a failing
- * step of the lane, as a failed tool install is.
+ * Compute the tool environment before the first plan step, after "Install tools" has passed when the
+ * lane has one. It is recorded as a step whether it passes or fails, so its log is reachable; a
+ * failure is a failing step of the lane, as a failed tool install is.
  */
 async function computeToolEnvironment(
   ctx: StepRunContext,
