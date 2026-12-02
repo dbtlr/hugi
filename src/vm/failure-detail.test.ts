@@ -52,7 +52,6 @@ test('a stop detail names the step it hit, in the wording the run record keeps',
 test('a stop detail names the step it hit, by number and name', () => {
   for (const detail of [
     describeInterrupt(step),
-    describeJobTimeout(30, step),
     describeVmLoss(step, undefined),
     describeVmLoss(step, 'cannot read GITHUB_OUTPUT: guest agent timed out'),
   ]) {
@@ -63,26 +62,22 @@ test('a stop detail names the step it hit, by number and name', () => {
 });
 
 test('a detail that names no step, or names it only inside its cause, names none', () => {
-  expect(namesStep(describeJobTimeout(30), step)).toBe(false);
+  expect(namesStep(describeJobTimeout(30, step), step)).toBe(false);
   expect(namesStep('interrupted before the plan finished', step)).toBe(false);
   expect(namesStep(describeFailure({ ...step, exitCode: 3, outcome: 'failure' }), step)).toBe(
     false,
   );
-  expect(
-    namesStep(describeVmLoss({ index: 0, name: 'Tool environment' }, 'step 2 "Test"'), step),
-  ).toBe(false);
+  const toolEnvironment = { index: 0, name: 'Tool environment' };
+  expect(namesStep(describeVmLoss(toolEnvironment, 'step 2 "Test"'), step)).toBe(false);
+  expect(namesStep(describeVmLoss(toolEnvironment, 'x (during step 2 "Test")'), step)).toBe(false);
+  expect(namesStep(`${describeInterrupt(step)} again`, step)).toBe(false);
 });
 
-test('a job timeout in the failing step has the bare cause, without the step repeated', () => {
-  expect(failureCause(describeJobTimeout(30, step), step)).toBe('job timed out after 30 minutes');
-  expect(failureCause(describeJobTimeout(30, { index: 3, name: 'Other' }), step)).toBe(
-    'job timed out after 30 minutes during step 3 "Other"',
+test('a job timeout cause is recovered only from a detail that is exactly one', () => {
+  expect(failureCause(`a ${describeJobTimeout(30, step)}`, step)).toBe(
+    `a ${describeJobTimeout(30, step)}`,
   );
-});
-
-test('a job timeout in a step whose name spans lines still gives the bare cause', () => {
-  const multiline = { index: 2, name: 'Build\nand test\n' };
-  expect(failureCause(describeJobTimeout(30, multiline), multiline)).toBe(
-    'job timed out after 30 minutes',
+  expect(failureCause('job timed out after 30 minutes later during step 2 "Test"', step)).toBe(
+    'job timed out after 30 minutes later during step 2 "Test"',
   );
 });

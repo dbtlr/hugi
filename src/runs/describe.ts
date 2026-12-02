@@ -6,18 +6,21 @@ import type { FinishedRecord, RecordedStep, RunRecord } from './record';
 /**
  * The step whose log explains a run: the first step that failed or timed out and set the verdict,
  * since a failure that `continue-on-error` let pass did not. A run with no such step that ended
- * during a step, even one that exited 0, is explained by that step, which its detail names
+ * during a step, even one that exited 0, is explained by that step when its detail names it
  * (`namesStep`): Hugi was interrupted while the step finished, or could not read its command files.
+ * Only the last step that ran is a candidate, since every step after a stop is recorded as skipped,
+ * so a step name that mimics another step's suffix in the detail cannot point at that step.
  */
 export function explainingStep(record: FinishedRecord): RecordedStep | undefined {
-  const { detail } = record;
-  return (
-    record.steps.find(
-      (step) =>
-        (step.outcome === 'failure' || step.outcome === 'timeout') &&
-        step.continuedOnError !== true,
-    ) ?? (detail === undefined ? undefined : record.steps.find((step) => namesStep(detail, step)))
+  const failed = record.steps.find(
+    (step) =>
+      (step.outcome === 'failure' || step.outcome === 'timeout') && step.continuedOnError !== true,
   );
+  if (failed !== undefined || record.detail === undefined) {
+    return failed;
+  }
+  const last = record.steps.findLast((step) => step.outcome !== 'skipped');
+  return last !== undefined && namesStep(record.detail, last) ? last : undefined;
 }
 
 /**
