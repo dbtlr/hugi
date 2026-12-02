@@ -222,6 +222,21 @@ describe('the steps', () => {
     expect(open[0]).toContain('Step 2');
   });
 
+  test('a run that ended for a fault during a step that exited 0 opens that step', () => {
+    const open = openRowsOf(
+      body(
+        finished({
+          detail: 'guest agent did not answer (during step 2 "Step 2")',
+          reason: 'infrastructure',
+          steps: [step(1, 'success'), step(2, 'success'), step(3, 'skipped')],
+          verdict: 'none',
+        }),
+      ),
+    );
+    expect(open).toHaveLength(1);
+    expect(open[0]).toContain('Step 2');
+  });
+
   test('the open step with no log shows that it wrote none', () => {
     const markup = body(
       finished({ steps: [{ index: 4, name: 'Lost', outcome: 'failure' }] }, [undefined]),

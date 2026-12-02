@@ -25,6 +25,18 @@ export function describeJobTimeout(minutes: number, step?: StepRef): string {
 export const describeVmLoss = (step: StepRef, error: string | undefined): string =>
   `${error ?? 'the VM was lost'} (during ${namingStep(step).trimEnd()})`;
 
+/**
+ * Whether a stop detail names `step` as the one the run ended during: an interrupt or a fault, as
+ * `describeInterrupt` and `describeVmLoss` wrote it. The step is matched by number and name, since
+ * Hugi's own steps share step number 0, and only where those functions put it, so a cause that
+ * quotes another step does not count.
+ */
+export function namesStep(detail: string, step: StepRef): boolean {
+  return (
+    detail === describeInterrupt(step) || detail.endsWith(` (during ${namingStep(step).trimEnd()})`)
+  );
+}
+
 /** `step 2 "Test" failed with exit code 3`, `… timed out`, or `… failed: <error>`. */
 export function describeFailure(result: FailedStep): string {
   if (result.outcome === 'timeout') {
