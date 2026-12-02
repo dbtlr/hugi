@@ -1,5 +1,5 @@
 /**
- * `hugi logs <run>`: a run's summary and the log of its failing step, or of every step.
+ * `hugi logs <run>`: a run's summary and the log of the step that explains it, or of every step.
  * `hugi logs --service`: the last records of Hugi's own log.
  */
 import { open } from 'node:fs/promises';
@@ -12,7 +12,7 @@ import { helpCommand } from '@loomcli/plugins/help/extension';
 
 import { errnoCode } from '../errno';
 import { messageOf } from '../errors';
-import { failingStep } from '../runs/describe';
+import { explainingStep } from '../runs/describe';
 import { RunRecordError } from '../runs/record';
 import type { FinishedRecord, RecordedStep, RunRecord } from '../runs/record';
 import { readStepLog } from '../runs/step-log';
@@ -20,11 +20,11 @@ import { findRun, RunLookupError } from '../runs/store';
 import { resolveRunsDir } from '../source/locations';
 import { isMapping } from '../yaml/strict';
 
-const DESCRIPTION = "Print a run's summary and the log of its failing step.";
+const DESCRIPTION = "Print a run's summary and the log of the step that explains it.";
 
 const DETAILS = `<run> is a run id, the name of the run's directory under the runs directory (\`$XDG_STATE_HOME/hugi/runs\`); a prefix of it is enough while it names one run. A commit status description ends its run with \`[run <id>]\`.
 
-Without options it prints the summary and the failing step's log. --all prints every step's log. --format json prints the run's record with each printed log's path and contents.
+Without options it prints the summary and the log of the step that explains the run: the step that set a failing verdict, or the step an interrupt stopped. --all prints every step's log. --format json prints the run's record with each printed log's path and contents.
 
 --service replaces <run>: it prints the last records of Hugi's log (\`~/Library/Logs/hugi/hugi.jsonl\` on macOS), the log \`hugi serve\` writes, as time, level, message and any other fields, one line each. --lines <n> (1 to 10000, default 50) sets how many. --format json prints the records as a JSON array; a line that is not JSON appears as {"raw": "..."}.`;
 
@@ -68,7 +68,7 @@ export type LogsReport = {
   readonly logs: readonly PrintedLog[];
 };
 
-/** The steps whose logs to print: every step with a log for `--all`, else the failing step's. */
+/** The steps whose logs to print: every step with a log for `--all`, else the explaining step's. */
 function stepsToPrint(record: RunRecord, all: boolean): RecordedStep[] {
   if (record.state === 'running') {
     return [];
@@ -76,8 +76,8 @@ function stepsToPrint(record: RunRecord, all: boolean): RecordedStep[] {
   if (all) {
     return record.steps.filter((step) => step.log !== undefined);
   }
-  const failing = failingStep(record);
-  return failing?.log === undefined ? [] : [failing];
+  const explaining = explainingStep(record);
+  return explaining?.log === undefined ? [] : [explaining];
 }
 
 /** Read one step's log; one that is refused (`readStepLog`) is reported in the result, not thrown. */
@@ -118,6 +118,7 @@ function renderSummary(report: LogsReport): string {
     `repo:     ${record.repository}`,
     `commit:   ${commit}`,
     `event:    ${record.event}`,
+    ...(record.tools === undefined ? [] : [`tools:    ${record.tools}`]),
   ];
   if (record.state === 'running') {
     return [...identity, `started:  ${record.startedAt}`, 'state:    running'].join('\n');
@@ -147,7 +148,9 @@ function renderLog(log: PrintedLog): string {
 export function renderLogsReport(report: LogsReport): string {
   const parts = [renderSummary(report), ...report.logs.map(renderLog)];
   if (report.logs.length === 0 && report.record?.state === 'finished') {
-    parts.push('No log to show: no failing step has one. Pass --all to print every step log.');
+    parts.push(
+      'No log to show: no failing or interrupted step has one. Pass --all to print every step log.',
+    );
   }
   return `${parts.join('\n\n')}\n`;
 }
@@ -315,7 +318,8 @@ export function logsCommand() {
       description: 'A run id, or a unique prefix of one. Not with --service.',
     })
     .option('all', {
-      description: "Print every step's log, not only the failing one. Not with --service.",
+      description:
+        "Print every step's log, not only the one that explains the run. Not with --service.",
       type: 'boolean',
     })
     .option('service', {

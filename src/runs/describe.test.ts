@@ -1,7 +1,8 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 
 import { describeStatus } from '../github/statuses';
-import { failingStep, laneStatusOf } from './describe';
+import { explainingStep, laneStatusOf } from './describe';
+import type { FinishedRecord } from './record';
 import { sampleRecord, sampleRunningRecord } from './testing';
 
 const RUN_ID = '2026-11-19T100000Z-aaaaaaaaa-abc123';
@@ -14,24 +15,24 @@ function descriptionOf(record: Parameters<typeof laneStatusOf>[0], mergeSha?: st
     : describeStatus({ ...status, ...(mergeSha === undefined ? {} : { mergeSha }) });
 }
 
-test('the failing step is the first that failed or timed out', () => {
-  expect(failingStep(sampleRecord())?.name).toBe('Build');
+test('the explaining step is the first that failed or timed out', () => {
+  expect(explainingStep(sampleRecord())?.name).toBe('Build');
   expect(
-    failingStep(sampleRecord({ steps: [{ index: 1, name: 'A', outcome: 'timeout' }] }))?.index,
+    explainingStep(sampleRecord({ steps: [{ index: 1, name: 'A', outcome: 'timeout' }] }))?.index,
   ).toBe(1);
-  expect(failingStep(sampleRecord({ steps: [{ index: 1, name: 'A', outcome: 'success' }] }))).toBe(
-    undefined,
-  );
+  expect(
+    explainingStep(sampleRecord({ steps: [{ index: 1, name: 'A', outcome: 'success' }] })),
+  ).toBe(undefined);
 });
 
-test('a failure continue-on-error let pass is not the failing step', () => {
+test('a failure continue-on-error let pass is not the explaining step', () => {
   const record = sampleRecord({
     steps: [
       { continuedOnError: true, index: 1, log: '01-lint.log', name: 'Lint', outcome: 'failure' },
       { index: 2, log: '02-build.log', name: 'Build', outcome: 'failure' },
     ],
   });
-  expect(failingStep(record)?.name).toBe('Build');
+  expect(explainingStep(record)?.name).toBe('Build');
   expect(laneStatusOf(record)).toMatchObject({ state: 'failure', step: 'Build' });
 });
 
@@ -94,4 +95,54 @@ test("a failing step's detail gives the README's description form, not a repeat 
       'c'.repeat(40),
     ),
   ).toBe(`Failed at Test: job timed out after 30 minutes [run ${RUN_ID}] (merge cccccccccccc)`);
+});
+
+describe('a run interrupted during a step', () => {
+  const steps = [
+    { index: 0, log: '00-install-tools.log', name: 'Install tools', outcome: 'success' },
+    { index: 0, log: '00-tool-environment.log', name: 'Tool environment', outcome: 'success' },
+    { index: 1, log: '01-build.log', name: 'Build', outcome: 'success' },
+    { index: 2, name: 'Test', outcome: 'skipped' },
+  ];
+  const interrupted = (detail: string, overrides: Partial<FinishedRecord> = {}) =>
+    sampleRecord({ detail, reason: 'interrupted', steps, verdict: 'none', ...overrides });
+
+  test('is explained by that step, even one that exited 0', () => {
+    expect(explainingStep(interrupted('interrupted during step 1 "Build"'))?.name).toBe('Build');
+  });
+
+  test('names its step by number and name, so steps sharing a number stay apart', () => {
+    expect(explainingStep(interrupted('interrupted during step 0 "Tool environment"'))?.name).toBe(
+      'Tool environment',
+    );
+    expect(explainingStep(interrupted('interrupted during step 0 "Build"'))).toBeUndefined();
+  });
+
+  test('is explained by an earlier failure that set the verdict first', () => {
+    const record = interrupted('interrupted during step 2 "Cleanup"', {
+      steps: [
+        { index: 1, log: '01-build.log', name: 'Build', outcome: 'failure' },
+        { index: 2, log: '02-cleanup.log', name: 'Cleanup', outcome: 'success' },
+      ],
+    });
+    expect(explainingStep(record)?.name).toBe('Build');
+  });
+
+  test('a failure continue-on-error let pass yields to the interrupted step', () => {
+    const record = interrupted('interrupted during step 2 "Test"', {
+      steps: [
+        { continuedOnError: true, index: 1, log: '01-lint.log', name: 'Lint', outcome: 'failure' },
+        { index: 2, log: '02-test.log', name: 'Test', outcome: 'success' },
+      ],
+    });
+    expect(explainingStep(record)?.name).toBe('Test');
+  });
+
+  test('is explained by no step when it was interrupted between steps', () => {
+    expect(explainingStep(interrupted('interrupted before the plan finished'))).toBeUndefined();
+  });
+
+  test('posts no status', () => {
+    expect(laneStatusOf(interrupted('interrupted during step 1 "Build"'))).toBeUndefined();
+  });
 });

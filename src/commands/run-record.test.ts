@@ -23,7 +23,7 @@ import { sampleRecord } from '../runs/testing';
 import type { HostSource } from '../source/host-source';
 import type { RunRequest, RunResult } from '../vm';
 import type { RunLaneRequest } from './run-lane';
-import { recordRunStart, storeRun } from './run-record';
+import { buildRunningRecord, buildRunRecord, recordRunStart, storeRun } from './run-record';
 
 const SHA = 'b'.repeat(40);
 const WORKFLOW = `
@@ -128,6 +128,7 @@ test('a run writes its record into its run directory', async () => {
     reason: 'step-failed',
     repository: 'example/project',
     runId: id,
+    tools: 'workflow',
     verdict: 'fail',
   });
   if (record.state !== 'finished') {
@@ -184,6 +185,7 @@ test('the record exists from the start as running, and is rewritten as finished'
     lane: { job: 'build', statusName: 'hugi / build' },
     repository: 'example/project',
     state: 'running',
+    tools: 'workflow',
   });
   const [id] = await readdir(runsDir());
   const record = await readRunRecord(join(runsDir(), id ?? ''));
@@ -324,4 +326,31 @@ test('storeRun tells retention to keep the run it just wrote', async () => {
   });
   expect(warnings).toEqual([]);
   expect(await readdir(logDir)).toContain('run.json');
+});
+
+test("both records keep the lane's tools choice", () => {
+  const request: RunLaneRequest = {
+    commit: 'main',
+    event: 'push',
+    image: 'hugi-golden',
+    lane: { job: 'build', workflow: 'ci.yml' },
+    matrix: {},
+    needs: {},
+    repository: {
+      cloneUrl: 'https://github.com/example/project.git',
+      kind: 'github',
+      name: 'example/project',
+    },
+    toolSource: 'mise',
+  };
+  const lane = { job: 'build', matrix: {}, workflow: 'ci.yml' };
+  const logDir = join(runsDir(), '2026-11-19T100000Z-bbbbbbbbb-abc123');
+  const startedAt = new Date('2026-11-19T10:00:00.000Z');
+  expect(buildRunningRecord(request, { lane, logDir, sha: SHA }, startedAt).tools).toBe('mise');
+  const finished = buildRunRecord(
+    request,
+    { lane, logDir, reason: 'passed', sha: SHA, steps: [], verdict: 'pass' },
+    { endedAt: new Date('2026-11-19T10:05:00.000Z'), startedAt },
+  );
+  expect(finished?.tools).toBe('mise');
 });

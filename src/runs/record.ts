@@ -12,7 +12,11 @@ import type { AtomicWriteFiles } from '../atomic-write';
 import { messageOf } from '../errors';
 import { laneStatusName } from '../github/status-name';
 import type { LaneRef } from '../lane/step-plan';
+import type { RunRequest } from '../vm/run-request';
 import { isMapping } from '../yaml/strict';
+
+/** Where a lane's tools come from: the workflow alone, or also the repository's mise config. */
+export type ToolsChoice = RunRequest['toolSource'];
 
 /** The record's file name inside a run directory. */
 export const RECORD_FILE = 'run.json';
@@ -51,6 +55,11 @@ type RecordBase = {
   readonly event: 'push' | 'pull_request';
   /** ISO 8601 UTC, as `Date.prototype.toISOString` writes it. */
   readonly startedAt: string;
+  /**
+   * The lane's tools choice (ADR-0006), as `--tools` or the lane declaration's `tools` key set it.
+   * Absent from a record written before Hugi kept it.
+   */
+  readonly tools?: ToolsChoice;
 };
 
 /** Written when the run's directory is created, so a run in flight is visible before it ends. */
@@ -105,6 +114,7 @@ export async function writeRunRecord(
 
 const VERDICTS = new Set(['pass', 'fail', 'none']);
 const EVENTS = new Set(['push', 'pull_request']);
+const TOOLS_CHOICES = new Set(['workflow', 'mise']);
 
 /** What `Date.prototype.toISOString` writes: `2026-11-19T10:00:00.000Z`. */
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
@@ -167,7 +177,8 @@ function isBase(record: Readonly<Record<string, unknown>>): boolean {
     isCommit(record.commit) &&
     isString(record.event) &&
     EVENTS.has(record.event) &&
-    isIsoTimestamp(record.startedAt)
+    isIsoTimestamp(record.startedAt) &&
+    (record.tools === undefined || (isString(record.tools) && TOOLS_CHOICES.has(record.tools)))
   );
 }
 

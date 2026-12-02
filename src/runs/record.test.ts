@@ -38,6 +38,24 @@ describe('the run record', () => {
     expect(await readRunRecord(dir)).toEqual(running);
   });
 
+  test.each([
+    ['a finished record', sampleRecord({ tools: 'mise' })],
+    ['a running record', sampleRunningRecord({ tools: 'workflow' })],
+    ['a record from before it was kept, with none', sampleRecord()],
+  ])("keeps the lane's tools choice: %s", async (_name, record) => {
+    await writeRunRecord(dir, record);
+    expect(await readRunRecord(dir)).toEqual(record);
+  });
+
+  test('refuses a tools choice that is neither workflow nor mise', async () => {
+    expect(await refusalOf({ ...sampleRecord(), tools: 'brew' })).toContain(
+      'not a Hugi run record',
+    );
+    expect(await refusalOf({ ...sampleRunningRecord(), tools: null })).toContain(
+      'not a Hugi run record',
+    );
+  });
+
   test('keeps a step that continue-on-error let pass, and refuses any other value for the mark', async () => {
     const steps = [
       {
