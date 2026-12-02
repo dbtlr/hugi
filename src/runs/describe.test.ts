@@ -146,3 +146,43 @@ describe('a run interrupted during a step', () => {
     expect(laneStatusOf(interrupted('interrupted during step 1 "Build"'))).toBeUndefined();
   });
 });
+
+describe('a run that ended without a verdict for a fault during a step', () => {
+  const steps = [
+    { index: 0, log: '00-tool-environment.log', name: 'Tool environment', outcome: 'success' },
+    { index: 1, log: '01-build.log', name: 'Build', outcome: 'success' },
+    { index: 2, name: 'Test', outcome: 'skipped' },
+  ];
+  const faulted = (detail: string, overrides: Partial<FinishedRecord> = {}) =>
+    sampleRecord({ detail, reason: 'infrastructure', steps, verdict: 'none', ...overrides });
+  const unread = 'guest agent did not answer (during step 1 "Build")';
+
+  test('is explained by that step, even one that exited 0', () => {
+    expect(explainingStep(faulted(unread))?.name).toBe('Build');
+  });
+
+  test('names its step by number and name, so steps sharing a number stay apart', () => {
+    expect(explainingStep(faulted('no answer (during step 0 "Tool environment")'))?.name).toBe(
+      'Tool environment',
+    );
+    expect(explainingStep(faulted('no answer (during step 0 "Build")'))).toBeUndefined();
+  });
+
+  test('is explained by an earlier failure that set the verdict first', () => {
+    const record = faulted('no answer (during step 2 "Cleanup")', {
+      steps: [
+        { index: 1, log: '01-build.log', name: 'Build', outcome: 'failure' },
+        { index: 2, log: '02-cleanup.log', name: 'Cleanup', outcome: 'success' },
+      ],
+    });
+    expect(explainingStep(record)?.name).toBe('Build');
+  });
+
+  test('is explained by no step when the fault came between steps', () => {
+    expect(explainingStep(faulted('the VM could not boot'))).toBeUndefined();
+  });
+
+  test('posts no status', () => {
+    expect(laneStatusOf(faulted(unread))).toBeUndefined();
+  });
+});

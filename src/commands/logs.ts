@@ -149,7 +149,7 @@ export function renderLogsReport(report: LogsReport): string {
   const parts = [renderSummary(report), ...report.logs.map(renderLog)];
   if (report.logs.length === 0 && report.record?.state === 'finished') {
     parts.push(
-      'No log to show: no failing or interrupted step has one. Pass --all to print every step log.',
+      'No log to show: no step explains the run with a log. Pass --all to print every step log.',
     );
   }
   return `${parts.join('\n\n')}\n`;

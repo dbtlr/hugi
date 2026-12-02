@@ -6,6 +6,7 @@ import {
   describeJobTimeout,
   describeVmLoss,
   failureCause,
+  namesStep,
 } from './failure-detail';
 
 const step = { index: 2, name: 'Test' };
@@ -46,6 +47,30 @@ test('a stop detail names the step it hit, in the wording the run record keeps',
   expect(describeJobTimeout(30)).toBe('job timed out after 30 minutes');
   expect(describeVmLoss(step, undefined)).toBe('the VM was lost (during step 2 "Test")');
   expect(describeVmLoss(step, 'ssh died')).toBe('ssh died (during step 2 "Test")');
+});
+
+test('a stop detail names the step it hit, by number and name', () => {
+  for (const detail of [
+    describeInterrupt(step),
+    describeJobTimeout(30, step),
+    describeVmLoss(step, undefined),
+    describeVmLoss(step, 'cannot read GITHUB_OUTPUT: guest agent timed out'),
+  ]) {
+    expect(namesStep(detail, step)).toBe(true);
+    expect(namesStep(detail, { index: 2, name: 'Build' })).toBe(false);
+    expect(namesStep(detail, { index: 3, name: 'Test' })).toBe(false);
+  }
+});
+
+test('a detail that names no step, or names it only inside its cause, names none', () => {
+  expect(namesStep(describeJobTimeout(30), step)).toBe(false);
+  expect(namesStep('interrupted before the plan finished', step)).toBe(false);
+  expect(namesStep(describeFailure({ ...step, exitCode: 3, outcome: 'failure' }), step)).toBe(
+    false,
+  );
+  expect(
+    namesStep(describeVmLoss({ index: 0, name: 'Tool environment' }, 'step 2 "Test"'), step),
+  ).toBe(false);
 });
 
 test('a job timeout in the failing step has the bare cause, without the step repeated', () => {

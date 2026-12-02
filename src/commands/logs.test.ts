@@ -171,6 +171,31 @@ test("a run interrupted during a step that exited 0 prints that step's log", asy
   expect(stdout).not.toContain('No log to show');
 });
 
+test("a run that ended for a fault during a step that exited 0 prints that step's log", async () => {
+  await writeRunRecord(
+    join(runsDir, ID),
+    sampleRecord({
+      detail: 'guest agent did not answer (during step 2 "Test")',
+      reason: 'infrastructure',
+      steps: [
+        { index: 1, log: '01-build.log', name: 'Build', outcome: 'success' },
+        { index: 2, log: '02-test.log', name: 'Test', outcome: 'success' },
+      ],
+      verdict: 'none',
+    }),
+  );
+  await writeFile(
+    join(runsDir, ID, '02-test.log'),
+    "hugi: could not read this step's command files\n",
+  );
+  const { exitCode, stdout } = await hugi(ID);
+  expect(exitCode).toBe(0);
+  expect(stdout).toContain('--- step 2: Test');
+  expect(stdout).toContain("could not read this step's command files");
+  expect(stdout).not.toContain('--- step 1');
+  expect(stdout).not.toContain('No log to show');
+});
+
 test('a running run is shown as running, with no verdict or steps', async () => {
   await writeRunRecord(join(runsDir, ID), sampleRunningRecord());
   const { exitCode, stdout } = await hugi(ID);
