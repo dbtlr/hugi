@@ -3,7 +3,7 @@
  * status code and a page. Every value from a record or a log goes through `html`, which escapes it.
  */
 import { isRepositoryName } from '../config/schema';
-import { failingStep } from '../runs/describe';
+import { explainingStep } from '../runs/describe';
 import type { FinishedRecord, RecordedStep, RunRecord } from '../runs/record';
 import { html, SafeHtml } from './html';
 import type { RunPageData, StepLogView } from './run-data';
@@ -112,6 +112,14 @@ function factsOf(record: RunRecord): SafeHtml {
       <dt>Workflow</dt>
       <dd><code>${record.lane.workflow}</code></dd>
     </div>
+    ${
+      record.tools === undefined
+        ? ''
+        : html`<div>
+            <dt>Tools</dt>
+            <dd><code>${record.tools}</code></dd>
+          </div>`
+    }
   </dl>`;
 }
 
@@ -254,7 +262,7 @@ function entriesOf(
 }
 
 function stepsOf(record: FinishedRecord, logs: readonly (StepLogView | undefined)[]): SafeHtml {
-  const explaining = failingStep(record);
+  const explaining = explainingStep(record);
   let failedYet = false;
   const rows = entriesOf(record.steps, logs).map((entry) => {
     if (entry.kind === 'skipped') {
@@ -295,7 +303,7 @@ function finishedPage(
   logs: readonly (StepLogView | undefined)[],
 ): RenderedPage {
   const verdict = verdictOf(record);
-  const explaining = failingStep(record);
+  const explaining = explainingStep(record);
   const position = explaining === undefined ? -1 : record.steps.indexOf(explaining);
   const opensAtLog = logs[position]?.kind === 'text' && logs[position]?.text !== '';
   const titleState = { fail: 'failed', none: 'no verdict', pass: 'passed' }[record.verdict];

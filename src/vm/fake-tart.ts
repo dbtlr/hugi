@@ -4,6 +4,7 @@ import type { Child, ChildExit, Host } from '@loomcli/core';
 
 import { GUEST_RUNNER_PATHS, GUEST_TOOL_FILES, miseActionFiles, stepFiles } from './guest-paths';
 import { KILL_GROUP_MARKER, READ_FILE_MARKER } from './housekeeping';
+import type { RunResult } from './run-request';
 import { TartCallError } from './tart';
 import type {
   CallOptions,
@@ -703,3 +704,18 @@ const exitOf = (code: number, text: string): ChildExit => ({
   stderr: { bytes: new Uint8Array(), text: '' },
   stdout: { bytes: new TextEncoder().encode(text), text },
 });
+
+/**
+ * A run's result without the passing "Tool environment" step every run records before its plan,
+ * so a test that is about the plan's steps reads them by position. The tool environment's own
+ * tests read the result as it is.
+ */
+export function withoutToolEnvironment(result: RunResult): RunResult {
+  return {
+    ...result,
+    steps: result.steps.filter(
+      (step) =>
+        !(step.index === 0 && step.name === 'Tool environment' && step.outcome === 'success'),
+    ),
+  };
+}

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { SHUTDOWN_BUDGET_MS } from '../app';
 import type { ActionStep, PlanStep, RunStep, StepPlan } from '../lane/step-plan';
@@ -12,17 +12,22 @@ import {
   FakeSpawn,
   FakeTart,
   readableGuestScript,
+  withoutToolEnvironment,
   settle,
   settleUntil,
 } from './fake-tart';
 import type { FakeGuest } from './fake-tart';
 import { stepFiles } from './guest-paths';
 import { KILL_GROUP_MARKER } from './housekeeping';
-import { runInVm, SERVICE_VM_PREFIX, VM_NAME_PREFIX } from './lifecycle';
+import { runInVm as runInVmAsIs, SERVICE_VM_PREFIX, VM_NAME_PREFIX } from './lifecycle';
 import type { RunDeps } from './lifecycle';
 import type { RunRequest } from './run-request';
 import { createTartCli } from './tart-cli';
 import { TEARDOWN_BUDGET_MS } from './teardown';
+
+/** The run as these tests read it: its steps without the passing "Tool environment" step. */
+const runInVm = async (...args: Parameters<typeof runInVmAsIs>) =>
+  withoutToolEnvironment(await runInVmAsIs(...args));
 
 let logDir: string;
 beforeEach(() => {
@@ -1185,11 +1190,28 @@ describe('the tool environment (ADR-0006)', () => {
     expect(script).not.toContain('shims');
   });
 
-  test('is computed for a lane with no workflow tools too, and shows no step of its own', async () => {
+  test('is computed for a lane with no workflow tools too, and recorded as step 0 with its log', async () => {
     const h = harness({ mise: { toolEnvironment }, steps: {} });
-    const result = await run(h, requestOf([runStep(1)]));
+    const result = await advanceUntilSettled(h.clock, runInVmAsIs(requestOf([runStep(1)]), h.deps));
     expect(h.tart.events).toContain('tool environment');
-    expect(result.steps.map((step) => step.name)).toEqual(['Step 1']);
+    expect(result.steps.map((step) => [step.index, step.name, step.outcome])).toEqual([
+      [0, 'Tool environment', 'success'],
+      [1, 'Step 1', 'success'],
+    ]);
+    expect(basename(result.steps[0]!.logFile ?? '')).toBe('00-tool-environment.log');
+  });
+
+  test('is recorded after "Install tools"', async () => {
+    const h = harness({ mise: { toolEnvironment }, steps: {} });
+    const result = await advanceUntilSettled(
+      h.clock,
+      runInVmAsIs(requestOf([runStep(1)], { tools }), h.deps),
+    );
+    expect(result.steps.map((step) => step.name)).toEqual([
+      'Install tools',
+      'Tool environment',
+      'Step 1',
+    ]);
   });
 
   test('every step runs with its PATH and variables, the version variables and the ignored config path, and no shims', async () => {

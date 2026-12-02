@@ -140,6 +140,37 @@ test('a failure continue-on-error let pass is passed over for the step that set 
   expect(stdout).not.toContain('an ignored warning');
 });
 
+test("the summary names the lane's tools choice, running or finished, and a record from before it has none", async () => {
+  await writeRunRecord(join(runsDir, ID), sampleRecord({ tools: 'mise' }));
+  expect((await hugi(ID)).stdout).toContain('event:    push\ntools:    mise\n');
+  await writeRunRecord(join(runsDir, ID), sampleRunningRecord({ tools: 'workflow' }));
+  expect((await hugi(ID)).stdout).toContain('tools:    workflow\n');
+  await writeRunRecord(join(runsDir, ID), sampleRecord());
+  expect((await hugi(ID)).stdout).not.toContain('tools:');
+});
+
+test("a run interrupted during a step that exited 0 prints that step's log", async () => {
+  await writeRunRecord(
+    join(runsDir, ID),
+    sampleRecord({
+      detail: 'interrupted during step 2 "Test"',
+      reason: 'interrupted',
+      steps: [
+        { index: 1, log: '01-build.log', name: 'Build', outcome: 'success' },
+        { index: 2, log: '02-test.log', name: 'Test', outcome: 'success' },
+      ],
+      verdict: 'none',
+    }),
+  );
+  await writeFile(join(runsDir, ID, '02-test.log'), 'all 40 tests passed\n');
+  const { exitCode, stdout } = await hugi(ID);
+  expect(exitCode).toBe(0);
+  expect(stdout).toContain('--- step 2: Test');
+  expect(stdout).toContain('all 40 tests passed');
+  expect(stdout).not.toContain('--- step 1');
+  expect(stdout).not.toContain('No log to show');
+});
+
 test('a running run is shown as running, with no verdict or steps', async () => {
   await writeRunRecord(join(runsDir, ID), sampleRunningRecord());
   const { exitCode, stdout } = await hugi(ID);

@@ -578,8 +578,9 @@ function stepsOf(
 }
 
 /**
- * Compute the tool environment before the first plan step, once "Install tools" has passed; a
- * failure is a failing step of the lane, as a failed tool install is.
+ * Compute the tool environment before the first plan step, once "Install tools" has passed. It is
+ * recorded as a step whether it passes or fails, so its log is reachable; a failure is a failing
+ * step of the lane, as a failed tool install is.
  */
 async function computeToolEnvironment(
   ctx: StepRunContext,
@@ -592,11 +593,11 @@ async function computeToolEnvironment(
     return;
   }
   const run = await runToolEnvironment(hostContext(ctx), ctx.request, ctx.pins, remainingMs);
+  results.push(run.result);
   if (run.end === 'exited' && run.result.outcome === 'success' && run.value) {
     walk.carried = { ...walk.carried, toolEnvironment: run.value };
     return;
   }
-  results.push(run.result);
   if (run.end === 'exited') {
     walk.failed = true;
     walk.firstFailure ??= describeFailure(run.result);

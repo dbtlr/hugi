@@ -12,7 +12,7 @@ import { helpCommand } from '@loomcli/plugins/help/extension';
 
 import { errnoCode } from '../errno';
 import { messageOf } from '../errors';
-import { failingStep } from '../runs/describe';
+import { explainingStep } from '../runs/describe';
 import { RunRecordError } from '../runs/record';
 import type { FinishedRecord, RecordedStep, RunRecord } from '../runs/record';
 import { readStepLog } from '../runs/step-log';
@@ -68,7 +68,7 @@ export type LogsReport = {
   readonly logs: readonly PrintedLog[];
 };
 
-/** The steps whose logs to print: every step with a log for `--all`, else the failing step's. */
+/** The steps whose logs to print: every step with a log for `--all`, else the explaining step's. */
 function stepsToPrint(record: RunRecord, all: boolean): RecordedStep[] {
   if (record.state === 'running') {
     return [];
@@ -76,8 +76,8 @@ function stepsToPrint(record: RunRecord, all: boolean): RecordedStep[] {
   if (all) {
     return record.steps.filter((step) => step.log !== undefined);
   }
-  const failing = failingStep(record);
-  return failing?.log === undefined ? [] : [failing];
+  const explaining = explainingStep(record);
+  return explaining?.log === undefined ? [] : [explaining];
 }
 
 /** Read one step's log; one that is refused (`readStepLog`) is reported in the result, not thrown. */
@@ -118,6 +118,7 @@ function renderSummary(report: LogsReport): string {
     `repo:     ${record.repository}`,
     `commit:   ${commit}`,
     `event:    ${record.event}`,
+    ...(record.tools === undefined ? [] : [`tools:    ${record.tools}`]),
   ];
   if (record.state === 'running') {
     return [...identity, `started:  ${record.startedAt}`, 'state:    running'].join('\n');
@@ -147,7 +148,9 @@ function renderLog(log: PrintedLog): string {
 export function renderLogsReport(report: LogsReport): string {
   const parts = [renderSummary(report), ...report.logs.map(renderLog)];
   if (report.logs.length === 0 && report.record?.state === 'finished') {
-    parts.push('No log to show: no failing step has one. Pass --all to print every step log.');
+    parts.push(
+      'No log to show: no failing or interrupted step has one. Pass --all to print every step log.',
+    );
   }
   return `${parts.join('\n\n')}\n`;
 }

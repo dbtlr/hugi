@@ -21,9 +21,10 @@ import {
   FakeClock,
   FakeTart,
   readableGuestScript,
+  withoutToolEnvironment,
 } from './fake-tart';
 import type { FakeGuest, FakeMiseAction, MiseActionPhase } from './fake-tart';
-import { runInVm } from './lifecycle';
+import { runInVm as runInVmAsIs } from './lifecycle';
 import {
   hasLockFile,
   managedPaths,
@@ -35,6 +36,10 @@ import {
 } from './mise-action-judging';
 import type { RunRequest } from './run-request';
 import { parseConfigListing } from './tool-environment';
+
+/** The run as these tests read it: its steps without the passing "Tool environment" step. */
+const runInVm = async (...args: Parameters<typeof runInVmAsIs>) =>
+  withoutToolEnvironment(await runInVmAsIs(...args));
 
 const WORKSPACE = '/Users/admin/hugi/workspace';
 const SHIMS = '/Users/admin/.local/share/mise/shims';

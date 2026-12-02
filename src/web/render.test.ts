@@ -107,6 +107,13 @@ describe('the facts', () => {
     expect(body(finished({ endedAt: '2026-11-19T11:03:09.000Z' }))).toContain('1 h 3 min');
   });
 
+  test("the lane's tools choice is shown when the record has one", () => {
+    expect(body(finished({ tools: 'mise' }))).toMatch(
+      /<dt>Tools<\/dt>\s*<dd><code>mise<\/code><\/dd>/u,
+    );
+    expect(body(finished())).not.toContain('<dt>Tools</dt>');
+  });
+
   test('the run id is shown', () => {
     expect(body(finished())).toContain('2026-11-19T100000Z-aaaaaaaaa-abc123');
   });
@@ -198,6 +205,21 @@ describe('the steps', () => {
   test('a run with no verdict opens the step that failed', () => {
     const open = openRowsOf(body(finished({ steps: [step(1, 'failure')], verdict: 'none' })));
     expect(open).toHaveLength(1);
+  });
+
+  test('a run interrupted during a step that exited 0 opens that step', () => {
+    const open = openRowsOf(
+      body(
+        finished({
+          detail: 'interrupted during step 2 "Step 2"',
+          reason: 'interrupted',
+          steps: [step(1, 'success'), step(2, 'success'), step(3, 'skipped')],
+          verdict: 'none',
+        }),
+      ),
+    );
+    expect(open).toHaveLength(1);
+    expect(open[0]).toContain('Step 2');
   });
 
   test('the open step with no log shows that it wrote none', () => {
@@ -368,6 +390,11 @@ describe('a run in progress', () => {
     expect(shown.html).toContain('19 Nov 2026, 10:00 UTC');
     expect(shown.html).toContain('record has not finished');
     expect(rowsOf(shown.html)).toEqual([]);
+  });
+
+  test("shows the lane's tools choice when the record has one", () => {
+    const shown = page({ kind: 'running', record: sampleRunningRecord({ tools: 'workflow' }) });
+    expect(shown.html).toMatch(/<dt>Tools<\/dt>\s*<dd><code>workflow<\/code><\/dd>/u);
   });
 
   test('reloads every 30 seconds while it started less than 6 hours ago', () => {
