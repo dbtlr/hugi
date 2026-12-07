@@ -55,3 +55,9 @@ fi
 ```
 
 A fresh name per check means a VM left by an earlier check is never reused or deleted by mistake.
+
+## When Install tools fails to verify a tool
+
+mise checks a tool's GitHub artifact attestations before it installs the tool. To check one, it loads the sigstore trust root from `tuf-repo-cdn.sigstore.dev`. The image keeps a cached copy from its build, so a run reaches that server only after the cached copy goes stale, about a week after a build. When a lane's Install tools step fails with a `TUF error` or with `GitHub artifact attestations verification failed` while the cached copy is stale, the image's mise most likely can no longer talk to that server. Rebuild the image with `image/build.sh --replace`: the build upgrades mise to its newest release.
+
+For example, in December 2026 the server stopped accepting TLS 1.2. The image's mise 2026.11.14 could not connect from macOS 15 (`client error (Connect): bad protocol version`), and every lane that installs pnpm failed until a rebuild brought in mise 2026.12.4. A line in the same error about a signer workflow mismatch, where the certificate identity is `https://dotcom.releases.github.com`, refers to GitHub's own release attestation. mise skips that attestation, and it is not the cause.
