@@ -80,6 +80,10 @@ _Avoid_: Dry run, trial, beta
 The change that makes a repository's verdict a required check and moves its lanes' jobs out of GitHub's workflow into a Hugi workflow, so GitHub no longer runs the lanes' macOS jobs. A person decides it from the comparison report, once an outage alert and a rehearsed fallback exist.
 _Avoid_: Graduation, cutover
 
+**Fallback**:
+The reversal of a promotion while Hugi cannot give a repository its verdicts: one settings change swaps the required checks from the lanes' statuses to their hosted jobs' checks, then a commit moves the jobs back into GitHub's workflow. Ending it is a promotion again.
+_Avoid_: Rollback, failover, demotion
+
 **Comparison report**:
 What `hugi compare` prints: each lane status Hugi posted on the commits it finds in a window, set beside the hosted result of the same lane at the same commit and classed as agreeing, disagreeing, differing in selection, or not comparable. It is evidence for a promotion, never a decision.
 _Avoid_: Scorecard, match rate, shadow report

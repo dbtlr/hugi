@@ -361,9 +361,109 @@ So that the service's polls keep their budget at the load they have while it run
 
 The command exits 0 whenever it produces a report, whatever the report holds. It exits 1, saying why, when it cannot produce one: the configuration cannot be loaded or has no `github_app`, the App is not installed on the repository, it lacks a permission the report needs, which the message names (Actions: read, for the hosted runs, jobs and logs), a read fails or is refused, GitHub truncates a listing of runs that the command cannot narrow (a commit's runs, or a time range of the window too short to split), or it reaches the service's reserve. A report built from partial reads would look like evidence it is not, so it prints none. It exits 2 for a usage error: a missing or malformed repository, an unknown option, a `--since` that does not parse or lies in the future, or an unknown `--format`.
 
-### Promoting a repository
+## Promoting a repository
 
-Promotion is a person's decision, made from this report; no count of matching commits triggers it. Before the first repository is promoted, two things are in place: an alert when the service is down or its polls stop completing, because a promoted repository's merges wait for its statuses, and the fallback for an outage that [ADR-0004](docs/decisions/0004-lanes-declared-in-hugi-yaml.md#promotion) describes, written out step by step and rehearsed once. Promotion itself is the commit and settings change that ADR-0004 describes. After it, GitHub no longer runs the lane's macOS job, so the lane has no hosted result to compare with.
+Promotion makes a repository's lane statuses required checks and moves the lanes' jobs into a Hugi workflow, so GitHub no longer runs them ([ADR-0004](docs/decisions/0004-lanes-declared-in-hugi-yaml.md#promotion)). It is a person's decision, made from the comparison report ([Comparing verdicts with the hosted results](#comparing-verdicts-with-the-hosted-results)); no count of matching commits triggers it. After it, a promoted lane has no hosted result to compare with, and the repository's merges wait for Hugi. The fallback below is the way back when Hugi cannot give them its verdicts.
+
+The steps below change a branch's required checks with `gh api`, which needs an admin of the repository. They use these values:
+
+| Value | What it is |
+| --- | --- |
+| `repo` | The repository, as `owner/name`. |
+| `branch` | Its default branch, the one branch protection guards. |
+| `app` | The Hugi App's id, `github_app.app_id` in the configuration ([Configuration](#configuration)). |
+| `15368` | GitHub Actions' App id, which posts the hosted jobs' checks. |
+
+Each required check is pinned to the App that must post it, so a status of the same name from anyone else does not satisfy it. A lane's required check is its status name ([Reporting to GitHub](#reporting-to-github)); its hosted job's check is the lane's hosted name ([What it compares](#what-it-compares)). The examples use Loom, `dbtlr/loomcli`, whose `node_macos` and `bun_macos` lanes post `hugi / node_macos` and `hugi / bun_macos` and whose hosted jobs are named `node / macos-latest` and `bun / macos-latest`.
+
+`PATCH …/required_status_checks` replaces the whole list of required checks, so each change reads the list, edits it, and writes it back. Keep the list read before promotion: it is what the repository required before Hugi did.
+
+### Before you promote
+
+- **The report supports it.** Every disagreement in the comparison report has an explanation.
+- **An outage alert is live.** Someone is told when the service is down or its polls stop completing, because a promoted repository's pull requests cannot merge while Hugi gives no verdicts.
+- **The fallback has been rehearsed** ([Rehearsing the fallback](#rehearsing-the-fallback)).
+- **The lane runs on every pull request.** Its `if:` and its Hugi workflow's `on:` block must not leave it out of any pull request, and the Hugi workflow drops any path filter on pull requests. A required status that is never posted blocks the merge.
+- **Every author whose pull requests must merge is on the allowlist.** Hugi runs no pull request from an author the allowlist does not admit, so such a pull request never gets the lane's status and cannot merge. That includes bots, such as Dependabot (`dependabot[bot]`): admit them, or merge their changes another way.
+
+### Promote
+
+Require the statuses first, then merge the commit. In shadow Hugi already posts each lane's status, so requiring it blocks nothing, and the promotion commit's own pull request then cannot merge until Hugi passes the lanes from the Hugi workflow it adds.
+
+1. Save the required checks and add each lane's status, pinned to the Hugi App:
+
+   ```sh
+   repo=dbtlr/loomcli branch=main app=<github_app.app_id>
+   gh api "repos/$repo/branches/$branch/protection/required_status_checks" > required-checks-before.json
+   jq --argjson app "$app" '{strict, checks: (.checks + [
+     {context: "hugi / node_macos", app_id: $app},
+     {context: "hugi / bun_macos", app_id: $app}])}' required-checks-before.json |
+     gh api -X PATCH "repos/$repo/branches/$branch/protection/required_status_checks" --input -
+   ```
+
+2. Read the list back and check that it holds each lane's status with the App's id:
+
+   ```sh
+   gh api "repos/$repo/branches/$branch/protection/required_status_checks" --jq '.checks[] | "\(.context) \(.app_id)"'
+   ```
+
+3. Merge the promotion commit that ADR-0004 describes: it moves each lane's job into a Hugi workflow under `.github/hugi/`, drops the job from the `needs` of any job that lists it, and repoints `.github/hugi.yaml` at the Hugi workflow. Its pull request runs no hosted macOS job, because a `pull_request` run uses the workflow the pull request brings; Hugi's statuses on it are the first proof that Hugi reads the Hugi workflow.
+
+### Outage or slow run
+
+A pull request waiting on a required Hugi status is either queued behind other runs or waiting on a Hugi that has stopped. `hugi service status` on the host tells them apart:
+
+| You see | It means |
+| --- | --- |
+| The agent is running, `last poll` ended within a few `poll_interval`s and reads `ok`, and `run` shows a lane | Slow. The service is working through its `queue`; the commit's status turns `pending`, with a Details link to its run page, when its run starts. |
+| The status is `pending` and its run page shows the run still going | Slow. The run is in flight; the run page shows its steps as they finish. |
+| The agent is not running, or `start` shows a refused start | Outage. Fix the cause ([Installing the service](#installing-the-service)), or fall back. |
+| `last poll` is far older than `poll_interval`, or every poll fails its reads | Outage. The service cannot see the repository. `hugi logs --service` shows why. |
+| The host cannot be reached at all | Outage. |
+| Every run of a lane fails at a Hugi step, such as Install tools, while the hosted job passes | Not an outage, but Hugi's fault: the lane's verdicts are wrong. Fall back if the fix will take longer than merges can wait ([Golden image](image/README.md)). |
+
+The outage alert fires when the agent stops running or its polls stop completing. Fall back when the cause will take longer to fix than the repository's merges can wait; a restart that brings the service back needs no fallback.
+
+### Fall back
+
+The fallback reverses promotion in two changes, settings first ([ADR-0004](docs/decisions/0004-lanes-declared-in-hugi-yaml.md#promotion)).
+
+1. Swap the required checks: remove each promoted lane's status and require its hosted job's check in its place, pinned to GitHub Actions. Pull requests can then merge only once the hosted macOS jobs pass, so macOS verification stays a merge gate.
+
+   ```sh
+   gh api "repos/$repo/branches/$branch/protection/required_status_checks" |
+     jq '{strict, checks: ([.checks[] | select(.context | startswith("hugi / ") | not)] + [
+       {context: "node / macos-latest", app_id: 15368},
+       {context: "bun / macos-latest", app_id: 15368}])}' |
+     gh api -X PATCH "repos/$repo/branches/$branch/protection/required_status_checks" --input -
+   ```
+
+2. Merge the reverse commit: it moves each job back from the Hugi workflow into GitHub's workflow, restores it to the `needs` it was dropped from, and repoints `.github/hugi.yaml` at GitHub's workflow. Its own pull request runs the restored hosted jobs, because a `pull_request` run uses the workflow the pull request brings, so it can meet the new requirement and merge.
+3. Each other open pull request gets its hosted jobs at its next `pull_request` event, such as a push, an update from the default branch, or a close and reopen. A commit on the default branch starts no run for them.
+
+Ending the fallback is a promotion again, from [Before you promote](#before-you-promote). Its settings change also removes the hosted checks the fallback added, since the promotion commit's pull request runs no hosted macOS job and would wait for them forever.
+
+### Rehearsing the fallback
+
+Rehearse both settings changes once on a repository in shadow, before its first promotion. In shadow the hosted jobs still run and Hugi already posts the lanes' statuses, so requiring either set blocks nothing that would not arrive.
+
+1. Open a test pull request from an author the allowlist admits. Leave it unmerged.
+2. Run steps 1 and 2 of [Promote](#promote), which save the list. The pull request's merge box lists each lane's status as required, and the pull request cannot merge until Hugi posts them.
+3. Run step 1 of [Fall back](#fall-back), then push a commit to the pull request (an empty one will do). The hosted jobs had already passed on the old head, so without the push they would satisfy the new requirement at once and show nothing. The merge box now lists the hosted jobs' checks as required instead, and the pull request cannot merge until they pass.
+4. Write back the saved list, and read it back to check it matches:
+
+   ```sh
+   jq '{strict, checks}' required-checks-before.json |
+     gh api -X PATCH "repos/$repo/branches/$branch/protection/required_status_checks" --input -
+   gh api "repos/$repo/branches/$branch/protection/required_status_checks" | jq -S '{strict, checks}' |
+     diff <(jq -S '{strict, checks}' required-checks-before.json) - && echo restored
+   ```
+
+5. Close the test pull request.
+
+At each step, `gh pr view <number> --json mergeStateStatus` reads `BLOCKED` while a required check is missing or running and `CLEAN` once all have passed.
+
+The reverse commit cannot be rehearsed this way, because it needs a promoted job to move back; its first pull request is its proof, which is why the settings swap comes first and keeps macOS verification required while it merges.
 
 ## Documentation
 
