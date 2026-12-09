@@ -424,7 +424,7 @@ A pull request waiting on a required Hugi status is either queued behind other r
 | You see | It means |
 | --- | --- |
 | The agent is running, and `run` shows a lane whose elapsed time is within what that lane usually takes | Slow. The service is working through its `queue`; the commit's status turns `pending`, with a Details link to its run page, when its run starts. |
-| The status is `pending` and its run page shows the run still going | Slow. The run is in flight; the run page shows its steps as they finish. |
+| The status is `pending`, and `run` shows that lane | Slow. The run is in flight. Its run page is no proof of that: a run's page shows no steps until it finishes, and a run killed before it finished keeps the same unfinished page. |
 | The agent is not running, or `start` shows a refused start | Outage. Fix the cause ([Installing the service](#installing-the-service)), or fall back. |
 | `run` is `idle` and `last poll` is several `poll_interval`s old, or `last poll` reports failed reads poll after poll | Outage. The service has stopped polling, or cannot see the repository. `hugi logs --service` shows why. |
 | The host cannot be reached at all | Outage. |
