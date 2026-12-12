@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, open, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -498,4 +498,41 @@ test.each([
   const { exitCode, stderr } = await hugiService(...argv);
   expect(exitCode).toBe(2);
   expect(stderr).toContain(message);
+});
+
+const at = (load: number, pressure: 'normal' | 'warning', vms: number) => ({
+  loadAverage: { m1: load, m15: 2.6, m5: 2.8 },
+  memoryPressure: pressure,
+  runningVms: vms,
+  swapUsedBytes: 1.4 * 1024 ** 3,
+  takenAt: '2026-11-19T10:00:00.000Z',
+});
+
+describe('the host line of the summary', () => {
+  test('says the load, memory and swap, and the VMs running, at the start and at the end', async () => {
+    await writeRunRecord(
+      join(runsDir, ID),
+      sampleRecord({ host: { end: at(4.04, 'warning', 2), start: at(3.21, 'normal', 1) } }),
+    );
+    expect((await hugi(ID)).stdout).toContain(
+      'host:     start: load 3.2/2.8/2.6, memory normal, swap 1.4 GB, 1 VM running; end: load 4.0/2.8/2.6, memory warning, swap 1.4 GB, 2 VMs running\n',
+    );
+  });
+
+  test('names only what was read, and an old record has no host line', async () => {
+    await writeRunRecord(
+      join(runsDir, ID),
+      sampleRecord({ host: { end: { runningVms: 0, takenAt: '2026-11-19T10:00:00.000Z' } } }),
+    );
+    expect((await hugi(ID)).stdout).toContain('host:     end: 0 VMs running\n');
+    await writeRunRecord(join(runsDir, ID), sampleRecord());
+    expect((await hugi(ID)).stdout).not.toContain('host:');
+  });
+
+  test('the JSON format carries the record as it is', async () => {
+    const host = { start: at(3.21, 'normal', 1) };
+    await writeRunRecord(join(runsDir, ID), sampleRecord({ host }));
+    const out = await hugi(ID, '--format', 'json');
+    expect(JSON.parse(out.stdout).record.host).toEqual(host);
+  });
 });

@@ -117,6 +117,8 @@ export type LaneReport = {
   readonly timings?: RunResult['timings'];
   /** The VM teardown could not delete: an operator has to run `tart delete` on it. */
   readonly leakedVm?: string;
+  /** The host's load at the start and end of the run's VM; absent when none could be read. */
+  readonly host?: RunResult['host'];
 };
 
 /** 0 pass, 1 fail, 3 no verdict; Loom's usage errors keep 2. */
@@ -471,6 +473,7 @@ async function runInGuest(
     verdict: result.verdict,
     ...(result.detail === undefined ? {} : { detail: result.detail }),
     ...(result.leakedVm === undefined ? {} : { leakedVm: result.leakedVm }),
+    ...(result.host === undefined ? {} : { host: result.host }),
     logDir,
   };
 }

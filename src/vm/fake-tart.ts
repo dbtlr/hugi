@@ -263,8 +263,10 @@ export type FakeGuest = {
   steps: Record<number, StepBehavior>;
   /** Local VMs that exist before the test starts; clones and deletes change the set. */
   vms?: string[];
-  /** `list` throws with this message. */
+  /** `list` and `runningVms` throw with this message. */
   listError?: string;
+  /** What `runningVms` counts; by default the one VM the run booted, while it runs. */
+  runningVms?: number;
   cloneError?: string;
   deleteErrors?: number;
   wedged?: Wedged;
@@ -320,6 +322,14 @@ export class FakeTart implements Tart {
       throw new Error(this.guest.listError);
     }
     return [...this.vms];
+  }
+
+  async runningVms(_options?: { readonly deadlineMs?: number }): Promise<number> {
+    this.events.push('runningVms');
+    if (this.guest.listError) {
+      throw new Error(this.guest.listError);
+    }
+    return this.guest.runningVms ?? (this.vmRunning ? 1 : 0);
   }
 
   async setResources(

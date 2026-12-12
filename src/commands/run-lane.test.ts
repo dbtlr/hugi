@@ -476,6 +476,14 @@ test('the report names a VM the run leaked, and omits the field otherwise', asyn
   expect(await runLane(request, clean.deps)).not.toHaveProperty('leakedVm');
 });
 
+test('the report carries the host snapshots the run took, and omits them otherwise', async () => {
+  const host = { start: { runningVms: 0, takenAt: '2026-11-20T08:00:00.000Z' } };
+  const { deps } = harness({ '.github/workflows/ci.yml': WORKFLOW }, { ...passed, host });
+  expect(await runLane(request, deps)).toMatchObject({ host });
+  const clean = harness({ '.github/workflows/ci.yml': WORKFLOW }, passed);
+  expect(await runLane(request, clean.deps)).not.toHaveProperty('host');
+});
+
 /** A source whose reads of `failing` throw `error`; other paths read from `files`. */
 function failingSource(files: Record<string, string>, failing: string, error: Error): HostSource {
   return {

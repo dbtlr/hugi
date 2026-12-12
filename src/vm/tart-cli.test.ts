@@ -177,6 +177,30 @@ test('list keeps a listing longer than the output tail of one call', async () =>
   expect(names).toHaveLength(400);
 });
 
+test('runningVms counts the rows whose State is running', async () => {
+  const rows = [
+    { Name: 'a', State: 'running' },
+    { Name: 'b', State: 'stopped' },
+    { Name: 'c', State: 'running' },
+  ];
+  const { clock, fake, tart } = setup(() => ({ output: JSON.stringify(rows) }));
+  expect(await advanceUntilSettled(clock, tart.runningVms(), STEP_MS)).toBe(2);
+  expect(fake.calls[0]!.args).toEqual(['list', '--source', 'local', '--format', 'json']);
+});
+
+test('runningVms rejects output that is not a listing', async () => {
+  const { clock, tart } = setup(() => ({ output: 'not json' }));
+  const error = await advanceUntilSettled(
+    clock,
+    tart.runningVms().then(
+      () => undefined,
+      (caught: unknown) => caught,
+    ),
+    STEP_MS,
+  );
+  expect(error).toBeInstanceOf(Error);
+});
+
 test.each(['{}', '[{"Nom":"x"}]', 'not json'])('list rejects the output %p', async (output) => {
   expect(await listFailure(() => ({ output }))).toBeInstanceOf(Error);
 });

@@ -1,5 +1,6 @@
 /**
- * The one place Hugi starts a `tart` process. Every call has a deadline (the long-lived `tart run`
+ * The one place Hugi starts a `tart` process, and the read-only host commands that need the same
+ * supervision, such as `sysctl` (`runHostCommand`). Every call has a deadline (the long-lived `tart run`
  * excepted, which ends only when told to), and a call that runs past it, or that its caller aborts,
  * gets SIGTERM, then SIGKILL after a grace period, so a wedged tart or guest agent cannot hold a run
  * open or keep a VM from being deleted. The result is a typed `TartOutcome`, never an exception.
@@ -65,6 +66,8 @@ export type TartOutcome =
   | ({ readonly kind: 'killed'; readonly cause: EndCause } & Ended);
 
 export type TartCallOptions = {
+  /** The program to run; `tart` unless a read-only host command (`runHostCommand`) says otherwise. */
+  readonly command?: string;
   /** Without one the process runs until it exits or `terminate` is called. */
   readonly deadlineMs?: number;
   /** Aborting sends SIGTERM, then SIGKILL after the grace period. */
@@ -133,7 +136,7 @@ async function supervise(
   if (signal.aborted) {
     return { ended: 'never-started' };
   }
-  const child = spawn('tart', args, {
+  const child = spawn(options.command ?? 'tart', args, {
     ...(options.stdin === undefined ? {} : { input: options.stdin }),
     stderr: textSink(onText),
     stdout: textSink(onText),
@@ -184,7 +187,7 @@ function outcomeOf(supervised: Supervised, cause: EndCause, output: string): Tar
 }
 
 /**
- * Start `tart <args>`. The outcome never rejects. Its exit code is the process's own when it
+ * Start `tart <args>`, or `options.command` with those args. The outcome never rejects. Its exit code is the process's own when it
  * exited, and 143 or 137 (the shell's codes for SIGTERM and SIGKILL) when it was cut short.
  */
 export function startTart(
@@ -226,4 +229,15 @@ export function runTart(
   options: TartCallOptions,
 ): Promise<TartOutcome> {
   return startTart(spawn, clock, args, options).outcome;
+}
+
+/** Run a read-only host program such as `sysctl` under the same deadline and kill escalation as tart. */
+export function runHostCommand(
+  spawn: Spawn,
+  clock: Clock,
+  command: string,
+  args: readonly string[],
+  options: Omit<TartCallOptions, 'command'>,
+): Promise<TartOutcome> {
+  return startTart(spawn, clock, args, { ...options, command }).outcome;
 }

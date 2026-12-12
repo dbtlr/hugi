@@ -147,6 +147,35 @@ test('a run writes its record into its run directory', async () => {
   );
 });
 
+test('a finished record carries the host snapshots of the run, and none when it took none', async () => {
+  const host = { start: { runningVms: 1, takenAt: '2026-11-20T08:00:00.000Z' } };
+  const request: RunLaneRequest = {
+    commit: 'main',
+    event: 'push',
+    image: 'hugi-golden',
+    lane: { job: 'build', workflow: 'ci.yml' },
+    matrix: {},
+    needs: {},
+    repository: {
+      cloneUrl: 'https://github.com/example/project.git',
+      kind: 'github',
+      name: 'example/project',
+    },
+    toolSource: 'workflow',
+  };
+  const report = {
+    lane: { job: 'build', matrix: {}, workflow: 'ci.yml' },
+    logDir: join(state, '2026-11-19T100000Z-aaaaaaaa-abc123'),
+    reason: 'passed' as const,
+    sha: SHA,
+    steps: [],
+    verdict: 'pass' as const,
+  };
+  const times = { endedAt: new Date(), startedAt: new Date() };
+  expect(buildRunRecord(request, { ...report, host }, times)).toMatchObject({ host });
+  expect(buildRunRecord(request, report, times)).not.toHaveProperty('host');
+});
+
 test('after writing its record a run applies retention but never deletes itself', async () => {
   const old = '2020-01-01T000000Z-aaaaaaaaa-old123';
   await mkdir(join(runsDir(), old), { recursive: true });

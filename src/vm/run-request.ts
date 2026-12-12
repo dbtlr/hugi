@@ -8,6 +8,7 @@
  */
 import type { EventContext, StepPlan } from '../lane/step-plan';
 import type { MiseActionResolution } from '../toolchain/types';
+import type { HostLoad } from './host-snapshot';
 
 /** The tart image a run clones unless told otherwise, by `hugi run` and by the service. */
 export const GOLDEN_IMAGE = 'hugi-golden';
@@ -89,4 +90,6 @@ export type RunResult = {
   readonly detail?: string;
   /** Set when teardown could not delete the run's VM; it needs `tart delete <name>`. */
   readonly leakedVm?: string;
+  /** The host's load as the run began and as it ended; each end is absent when it could not be read. */
+  readonly host?: HostLoad;
 };

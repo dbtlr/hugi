@@ -5,6 +5,7 @@
  */
 import type { Host } from '@loomcli/core';
 
+import { isMapping } from '../yaml/strict';
 import { systemClock } from './clock';
 import { TartCallError } from './tart';
 import type { Clock, ExecOptions, ExecResult, Tart, VmProcess } from './tart';
@@ -75,27 +76,46 @@ async function tartCommand(
   throw outcome.kind === 'unstarted' ? outcome.error : overrun(command, options.vm, outcome);
 }
 
-/** The names in the JSON `tart list --source local --format json` prints: an array of rows with a `Name`. */
-function vmNamesIn(text: string): string[] {
+/** The rows of the JSON `tart list --source local --format json` prints, each a mapping. */
+function listRowsIn(text: string): Record<string, unknown>[] {
   const rows: unknown = JSON.parse(text);
   if (!Array.isArray(rows)) {
     throw new Error('tart list did not print a JSON array');
   }
   return rows.map((row: unknown) => {
-    if (typeof row === 'object' && row !== null && 'Name' in row && typeof row.Name === 'string') {
+    if (isMapping(row)) {
+      return row;
+    }
+    throw new Error('tart list printed a row that is not an object');
+  });
+}
+
+/** The names of the rows: each row has a `Name`. */
+function vmNamesIn(rows: readonly Record<string, unknown>[]): string[] {
+  return rows.map((row) => {
+    if (typeof row.Name === 'string') {
       return row.Name;
     }
     throw new Error('tart list printed a row without a Name');
   });
 }
 
+/** How many rows are running: a row whose `State` is `running`. */
+function runningCountIn(rows: readonly Record<string, unknown>[]): number {
+  return rows.filter((row) => row.State === 'running').length;
+}
+
 /** Run `tart list` for the local VMs. The whole output is kept: the call's own tail would cut a long listing. */
-async function listLocalVms(spawn: Spawn, clock: Clock): Promise<string[]> {
+async function listLocalRows(
+  spawn: Spawn,
+  clock: Clock,
+  deadlineMs: number = TART_LIST_DEADLINE_MS,
+): Promise<Record<string, unknown>[]> {
   const args = ['list', '--source', 'local', '--format', 'json'];
   const command = `tart ${args.join(' ')}`;
   let output = '';
   const outcome = await runTart(spawn, clock, args, {
-    deadlineMs: TART_LIST_DEADLINE_MS,
+    deadlineMs,
     onOutput: (chunk) => {
       output += chunk;
     },
@@ -109,7 +129,7 @@ async function listLocalVms(spawn: Spawn, clock: Clock): Promise<string[]> {
   if (outcome.exitCode !== 0) {
     throw new Error(`${command} exited ${outcome.exitCode}: ${outcome.output.trim()}`);
   }
-  return vmNamesIn(output);
+  return listRowsIn(output);
 }
 
 /** The shorter of a call's own deadline and the one its caller asks for. */
@@ -180,8 +200,12 @@ export function createTartCli(spawn: Spawn, clock: Clock = systemClock): Tart {
         vm,
       }),
     exec: (vm, argv, options) => execInVm(spawn, clock, vm, argv, options),
-    list: () => listLocalVms(spawn, clock),
+    list: async () => vmNamesIn(await listLocalRows(spawn, clock)),
     run: (vm, options) => runVm(spawn, clock, vm, options),
+    runningVms: async (options) =>
+      runningCountIn(
+        await listLocalRows(spawn, clock, tighter(TART_LIST_DEADLINE_MS, options?.deadlineMs)),
+      ),
     setResources: (vm, resources, options) =>
       tartCommand(
         spawn,
