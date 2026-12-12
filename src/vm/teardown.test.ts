@@ -5,7 +5,7 @@ import type { FakeCommand, FakeGuest } from './fake-tart';
 import { DEFAULT_TUNING } from './lifecycle';
 import type { VmProcess } from './tart';
 import { createTartCli } from './tart-cli';
-import { TART_STOP_DEADLINE_MS } from './tart-process';
+import { TART_DELETE_DEADLINE_MS, TART_STOP_DEADLINE_MS } from './tart-process';
 import { DELETE_RESERVE_MS, teardown, TEARDOWN_BUDGET_MS } from './teardown';
 import type { TeardownTuning } from './teardown';
 
@@ -50,7 +50,7 @@ test('a hung stop and a delete that hangs every time end as a typed leak inside 
   });
   expect(outcome).toMatchObject({ failure: 'timed-out', kind: 'leaked', vm: VM });
   expect(tart.events.filter((event) => event.startsWith('delete'))).toHaveLength(3);
-  expect(warnings.at(-1)).toContain(`tart delete ${VM}`);
+  expect(warnings.at(-1)).toContain(`${VM} is leaked and needs \`tart delete ${VM}\``);
   expect(elapsedMs).toBeLessThanOrEqual(TEARDOWN_BUDGET_MS);
 });
 
@@ -68,7 +68,7 @@ test('a budget used up by the stop still leaves the delete its reserve', async (
   expect(tart.events.some((event) => event === `delete ${VM}`)).toBe(true);
   expect(outcome.kind).toBe('leaked');
   // The first delete attempt always runs, so a budget this small is exceeded by at most one attempt.
-  expect(elapsedMs).toBeLessThanOrEqual(30_000 + 20_000);
+  expect(elapsedMs).toBeLessThanOrEqual(30_000 + TART_DELETE_DEADLINE_MS);
 });
 
 test('a clone that failed part-way gets one delete attempt', async () => {
@@ -83,6 +83,42 @@ test('a clone that failed part-way gets one delete attempt', async () => {
   );
   expect(outcome).toMatchObject({ kind: 'leaked', vm: VM });
   expect(tart.events.filter((event) => event.startsWith('delete'))).toHaveLength(1);
+});
+
+/** Teardown of a clone that failed part-way, through the real tart helper, deletes answering `behavior`. */
+async function tearDownFailedClone(behavior: FakeCommand) {
+  const clock = new FakeClock();
+  const fake = new FakeSpawn(clock, () => behavior);
+  const warnings: string[] = [];
+  const outcome = await advanceUntilSettled(
+    clock,
+    teardown(
+      { clock, tart: createTartCli(fake.spawn, clock), warn: (message) => warnings.push(message) },
+      DEFAULT_TUNING,
+      VM,
+      { cloneStarted: true, vmCloned: false },
+    ),
+  );
+  return { outcome, warnings };
+}
+
+test('a clone that failed before tart created the VM leaves nothing to delete and warns of no leak', async () => {
+  // What tart 2.43.0 prints, with exit 2, when asked to delete a VM it does not have.
+  const { outcome, warnings } = await tearDownFailedClone({
+    exitCode: 2,
+    output: `the specified VM "${VM}" does not exist`,
+  });
+  expect(outcome).toEqual({ kind: 'nothing-to-delete' });
+  expect(warnings).toEqual([]);
+});
+
+test('a clone that failed part-way and cannot be deleted warns that it may have left the VM', async () => {
+  const { outcome, warnings } = await tearDownFailedClone({ exitCode: 1, output: 'disk busy' });
+  expect(outcome).toMatchObject({ kind: 'leaked', vm: VM });
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain(
+    `the failed clone may have left ${VM} behind; if it did, it is leaked and needs \`tart delete ${VM}\``,
+  );
 });
 
 test('a run that never cloned has nothing to delete', async () => {
@@ -115,6 +151,54 @@ async function tearDownThroughCli(behavior: FakeCommand) {
 }
 
 const deletesOf = (fake: FakeSpawn) => fake.calls.filter((call) => call.args[0] === 'delete');
+
+/** How long a loaded host's `tart delete` was seen to need: past the 20 seconds it once had. */
+const SLOW_DELETE_MS = 35_000;
+
+/**
+ * Teardown through the real tart helper on a loaded host: `tart stop` and `tart run` hang and
+ * ignore SIGTERM, and the deletes behave as `deletes` says, one entry per call in order.
+ */
+async function tearDownOnLoadedHost(deletes: readonly FakeCommand[]) {
+  const clock = new FakeClock();
+  let deleteCalls = 0;
+  const fake = new FakeSpawn(clock, (args) => {
+    if (args[0] === 'delete') {
+      deleteCalls += 1;
+      return deletes[Math.min(deleteCalls, deletes.length) - 1] ?? {};
+    }
+    return { hangs: true, ignoresSigterm: true };
+  });
+  const tart = createTartCli(fake.spawn, clock);
+  const vmProcess = tart.run(VM, { readOnlyShares: [] });
+  const outcome = await advanceUntilSettled(
+    clock,
+    teardown({ clock, tart, warn: () => undefined }, DEFAULT_TUNING, VM, {
+      cloneStarted: true,
+      vmCloned: true,
+      vmProcess,
+    }),
+    1000,
+  );
+  return { elapsedMs: clock.now(), fake, outcome };
+}
+
+test('a slow delete after a hung stop is not cut short', async () => {
+  const { elapsedMs, fake, outcome } = await tearDownOnLoadedHost([{ takesMs: SLOW_DELETE_MS }]);
+  expect(outcome).toEqual({ kind: 'deleted' });
+  expect(deletesOf(fake)).toHaveLength(1);
+  expect(elapsedMs).toBeLessThanOrEqual(TEARDOWN_BUDGET_MS);
+});
+
+test('a delete killed at its deadline after a hung stop leaves a slow second attempt room to finish', async () => {
+  const { elapsedMs, fake, outcome } = await tearDownOnLoadedHost([
+    { hangs: true, ignoresSigterm: true },
+    { takesMs: SLOW_DELETE_MS },
+  ]);
+  expect(outcome).toEqual({ kind: 'deleted' });
+  expect(deletesOf(fake)).toHaveLength(2);
+  expect(elapsedMs).toBeLessThanOrEqual(TEARDOWN_BUDGET_MS);
+});
 
 test('stop, run and delete that all hang and ignore SIGTERM still end within the budget with a delete tried', async () => {
   const { elapsedMs, fake, outcome } = await tearDownThroughCli({
@@ -225,8 +309,19 @@ test('delete attempts stop once too little of the budget is left, so a hung dele
     { deleteAttempts: 5, deleteRetryMs: 10_000 },
   );
   expect(outcome).toMatchObject({ kind: 'leaked', vm: VM });
-  // Each attempt takes 20s and each retry wait 10s; the fourth would start with 10s of budget left,
-  // less than the escalation time and the shortest attempt.
-  expect(deleteStarts).toEqual([0, 30_000, 60_000]);
+  // Each attempt takes 40s and each retry wait 10s; the third is cut to the 33s the budget leaves
+  // past the escalation time, and the fourth would start with none.
+  expect(deleteStarts).toEqual([0, 50_000, 100_000]);
   expect(elapsedMs).toBeLessThanOrEqual(TEARDOWN_BUDGET_MS);
+});
+
+test('delete attempts the budget cuts short still end in a warning that the VM is leaked', async () => {
+  const { outcome, tart, warnings } = await tearDown(
+    { steps: {}, wedged: { delete: Infinity } },
+    { deleteAttempts: 5, deleteRetryMs: 10_000 },
+  );
+  expect(outcome).toMatchObject({ kind: 'leaked', vm: VM });
+  // Fewer attempts ran than were allowed: the budget, not the attempt count, ended them.
+  expect(tart.events.filter((event) => event.startsWith('delete')).length).toBeLessThan(5);
+  expect(warnings.at(-1)).toContain(`${VM} is leaked and needs \`tart delete ${VM}\``);
 });

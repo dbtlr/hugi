@@ -530,7 +530,8 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       try {
         await tart.clone(GOLDEN_IMAGE, sweptVm);
         await tart.clone(GOLDEN_IMAGE, runVm);
-        const result = await sweepVms(tart, SWEEP_TEST_PREFIX);
+        // The store pass has its own tests; this one covers what `tart list` names.
+        const result = await sweepVms(tart, SWEEP_TEST_PREFIX, { listVmStore: async () => [] });
         expect(result).toEqual({ deleted: [sweptVm], failed: [] });
         expect(await vmRemains(sweptVm)).toBe(false);
         expect(await vmRemains(runVm)).toBe(true);

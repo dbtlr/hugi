@@ -88,6 +88,7 @@ export function buildRunRecord(
     }),
     verdict: report.verdict,
     ...(report.detail === undefined ? {} : { detail: report.detail }),
+    ...(report.leakedVm === undefined ? {} : { leakedVm: report.leakedVm }),
   };
 }
 

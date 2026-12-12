@@ -29,8 +29,12 @@ export const TART_SET_DEADLINE_MS = 30_000;
 export const TART_STOP_DEADLINE_MS = 20_000;
 /** `tart list` reads a directory of small config files. */
 export const TART_LIST_DEADLINE_MS = 30_000;
-/** `tart delete` removes a stopped VM's files, which takes seconds. */
-export const TART_DELETE_DEADLINE_MS = 20_000;
+/**
+ * `tart delete` removes a stopped VM's files, which takes seconds on an idle host. A heavily loaded
+ * host has taken more than 20 seconds, and a delete killed part-way can leave the VM half removed
+ * (its disk gone, its directory still in the VM store), so this allows twice that.
+ */
+export const TART_DELETE_DEADLINE_MS = 40_000;
 /**
  * The ceiling on one `tart exec`. Callers bound their execs far tighter (the job timeout, the
  * housekeeping deadline) by aborting; this only stops an exec that nobody bounds. It is GitHub's

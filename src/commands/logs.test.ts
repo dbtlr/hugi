@@ -149,6 +149,17 @@ test("the summary names the lane's tools choice, running or finished, and a reco
   expect((await hugi(ID)).stdout).not.toContain('tools:');
 });
 
+test('the summary names a VM the run leaked, and a record without one names none', async () => {
+  await writeRunRecord(join(runsDir, ID), sampleRecord({ leakedVm: 'hugi-svc-abc12345' }));
+  expect((await hugi(ID)).stdout).toContain(
+    'leaked:   hugi-svc-abc12345 (remove it with: tart delete hugi-svc-abc12345)\n',
+  );
+  await writeRunRecord(join(runsDir, ID), sampleRecord());
+  const old = await hugi(ID);
+  expect(old.exitCode).toBe(0);
+  expect(old.stdout).not.toContain('leaked:');
+});
+
 test("a run interrupted during a step that exited 0 prints that step's log", async () => {
   await writeRunRecord(
     join(runsDir, ID),

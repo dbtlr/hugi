@@ -169,6 +169,24 @@ test('a sweep that cannot list VMs is an error, and the service still starts', a
   expect(seen.steps).toContain('coordinate');
 });
 
+test('a VM store the sweep cannot read is an error, and the service still starts', async () => {
+  const { deps, seen } = harness({
+    sweep: async () => ({
+      deleted: ['hugi-svc-aa'],
+      failed: [],
+      storeError: "Cannot read tart's VM store /store: EACCES",
+    }),
+  });
+  await startService(deps);
+  expect(seen.logs).toContainEqual({ level: 'info', message: 'Deleted leftover VM hugi-svc-aa.' });
+  expect(seen.logs).toContainEqual({
+    level: 'error',
+    message:
+      "Could not look for half-removed leftover VMs: Cannot read tart's VM store /store: EACCES",
+  });
+  expect(seen.steps).toContain('coordinate');
+});
+
 test('coordinator events update the state the service writes', async () => {
   const events: CoordinatorEvent[] = [
     { failures: 1, kind: 'poll-ended', queued: 3, waiting: 1 },

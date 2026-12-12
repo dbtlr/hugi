@@ -75,6 +75,11 @@ export type FinishedRecord = RecordBase & {
   readonly reason: string;
   readonly detail?: string;
   readonly steps: readonly RecordedStep[];
+  /**
+   * The VM teardown could not delete, which needs `tart delete`. Absent when the VM was deleted,
+   * and from a record written before Hugi kept it.
+   */
+  readonly leakedVm?: string;
 };
 
 export type RunRecord = RunningRecord | FinishedRecord;
@@ -189,6 +194,7 @@ function isFinishedPart(record: Readonly<Record<string, unknown>>): boolean {
     VERDICTS.has(record.verdict) &&
     isString(record.reason) &&
     (record.detail === undefined || isString(record.detail)) &&
+    (record.leakedVm === undefined || (isString(record.leakedVm) && record.leakedVm !== '')) &&
     Array.isArray(record.steps) &&
     record.steps.every(isStep)
   );

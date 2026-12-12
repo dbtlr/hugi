@@ -144,6 +144,13 @@ test('the teardown budget holds a full stop and two full delete attempts, escala
   expect(twoDeletes).toBeLessThanOrEqual(DELETE_RESERVE_MS);
 });
 
+test('the shutdown budget holds the worst interrupted run, with a margin', () => {
+  // The tart call in flight, the step's kill and log copy, then the whole teardown budget.
+  const worstMs = TART_ESCALATION_MS + 2 * DEFAULT_TUNING.housekeepingMs + TEARDOWN_BUDGET_MS;
+  expect(worstMs).toBe(207_000);
+  expect(SHUTDOWN_BUDGET_MS - worstMs).toBeGreaterThanOrEqual(10_000);
+});
+
 const XML_ENTITIES: Readonly<Record<string, string>> = {
   '&amp;': '&',
   '&apos;': "'",
@@ -272,6 +279,13 @@ describe('the leftover VMs row of hugi service status', () => {
     const names = await statusProbeDeps(host).listVms();
     return { names, started };
   }
+
+  test('also lists a half-removed VM that only tart’s VM store still holds, once', async () => {
+    await mkdir(join(home, '.tart', 'vms', 'hugi-svc-half'), { recursive: true });
+    await mkdir(join(home, '.tart', 'vms', 'hugi-svc-left'));
+    const { names } = await listed();
+    expect(names).toEqual(['hugi-svc-left', 'hugi-svc-half']);
+  });
 
   test('runs tart found on the PATH of the shell running status', async () => {
     const { names, started } = await listed();
