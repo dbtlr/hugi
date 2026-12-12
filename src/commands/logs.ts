@@ -18,6 +18,7 @@ import type { FinishedRecord, RecordedStep, RunRecord } from '../runs/record';
 import { readStepLog } from '../runs/step-log';
 import { findRun, RunLookupError } from '../runs/store';
 import { resolveRunsDir } from '../source/locations';
+import type { HostLoad, HostSnapshot } from '../vm/host-snapshot';
 import { isMapping } from '../yaml/strict';
 
 const DESCRIPTION = "Print a run's summary and the log of the step that explains it.";
@@ -103,6 +104,32 @@ function renderOrphan(report: LogsReport): string {
   ].join('\n');
 }
 
+const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+/** One snapshot as a short phrase, naming only the readings it holds. */
+function describeSnapshot(snapshot: HostSnapshot): string {
+  const { loadAverage, memoryPressure, runningVms, swapUsedBytes } = snapshot;
+  return [
+    ...(loadAverage === undefined
+      ? []
+      : [
+          `load ${[loadAverage.m1, loadAverage.m5, loadAverage.m15].map((n) => n.toFixed(1)).join('/')}`,
+        ]),
+    ...(memoryPressure === undefined ? [] : [`memory ${memoryPressure}`]),
+    ...(swapUsedBytes === undefined ? [] : [`swap ${(swapUsedBytes / 1024 ** 3).toFixed(1)} GB`]),
+    ...(runningVms === undefined ? [] : [`${plural(runningVms, 'VM')} running`]),
+  ].join(', ');
+}
+
+/** The host line: the snapshots at the start and the end, or none when the record has neither. */
+function hostLine(host: HostLoad | undefined): string[] {
+  const parts = [
+    ...(host?.start === undefined ? [] : [`start: ${describeSnapshot(host.start)}`]),
+    ...(host?.end === undefined ? [] : [`end: ${describeSnapshot(host.end)}`]),
+  ];
+  return parts.length === 0 ? [] : [`host:     ${parts.join('; ')}`];
+}
+
 function renderSummary(report: LogsReport): string {
   const { record } = report;
   if (record === undefined) {
@@ -131,6 +158,7 @@ function renderSummary(report: LogsReport): string {
     ...(record.leakedVm === undefined
       ? []
       : [`leaked:   ${record.leakedVm} (remove it with: tart delete ${record.leakedVm})`]),
+    ...hostLine(record.host),
     'steps:',
     ...record.steps.map(
       (step) =>

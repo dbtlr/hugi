@@ -692,6 +692,23 @@ describe("a candidate's VM", () => {
     expect(started).toEqual([{ command: join(bin, 'tart'), path: bin }]);
   });
 
+  test('takes host snapshots through the service’s tart, sysctl and log, at the service’s clock', async () => {
+    const warnings: string[] = [];
+    const log = {
+      error: () => {},
+      info: () => {},
+      warn: (message: string) => warnings.push(message),
+    };
+    const { ports, spawned } = portsOf((command, args) =>
+      command.endsWith('sysctl') ? { exitCode: 1 } : { output: args[0] === 'list' ? '[]' : '' },
+    );
+    const deps = await vmDepsOf({ ...ports, log }, config);
+    const snapshot = await deps.hostSnapshot?.();
+    expect(snapshot).toEqual({ runningVms: 0, takenAt: '2026-11-20T08:00:00.000Z' });
+    expect(spawned.filter((each) => each.includes('sysctl'))).toHaveLength(3);
+    expect(warnings).toHaveLength(3);
+  });
+
   test('is interrupted when the service is asked to stop', async () => {
     const stop = new AbortController();
     const deps = await vmDepsOf(portsOf(undefined, { signal: stop.signal }).ports, config);

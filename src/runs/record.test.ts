@@ -230,3 +230,39 @@ describe('what the validator refuses', () => {
     );
   });
 });
+
+describe('the host load of a record', () => {
+  const snapshot = {
+    loadAverage: { m1: 3.21, m15: 2.55, m5: 2.8 },
+    memoryPressure: 'normal' as const,
+    runningVms: 1,
+    swapUsedBytes: 1_492_000_000,
+    takenAt: '2026-11-19T10:00:00.000Z',
+  };
+
+  test.each([
+    ['both ends', { end: snapshot, start: snapshot }],
+    ['a start alone', { start: { takenAt: snapshot.takenAt } }],
+    ['an unnamed pressure level', { end: { ...snapshot, memoryPressure: 8 } }],
+  ])('keeps %s', async (_name, host) => {
+    const record = sampleRecord({ host });
+    await writeRunRecord(dir, record);
+    expect(await readRunRecord(dir)).toEqual(record);
+  });
+
+  test('a record from before hosts were kept still reads, without one', async () => {
+    await writeRunRecord(dir, sampleRecord());
+    expect(await readRunRecord(dir)).not.toHaveProperty('host');
+  });
+
+  test.each([
+    ['a non-object host', 'busy'],
+    ['a snapshot with no time', { start: { runningVms: 1 } }],
+    ['a time that is not ISO', { start: { takenAt: 'noon' } }],
+    ['a negative load', { start: { ...snapshot, loadAverage: { m1: -1, m15: 0, m5: 0 } } }],
+    ['an unknown pressure word', { start: { ...snapshot, memoryPressure: 'bad' } }],
+    ['a swap that is not a number', { start: { ...snapshot, swapUsedBytes: '1G' } }],
+  ])('refuses %s', async (_name, host) => {
+    expect(await refusalOf({ ...sampleRecord(), host })).toContain('not a Hugi run record');
+  });
+});

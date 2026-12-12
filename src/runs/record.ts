@@ -12,6 +12,7 @@ import type { AtomicWriteFiles } from '../atomic-write';
 import { messageOf } from '../errors';
 import { laneStatusName } from '../github/status-name';
 import type { LaneRef } from '../lane/step-plan';
+import type { HostLoad } from '../vm/host-snapshot';
 import type { RunRequest } from '../vm/run-request';
 import { isMapping } from '../yaml/strict';
 
@@ -80,6 +81,11 @@ export type FinishedRecord = RecordBase & {
    * and from a record written before Hugi kept it.
    */
   readonly leakedVm?: string;
+  /**
+   * The host's load just before the VM was cloned (`start`) and after teardown (`end`); an end is
+   * absent when it could not be read. Absent from a record written before Hugi kept it.
+   */
+  readonly host?: HostLoad;
 };
 
 export type RunRecord = RunningRecord | FinishedRecord;
@@ -187,6 +193,38 @@ function isBase(record: Readonly<Record<string, unknown>>): boolean {
   );
 }
 
+const PRESSURE_WORDS = new Set(['normal', 'warning', 'critical']);
+
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+function isSnapshot(value: unknown): boolean {
+  if (!isMapping(value) || !isIsoTimestamp(value.takenAt)) {
+    return false;
+  }
+  const { loadAverage, memoryPressure, runningVms, swapUsedBytes } = value;
+  return (
+    (loadAverage === undefined ||
+      (isMapping(loadAverage) &&
+        isCount(loadAverage.m1) &&
+        isCount(loadAverage.m5) &&
+        isCount(loadAverage.m15))) &&
+    (memoryPressure === undefined ||
+      (isString(memoryPressure) && PRESSURE_WORDS.has(memoryPressure)) ||
+      isCount(memoryPressure)) &&
+    (runningVms === undefined || isCount(runningVms)) &&
+    (swapUsedBytes === undefined || isCount(swapUsedBytes))
+  );
+}
+
+function isHostLoad(value: unknown): value is HostLoad {
+  return (
+    isMapping(value) &&
+    (value.start === undefined || isSnapshot(value.start)) &&
+    (value.end === undefined || isSnapshot(value.end))
+  );
+}
+
 function isFinishedPart(record: Readonly<Record<string, unknown>>): boolean {
   return (
     isIsoTimestamp(record.endedAt) &&
@@ -194,6 +232,7 @@ function isFinishedPart(record: Readonly<Record<string, unknown>>): boolean {
     VERDICTS.has(record.verdict) &&
     isString(record.reason) &&
     (record.detail === undefined || isString(record.detail)) &&
+    (record.host === undefined || isHostLoad(record.host)) &&
     (record.leakedVm === undefined || (isString(record.leakedVm) && record.leakedVm !== '')) &&
     Array.isArray(record.steps) &&
     record.steps.every(isStep)

@@ -18,6 +18,8 @@ import { messageOf } from '../errors';
 import { buildCheckoutScript } from './checkout';
 import { withDeadline } from './deadline';
 import { LOCAL_SOURCE_SHARE_NAME } from './guest-paths';
+import { takeHostSnapshot } from './host-snapshot';
+import type { HostLoad, HostSnapshotSource } from './host-snapshot';
 import { openLogFile } from './logs';
 import type { RunReason, RunRequest, RunResult, StepResult } from './run-request';
 import { runSteps } from './step-executor';
@@ -74,6 +76,8 @@ export type RunDeps = {
   readonly tuning?: Partial<RunTuning>;
   /** The VM's size; `VM_RESOURCES` unless the coordinator's configuration sets one (ADR-0003). */
   readonly resources?: { readonly cpus: number; readonly memoryMb: number };
+  /** Reads the host's load for the run's record, before the clone and after teardown; without one, no host load is recorded. */
+  readonly hostSnapshot?: HostSnapshotSource;
 };
 
 /** What the run did before it ended, for assembling the result and for teardown. */
@@ -271,6 +275,14 @@ async function perform(
 const leakOf = (outcome: TeardownOutcome): { leakedVm?: string } =>
   outcome.kind === 'leaked' ? { leakedVm: outcome.vm } : {};
 
+/** The result's host snapshots, when there are any. */
+const hostOf = (start: HostLoad['start'], end: HostLoad['end']): { host?: HostLoad } =>
+  start === undefined && end === undefined
+    ? {}
+    : {
+        host: { ...(start === undefined ? {} : { start }), ...(end === undefined ? {} : { end }) },
+      };
+
 /** `none` for the reasons that say nothing about the code. */
 export function verdictFor(reason: RunReason): RunResult['verdict'] {
   if (reason === 'passed') {
@@ -298,6 +310,7 @@ export async function runInVm(request: RunRequest, deps: RunDeps): Promise<RunRe
     steps: [],
     vmCloned: false,
   };
+  const hostStart = await takeHostSnapshot(deps.hostSnapshot, deps.warn);
   let ending: Ending;
   try {
     ending = await perform(deps, tuning, request, vm, state);
@@ -310,6 +323,7 @@ export async function runInVm(request: RunRequest, deps: RunDeps): Promise<RunRe
         };
   }
   const torndown = await teardown(deps, tuning, vm, state);
+  const hostEnd = await takeHostSnapshot(deps.hostSnapshot, deps.warn);
   return {
     reason: ending.reason,
     steps: state.steps,
@@ -321,5 +335,6 @@ export async function runInVm(request: RunRequest, deps: RunDeps): Promise<RunRe
     verdict: verdictFor(ending.reason),
     ...(ending.detail === undefined ? {} : { detail: ending.detail }),
     ...leakOf(torndown),
+    ...hostOf(hostStart, hostEnd),
   };
 }

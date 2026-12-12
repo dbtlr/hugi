@@ -13,6 +13,7 @@ import { createProbe } from './service/probe';
 import { writeServiceState } from './service/state';
 import { resolveServeLockPath, resolveServiceStateDir } from './source/locations';
 import { advanceUntilSettled, FakeClock, FakeSpawn } from './vm/fake-tart';
+import { HOST_SNAPSHOT_DEADLINE_MS } from './vm/host-snapshot';
 import { DEFAULT_TUNING, runInVm } from './vm/lifecycle';
 import type { RunDeps } from './vm/lifecycle';
 import type { RunRequest } from './vm/run-request';
@@ -145,9 +146,15 @@ test('the teardown budget holds a full stop and two full delete attempts, escala
 });
 
 test('the shutdown budget holds the worst interrupted run, with a margin', () => {
-  // The tart call in flight, the step's kill and log copy, then the whole teardown budget.
-  const worstMs = TART_ESCALATION_MS + 2 * DEFAULT_TUNING.housekeepingMs + TEARDOWN_BUDGET_MS;
-  expect(worstMs).toBe(207_000);
+  // The tart call in flight, the step's kill and log copy, the whole teardown budget, then the
+  // end-of-run host snapshot, whose slowest reading runs to its deadline and its kill escalation.
+  const worstMs =
+    TART_ESCALATION_MS +
+    2 * DEFAULT_TUNING.housekeepingMs +
+    TEARDOWN_BUDGET_MS +
+    HOST_SNAPSHOT_DEADLINE_MS +
+    TART_ESCALATION_MS;
+  expect(worstMs).toBe(219_000);
   expect(SHUTDOWN_BUDGET_MS - worstMs).toBeGreaterThanOrEqual(10_000);
 });
 

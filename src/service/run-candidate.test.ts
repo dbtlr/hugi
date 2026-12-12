@@ -217,6 +217,16 @@ test('a run whose VM leaked warns naming the lane, the commit and the VM, and it
   expect(record).toMatchObject({ leakedVm: 'hugi-svc-vm123456', state: 'finished' });
 });
 
+test("a run's record carries the host snapshots the run took", async () => {
+  const host = {
+    end: { runningVms: 0, takenAt: '2026-11-20T08:01:00.000Z' },
+    start: { runningVms: 1, takenAt: '2026-11-20T08:00:00.000Z' },
+  };
+  const { deps, hooks, starts } = harness({ result: { ...passed, host } });
+  await createRunCandidate(deps)(pushCandidate(), hooks);
+  expect(await readRunRecord(join(runsDir, starts[0]!.runId))).toMatchObject({ host });
+});
+
 test('a run whose VM was deleted warns of no leak, and its record names no VM', async () => {
   const warnings: string[] = [];
   const { deps, hooks, starts } = harness({ warn: (message) => warnings.push(message) });

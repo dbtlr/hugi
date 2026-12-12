@@ -81,6 +81,8 @@ export type Tart = {
   readonly stop: (vm: string, options?: { readonly signal?: AbortSignal }) => Promise<void>;
   /** The names of the local VMs (not OCI cache entries). */
   readonly list: () => Promise<string[]>;
+  /** How many local VMs are running, by `tart list`'s `State` column. */
+  readonly runningVms: (options?: { readonly deadlineMs?: number }) => Promise<number>;
   /** Throws a `TartCallError` naming the VM when the delete outlives its deadline (`deadlineMs` can only shorten it). */
   readonly delete: (vm: string, options?: { readonly deadlineMs?: number }) => Promise<void>;
 };

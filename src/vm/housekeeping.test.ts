@@ -21,6 +21,7 @@ const chunkedTart: Tart = {
   },
   list: unused,
   run: unused,
+  runningVms: unused,
   setResources: unused,
   stop: unused,
 };

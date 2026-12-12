@@ -18,6 +18,7 @@ import {
 } from './fake-tart';
 import type { FakeGuest } from './fake-tart';
 import { stepFiles } from './guest-paths';
+import type { HostSnapshot } from './host-snapshot';
 import { KILL_GROUP_MARKER } from './housekeeping';
 import { runInVm as runInVmAsIs, SERVICE_VM_PREFIX, VM_NAME_PREFIX } from './lifecycle';
 import type { RunDeps } from './lifecycle';
@@ -1604,4 +1605,54 @@ test('GITHUB_PATH additions over an empty PATH leave no empty entry, as the runn
   const h = harness({ steps: { 1: { appendsEnv: 'PATH=\n', appendsPath: '/one\n' } } });
   await run(h, requestOf([runStep(1), runStep(2)]));
   expect(h.tart.launcherFor(2)).toContain('export PATH="/one"');
+});
+
+const runWith = (h: Harness, extra: Partial<RunDeps>) =>
+  advanceUntilSettled(h.clock, runInVmAsIs(requestOf([runStep(1)]), { ...h.deps, ...extra }));
+const snapshotAt = (takenAt: string) => ({ runningVms: 1, takenAt });
+
+/** A source that answers each call with the next snapshot, noting where in the run it was asked. */
+function sourceFor(h: Harness, answers: (HostSnapshot | undefined)[]) {
+  const asked: string[][] = [];
+  const source = async () => {
+    asked.push([...h.tart.events]);
+    return answers[asked.length - 1];
+  };
+  return { asked, source };
+}
+
+describe('the host snapshots of a run', () => {
+  test('one is taken before the VM is cloned and one after it is deleted, and both are returned', async () => {
+    const h = harness();
+    const { asked, source } = sourceFor(h, [snapshotAt('start'), snapshotAt('end')]);
+    const result = await runWith(h, { hostSnapshot: source });
+    expect(result.host).toEqual({ end: snapshotAt('end'), start: snapshotAt('start') });
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toEqual([]);
+    expect(asked[1]).toContain(`delete ${vmName}`);
+  });
+
+  test('a source that has nothing for one end leaves that end out, and nothing at all leaves out host', async () => {
+    const h = harness();
+    const { source } = sourceFor(h, [undefined, snapshotAt('end')]);
+    const result = await runWith(h, { hostSnapshot: source });
+    expect(result.host).toEqual({ end: snapshotAt('end') });
+    const none = await runWith(harness(), { hostSnapshot: async () => undefined });
+    expect(none).not.toHaveProperty('host');
+  });
+
+  test('a source that throws warns, and the run still ends with its verdict', async () => {
+    const h = harness();
+    const result = await runWith(h, {
+      hostSnapshot: () => Promise.reject(new Error('sysctl exploded')),
+    });
+    expect(result).toMatchObject({ reason: 'passed', verdict: 'pass' });
+    expect(result).not.toHaveProperty('host');
+    expect(h.warnings.filter((warning) => warning.includes('sysctl exploded'))).toHaveLength(2);
+  });
+
+  test('a run without a source records no host', async () => {
+    const result = await runWith(harness(), {});
+    expect(result).not.toHaveProperty('host');
+  });
 });

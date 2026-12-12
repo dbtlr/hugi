@@ -39,6 +39,7 @@ import {
 import { githubRepositorySpec } from '../source/repository-spec';
 import type { GitHubRepositorySpec, RepositorySpec } from '../source/repository-spec';
 import { systemClock } from '../vm/clock';
+import { createHostSnapshotSource } from '../vm/host-snapshot';
 import { runInVm, SERVICE_VM_PREFIX } from '../vm/lifecycle';
 import { sweepVms } from '../vm/sweep';
 import type { Clock } from '../vm/tart';
@@ -159,9 +160,17 @@ export function serviceRunInVm(
 ): RunCandidateDeps['runInVm'] {
   const tart = createTartCli(setup.spawn, ports.clock);
   const resources = { cpus: config.vm.cpus, memoryMb: config.vm.memoryGb * 1024 };
+  const hostSnapshot = createHostSnapshotSource({
+    clock: ports.clock,
+    now: ports.now,
+    spawn: setup.spawn,
+    tart,
+    warn: (message) => ports.log.warn(message),
+  });
   return (request, vmId) =>
     ports.runInVm(request, {
       clock: ports.clock,
+      hostSnapshot,
       interrupt: ports.signal,
       newId: () => vmId,
       resources,

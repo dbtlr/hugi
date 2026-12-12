@@ -37,7 +37,9 @@ const textView: View<{ text: string }> = { render: (data) => `${data.text}\n` };
  * each at most), then tears its VM down within the teardown budget (`TEARDOWN_BUDGET_MS`, 140
  * seconds: stop, wait for the VM process, then two delete attempts that a loaded host may need).
  * Once interrupted, the run starts no further guest call beyond those two and skips the step's
- * command files, so that is 207 seconds at worst; 240 leaves a 33 second margin. Cutting it short
+ * command files. Its VM is gone by 207 seconds at worst; the end-of-run host snapshot then takes up
+ * to 12 more (`HOST_SNAPSHOT_DEADLINE_MS` and the escalation), so 219 in all, and 240 leaves a 21
+ * second margin. Cutting it short
  * would leave a VM behind (ADR-0003). A second Ctrl-C still ends the process at once.
  */
 export const SHUTDOWN_BUDGET_MS = 240_000;
