@@ -128,6 +128,9 @@ function renderSummary(report: LogsReport): string {
     ...identity,
     `started:  ${record.startedAt} (${seconds.toFixed(1)}s)`,
     `verdict:  ${describeVerdict(record)}`,
+    ...(record.leakedVm === undefined
+      ? []
+      : [`leaked:   ${record.leakedVm} (remove it with: tart delete ${record.leakedVm})`]),
     'steps:',
     ...record.steps.map(
       (step) =>

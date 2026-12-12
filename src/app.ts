@@ -23,6 +23,7 @@ import { readServiceState } from './service/state';
 import { resolveServeLockPath, resolveServiceStateDir } from './source/locations';
 import { VERSION } from './version';
 import { createTartCli } from './vm/tart-cli';
+import { listVmStore, resolveVmStoreDir } from './vm/vm-store';
 
 /** What the bare `hugi` prints; `--version` replaces it with the version. */
 const USAGE = 'Run "hugi --help" to see the usage.';
@@ -33,13 +34,13 @@ const textView: View<{ text: string }> = { render: (data) => `${data.text}\n` };
  * How long a signal lets a run unwind before Loom ends the process (Loom's default is 500 ms).
  * An interrupted `hugi run` first ends the tart call in flight (up to `TART_ESCALATION_MS`,
  * 7 seconds, when it ignores SIGTERM), then kills the running step and copies its log (30 seconds
- * each at most), then tears its VM down within the teardown budget (`TEARDOWN_BUDGET_MS`, 100
- * seconds: stop, wait for the VM process, delete). Once interrupted, the run starts no further
- * guest call beyond those two and skips the step's command files, so that is 167 seconds at worst;
- * 180 leaves a 13 second margin. Cutting it short would leave a VM behind (ADR-0003). A second
- * Ctrl-C still ends the process at once.
+ * each at most), then tears its VM down within the teardown budget (`TEARDOWN_BUDGET_MS`, 140
+ * seconds: stop, wait for the VM process, then two delete attempts that a loaded host may need).
+ * Once interrupted, the run starts no further guest call beyond those two and skips the step's
+ * command files, so that is 207 seconds at worst; 240 leaves a 33 second margin. Cutting it short
+ * would leave a VM behind (ADR-0003). A second Ctrl-C still ends the process at once.
  */
-export const SHUTDOWN_BUDGET_MS = 180_000;
+export const SHUTDOWN_BUDGET_MS = 240_000;
 
 /** The launchd label of the agent `hugi service install` writes. */
 export const SERVICE_LABEL = 'com.dbtlr.hugi';
@@ -59,13 +60,17 @@ export type StatusHost = Pick<Host, 'env' | 'home' | 'platform' | 'spawn'>;
 
 /**
  * Where the rows `hugi service status` adds come from: the state `hugi serve` writes, the lock,
- * and tart, found on the `PATH` of the shell running `status`.
+ * and tart, found on the `PATH` of the shell running `status`. The VMs are those tart lists plus
+ * the directories of tart's VM store it does not, such as a VM a cut-short delete left half
+ * removed, as the startup sweep finds them.
  */
 export function statusProbeDeps(host: StatusHost): ProbeDeps {
   return {
     listVms: async () => {
       const tools = requireHostTools(host.env, ['tart']);
-      return createTartCli(spawnWithTools(host.spawn, tools, host.env)).list();
+      const listed = await createTartCli(spawnWithTools(host.spawn, tools, host.env)).list();
+      const stored = await listVmStore(resolveVmStoreDir(host.env, host.home));
+      return [...listed, ...stored.filter((name) => !listed.includes(name))];
     },
     lockHolder: () => serveLockHolder(resolveServeLockPath(host.home), host.platform),
     now: () => new Date(),

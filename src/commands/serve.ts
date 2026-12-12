@@ -43,13 +43,14 @@ import { runInVm, SERVICE_VM_PREFIX } from '../vm/lifecycle';
 import { sweepVms } from '../vm/sweep';
 import type { Clock } from '../vm/tart';
 import { createTartCli } from '../vm/tart-cli';
+import { listVmStore, resolveVmStoreDir } from '../vm/vm-store';
 import { loadRunPage } from '../web/run-data';
 import { openRunPageServer } from '../web/server';
 
 const DESCRIPTION =
   'Run the coordinator: poll GitHub, run each lane that lacks a verdict, and post its status.';
 
-const DETAILS = `hugi serve runs in the foreground until it is stopped; \`hugi service install\` runs it as a launchd user agent. It refuses to start, saying what to fix, when another hugi serve holds the lock, the configuration is refused, github_app or its key is unusable, or tart or git is not on its PATH, which \`hugi service install\` copies from the shell that installs it. It deletes every hugi-svc-* VM when it starts, runs one lane at a time, and writes its state for \`hugi service status\`. With \`web\` in the configuration it also serves a read-only page for each run on 127.0.0.1 at web.port, which the Details link of each lane status that carries a run id opens. The README's "Running the coordinator" section has the rules.`;
+const DETAILS = `hugi serve runs in the foreground until it is stopped; \`hugi service install\` runs it as a launchd user agent. It refuses to start, saying what to fix, when another hugi serve holds the lock, the configuration is refused, github_app or its key is unusable, or tart or git is not on its PATH, which \`hugi service install\` copies from the shell that installs it. It deletes every hugi-svc-* VM when it starts, including one a cut-short delete left half removed that tart list no longer shows, runs one lane at a time, and writes its state for \`hugi service status\`. With \`web\` in the configuration it also serves a read-only page for each run on 127.0.0.1 at web.port, which the Details link of each lane status that carries a run id opens. The README's "Running the coordinator" section has the rules.`;
 
 /** A short random VM id: the `hugi-svc-` prefix plus 8 hex digits names the run's VM. */
 const newVmId = () => crypto.randomUUID().slice(0, 8);
@@ -291,7 +292,11 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
       }),
     pid,
     signal: ports.signal,
-    sweep: (setup) => sweepVms(createTartCli(setup.spawn, ports.clock), SERVICE_VM_PREFIX),
+    sweep: (setup) =>
+      sweepVms(createTartCli(setup.spawn, ports.clock), SERVICE_VM_PREFIX, {
+        // The store of the tart the service runs: `TART_HOME` as the setup found it.
+        listVmStore: () => listVmStore(resolveVmStoreDir(setup.env, host.home)),
+      }),
     writeState: (state) => writeServiceState(paths.stateDir, state),
   };
 }

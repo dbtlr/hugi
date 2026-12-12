@@ -27,7 +27,7 @@ export type StartDeps<Setup> = {
   readonly loadConfig: () => Promise<HugiConfig>;
   /** Throw, saying what to fix, unless the App key and the host tools are usable; else return what it found. */
   readonly checkSetup: (config: HugiConfig) => Promise<Setup>;
-  /** Delete the `hugi-svc-*` VMs; a failed listing throws. */
+  /** Delete the `hugi-svc-*` VMs, those `tart list` omits included; a failed `tart list` throws. */
   readonly sweep: (setup: Setup) => Promise<SweepResult>;
   readonly writeState: (state: ServiceState) => Promise<void>;
   /** Open the run page on `127.0.0.1:<web.port>`; throws when the port cannot be opened. */
@@ -100,6 +100,9 @@ async function sweepLeftovers<Setup>(deps: StartDeps<Setup>, setup: Setup): Prom
   }
   for (const { message, vm } of result.failed) {
     deps.log.error(`Could not delete leftover VM ${vm}: ${message}`);
+  }
+  if (result.storeError !== undefined) {
+    deps.log.error(`Could not look for half-removed leftover VMs: ${result.storeError}`);
   }
 }
 

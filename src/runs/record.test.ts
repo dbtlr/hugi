@@ -47,6 +47,19 @@ describe('the run record', () => {
     expect(await readRunRecord(dir)).toEqual(record);
   });
 
+  test.each([
+    ['a finished record naming the VM it leaked', sampleRecord({ leakedVm: 'hugi-svc-abc12345' })],
+    ['a record from before leaks were kept, with none', sampleRecord()],
+  ])('keeps a leaked VM: %s', async (_name, record) => {
+    await writeRunRecord(dir, record);
+    expect(await readRunRecord(dir)).toEqual(record);
+  });
+
+  test('refuses a leaked VM that is not a name', async () => {
+    expect(await refusalOf({ ...sampleRecord(), leakedVm: 3 })).toContain('not a Hugi run record');
+    expect(await refusalOf({ ...sampleRecord(), leakedVm: '' })).toContain('not a Hugi run record');
+  });
+
   test('refuses a tools choice that is neither workflow nor mise', async () => {
     expect(await refusalOf({ ...sampleRecord(), tools: 'brew' })).toContain(
       'not a Hugi run record',

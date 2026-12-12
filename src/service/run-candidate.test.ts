@@ -201,6 +201,30 @@ test('a VM run that throws is logged as a fault in Hugi, and its record is finis
   expect(record).toMatchObject({ state: 'finished', verdict: 'none' });
 });
 
+test('a run whose VM leaked warns naming the lane, the commit and the VM, and its record names the VM', async () => {
+  const warnings: string[] = [];
+  const { deps, hooks, starts } = harness({
+    result: { ...passed, leakedVm: 'hugi-svc-vm123456' },
+    warn: (message) => warnings.push(message),
+  });
+  const outcome = await createRunCandidate(deps)(pushCandidate(), hooks);
+  expect(outcome).toMatchObject({ kind: 'finished', status: { state: 'success' } });
+  const leak = warnings.filter((warning) => warning.includes('hugi-svc-vm123456'));
+  expect(leak).toHaveLength(1);
+  expect(leak[0]).toContain(`hugi / build at ${PUSH_SHA}`);
+  expect(leak[0]).toContain('tart delete hugi-svc-vm123456');
+  const record = await readRunRecord(join(runsDir, starts[0]!.runId));
+  expect(record).toMatchObject({ leakedVm: 'hugi-svc-vm123456', state: 'finished' });
+});
+
+test('a run whose VM was deleted warns of no leak, and its record names no VM', async () => {
+  const warnings: string[] = [];
+  const { deps, hooks, starts } = harness({ warn: (message) => warnings.push(message) });
+  await createRunCandidate(deps)(pushCandidate(), hooks);
+  expect(warnings).toEqual([]);
+  expect(await readRunRecord(join(runsDir, starts[0]!.runId))).not.toHaveProperty('leakedVm');
+});
+
 test('a lane that cannot be read fails with its cause and no run id, and boots no VM', async () => {
   const { deps, hooks, starts, vmCalls } = harness({
     files: { '.github/hugi.yaml': declaration(['build']) },

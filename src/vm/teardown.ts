@@ -10,15 +10,19 @@ import { TartCallError } from './tart';
 import { TART_DELETE_DEADLINE_MS, TART_ESCALATION_MS, TART_STOP_DEADLINE_MS } from './tart-process';
 
 /**
- * The most time teardown takes, from its start to the end of the last delete attempt. It sits inside
- * the app's shutdown limit with the interrupted step's own cleanup (see `SHUTDOWN_BUDGET_MS`).
+ * The most time teardown takes, from its start to the end of the last delete attempt: 40 seconds
+ * for the stop (its 20-second deadline, then up to two 10-second waits for the VM process to exit)
+ * and the delete's reserve. It sits inside the app's shutdown limit with the interrupted step's own
+ * cleanup (see `SHUTDOWN_BUDGET_MS`).
  */
-export const TEARDOWN_BUDGET_MS = 100_000;
+export const TEARDOWN_BUDGET_MS = 140_000;
 /**
  * The part of the budget held back for the delete. Stopping and waiting for the VM process to exit
- * end by `TEARDOWN_BUDGET_MS - DELETE_RESERVE_MS`, which leaves the delete two full attempts.
+ * end by `TEARDOWN_BUDGET_MS - DELETE_RESERVE_MS`, which leaves the delete two full attempts: each
+ * its 40-second deadline plus the 7-second escalation, and the 2-second wait between them, is 96
+ * seconds. So a slow delete killed at its deadline is still followed by one that may take as long.
  */
-export const DELETE_RESERVE_MS = 60_000;
+export const DELETE_RESERVE_MS = 100_000;
 /** The shortest deadline worth a delete attempt. */
 const MIN_DELETE_ATTEMPT_MS = 5000;
 
@@ -48,7 +52,8 @@ export type TeardownState = {
 };
 
 /**
- * `deleted`: the VM is gone. `nothing-to-delete`: the run never started a clone.
+ * `deleted`: the VM is gone. `nothing-to-delete`: the run never started a clone, or its clone
+ * failed before tart created the VM.
  * `leaked`: the VM may remain, and an operator has to run `tart delete <vm>`; `failure` says why.
  */
 export type TeardownOutcome =
@@ -103,9 +108,16 @@ async function stopVm(
 const failureOf = (error: unknown): 'timed-out' | 'killed' | 'failed' =>
   error instanceof TartCallError ? error.failure : 'failed';
 
+/** Whether tart refused the delete because it has no such VM, as tart 2.43.0 says with exit 2. */
+const vmDoesNotExist = (error: unknown, vm: string): boolean =>
+  String(error).includes(`the specified VM "${vm}" does not exist`);
+
 /**
  * Delete the VM, retrying briefly since a VM still shutting down refuses deletion, until the
  * budget's end. The first attempt always runs. A VM whose clone failed part-way gets one attempt.
+ * Every way a delete can give up warns that the VM is leaked: a failed last attempt, and a budget
+ * too short for the next attempt alike. A part-way clone that tart says it has no VM for left
+ * nothing behind.
  */
 async function deleteVm(
   deps: TeardownDeps,
@@ -129,19 +141,23 @@ async function deleteVm(
       return { kind: 'deleted' };
     } catch (error) {
       lastError = error;
-      const last = attempt === attempts;
-      deps.warn(
-        cloneCompleted
-          ? `could not delete ${vm} (attempt ${attempt}/${attempts})${last ? '; it is leaked and needs `tart delete`' : ''}: ${String(error)}`
-          : `the failed clone may have left ${vm} behind; if \`tart list\` shows it, run \`tart delete ${vm}\`: ${String(error)}`,
-      );
-      if (!last) {
-        // oxlint-disable-next-line no-await-in-loop -- sequential by design
-        await deps.clock.sleep(Math.min(tuning.deleteRetryMs, remaining(deps.clock, end)));
+      if (!cloneCompleted && vmDoesNotExist(error, vm)) {
+        return { kind: 'nothing-to-delete' };
       }
+      if (attempt === attempts) {
+        break;
+      }
+      deps.warn(`could not delete ${vm} (attempt ${attempt}/${attempts}): ${String(error)}`);
+      // oxlint-disable-next-line no-await-in-loop -- sequential by design
+      await deps.clock.sleep(Math.min(tuning.deleteRetryMs, remaining(deps.clock, end)));
     }
   }
   const detail = `${vm} was not deleted and needs \`tart delete ${vm}\`: ${String(lastError)}`;
+  deps.warn(
+    cloneCompleted
+      ? `could not delete ${vm}; ${vm} is leaked and needs \`tart delete ${vm}\`: ${String(lastError)}`
+      : `the failed clone may have left ${vm} behind; if it did, it is leaked and needs \`tart delete ${vm}\`: ${String(lastError)}`,
+  );
   return { detail, failure: failureOf(lastError), kind: 'leaked', vm };
 }
 

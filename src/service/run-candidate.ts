@@ -182,6 +182,11 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
       }
       throw error;
     }
+    if (report.leakedVm !== undefined) {
+      deps.warn(
+        `${laneStatusName(at.lane)} at ${at.target.sha}: could not delete its VM ${report.leakedVm}; it is leaked and needs \`tart delete ${report.leakedVm}\`, or the next start's sweep deletes it`,
+      );
+    }
     await storeRun({
       configPath: deps.configPath,
       report,

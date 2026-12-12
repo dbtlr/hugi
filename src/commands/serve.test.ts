@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { generateKeyPair } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -141,6 +141,29 @@ test('the sweep deletes only hugi-svc-* VMs', async () => {
   expect(spawned.filter((each) => each.includes(' delete '))).toEqual([
     `${join(bin, 'tart')} delete hugi-svc-left`,
   ]);
+});
+
+test("the sweep deletes a hugi-svc-* VM that only tart's VM store holds, under TART_HOME", async () => {
+  const tartHome = join(scratch, 'tart-home');
+  await mkdir(join(tartHome, 'vms', 'hugi-svc-half'), { recursive: true });
+  await mkdir(join(tartHome, 'vms', 'not-hugi'), { recursive: true });
+  const { ports, spawned } = portsOf(tartScript);
+  const host = { ...ports.host, env: { ...ports.host.env, TART_HOME: tartHome } };
+  const deps = serveDeps({ ...ports, host });
+  const result = await deps.sweep(await deps.checkSetup(config));
+  expect(result).toEqual({ deleted: ['hugi-svc-left', 'hugi-svc-half'], failed: [] });
+  expect(spawned.filter((each) => each.includes(' delete '))).toEqual([
+    `${join(bin, 'tart')} delete hugi-svc-left`,
+    `${join(bin, 'tart')} delete hugi-svc-half`,
+  ]);
+});
+
+test("without TART_HOME the sweep reads tart's default VM store in the home", async () => {
+  await mkdir(join(scratch, 'home', '.tart', 'vms', 'hugi-svc-half'), { recursive: true });
+  const { ports } = portsOf(tartScript);
+  const deps = serveDeps(ports);
+  const result = await deps.sweep(await deps.checkSetup(config));
+  expect(result.deleted).toEqual(['hugi-svc-left', 'hugi-svc-half']);
 });
 
 test("the service's git calls end at the service's git deadline", async () => {
@@ -375,8 +398,8 @@ async function runFirstCandidate(
   withLanes: readonly string[],
   github: ServePorts['fetch'] = laneGitHub(pull),
   detailsOrigin?: string,
-  /** What the VM runner does besides ending the run: throw `failure`, and the log the ports use. */
-  options: { failure?: Error; log?: ServePorts['log'] } = {},
+  /** What the VM runner does besides ending the run: throw `failure` or return `result`, and the log the ports use. */
+  options: { failure?: Error; result?: RunResult; log?: ServePorts['log'] } = {},
 ) {
   const stop = new AbortController();
   const seen: { request: RunRequest; deps: RunDeps }[] = [];
@@ -386,7 +409,7 @@ async function runFirstCandidate(
     if (options.failure !== undefined) {
       throw options.failure;
     }
-    return PASSED;
+    return options.result ?? PASSED;
   };
   const git = fakeGit(withLanes);
   const { argvs, clock, ports, started } = portsOf(
@@ -465,6 +488,25 @@ describe('the coordinator after a run', () => {
       log,
     });
     expect(errors).toEqual([expect.stringContaining('tart vanished')]);
+  });
+
+  test("a run whose VM leaked is a warning in the service's log, and its record names the VM", async () => {
+    const warnings: string[] = [];
+    const log = {
+      error: () => {},
+      info: () => {},
+      warn: (message: string) => warnings.push(message),
+    };
+    const run = await runFirstCandidate(false, [BRANCH_HEAD], laneGitHub(false), undefined, {
+      log,
+      result: { ...PASSED, leakedVm: 'hugi-svc-id' },
+    });
+    expect(warnings.filter((warning) => warning.includes('tart delete hugi-svc-id'))).toHaveLength(
+      1,
+    );
+    const [runId] = await readdir(run.paths.runsDir);
+    const record = JSON.parse(await readFile(join(run.paths.runsDir, runId!, 'run.json'), 'utf8'));
+    expect(record).toMatchObject({ leakedVm: 'hugi-svc-id' });
   });
 
   test("a service run's record lands in the runs directory", async () => {
