@@ -26,8 +26,8 @@ Measured on an Apple M4 with 10 cores and 16 GB, with macOS 15 guests.
 
 Findings:
 
-- One 4-core VM reached a verdict in 79 to 407 seconds, against 254 to 902 seconds hosted. All 38 VM runs passed.
-- Three of ten hosted macOS job attempts for one repository never received a runner.
+- All 34 runs in [the VM results](vm-results.tsv) passed. In one four-core run (V6), Loom’s Node checks took 136 seconds. Cloning and booting the VM added 16.8 seconds.
+- In [five attempts on one Loom commit](github.tsv), three of ten macOS jobs never received a runner. The longest waited 25 minutes before cancellation.
 - Runs directly on the host were faster still but failed under load, including a test that lost FSEvents notifications. The same test passed in every VM run.
 - Four cores is the right size: two cores cost 15 to 55 percent, and eight gained under 4 percent. 4 GB of memory was enough.
 - Cloning a VM took 0.1 seconds and booting it 13 to 18 seconds. Resuming a suspended VM was no faster than a cold boot.
