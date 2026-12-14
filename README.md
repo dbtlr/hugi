@@ -21,8 +21,9 @@ and macOS, you can give Hugi the macOS lane and leave Linux on GitHub.
 
 1. Check that Hugi [supports the actions](docs/supported-actions.md) your job uses.
 2. On an Apple silicon Mac, [install Hugi](#installing-a-release) and [Tart](https://tart.run).
-3. [Build the golden image](image/README.md) that Hugi clones for each run.
-4. [Run one lane by hand](#running-a-lane-by-hand) with `hugi run`. You can start with a local repository and skip the GitHub App setup.
+3. Download and extract the [Hugi source archive](https://github.com/dbtlr/hugi/releases) for the version shown by `hugi --version`.
+4. From the root of the extracted folder, run `image/build.sh` to [build the golden image](image/README.md) that Hugi clones for each run.
+5. [Run one lane by hand](#running-a-lane-by-hand) with `hugi run`. You can start with a local repository and skip the GitHub App setup.
 
 When you’re ready to check pull requests automatically, [set up the coordinator](#running-the-coordinator).
 Start `hugi serve` while GitHub still runs the same checks. Use
