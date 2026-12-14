@@ -1,16 +1,34 @@
-# Hugi
+# ![Hugi](docs/assets/hugi-banner.svg)
 
-Hugi runs macOS CI lanes on your own Mac and reports the verdicts to GitHub.
+Hugi runs macOS checks on your own Mac and posts the results to GitHub.
 
-Today it runs one lane by hand: `hugi run` takes a repository, a commit, and a lane, runs the lane in a throwaway virtual machine, and returns its verdict. The planned coordinator polls GitHub for new commits, runs each macOS lane the same way, and posts the verdict as a commit status. GitHub's hosted macOS runners are not involved, so a pull request cannot fail because a runner never arrived.
+Loom ran CI [five times on the same commit](https://dbtlr.com/projects/hugi/).
+Three of the ten macOS jobs never got a runner. One waited 25 minutes for a Mac
+before it was canceled. It never ran a single test.
 
-> **Status:** phase 1 is done: `hugi run` runs one lane by hand and returns its verdict. Phase 2 is done: `hugi serve` runs the coordinator as a service, posting advisory statuses ([Running the coordinator](#running-the-coordinator)). Phase 3 is under way: `hugi compare` sets each lane's verdict beside the hosted result ([Comparing verdicts with the hosted results](#comparing-verdicts-with-the-hosted-results)). The measurement spike is in [`spike/ci-timing`](spike/ci-timing).
->
-> The golden VM image is built by [`image/build.sh`](image/README.md).
+That’s why Hugi schedules the work itself. It watches GitHub for new commits,
+reads the jobs you choose from your workflow, and runs each one in a fresh
+macOS virtual machine. The verdict shows up on the pull request.
 
-## Why
+Today, Hugi runs Loom’s Node and Bun checks on macOS. Both must pass before
+a pull request can merge.
 
-Hosted macOS runners are slow to arrive and sometimes do not arrive at all. In one measurement, an original run and four reruns of one commit's workflow on GitHub produced three macOS jobs that waited 15 to 25 minutes, never received a runner, and were cancelled. The same lanes ran in a local VM in one to seven minutes and passed every time.
+## Try Hugi on your Mac
+
+Start with a macOS job that can run without secrets. In Hugi, a **lane** is
+one job with its matrix values fixed. If your test job runs on both Linux
+and macOS, you can give Hugi the macOS lane and leave Linux on GitHub.
+
+1. Check that Hugi [supports the actions](docs/supported-actions.md) your job uses.
+2. On an Apple silicon Mac, [install Hugi](#installing-a-release) and [Tart](https://tart.run).
+3. Download and extract the [Hugi source archive](https://github.com/dbtlr/hugi/releases) for the version shown by `hugi --version`.
+4. From the root of the extracted folder, run `image/build.sh` to [build the golden image](image/README.md) that Hugi clones for each run.
+5. [Run one lane by hand](#running-a-lane-by-hand) with `hugi run`. You can start with a local repository and skip the GitHub App setup.
+
+When you’re ready to check pull requests automatically, [set up the coordinator](#running-the-coordinator).
+Start `hugi serve` while GitHub still runs the same checks. Use
+[`hugi compare`](#comparing-verdicts-with-the-hosted-results) to see where the results
+differ before you [make Hugi’s verdict required](#promoting-a-repository).
 
 ## Principles
 
@@ -35,13 +53,6 @@ Hosted macOS runners are slow to arrive and sometimes do not arrive at all. In o
 | Reporter | Authenticates as the Hugi GitHub App and posts a commit status for each lane: `pending` when its run starts, then `success` or `failure`. A refused declaration posts one `failure` status named `hugi`. See [Reporting to GitHub](#reporting-to-github). |
 | Comparison | Sets each lane's verdict beside the hosted result of the same lane at the same commit, read from GitHub, for the person deciding a promotion. See [Comparing verdicts with the hosted results](#comparing-verdicts-with-the-hosted-results). |
 | Run page | Serves a read-only page for each run from the runs directory, the page a lane status's Details link opens. See [The run page](#the-run-page). |
-
-## Plan
-
-1. Run one lane by hand: a command that takes a repository, commit, and lane, and returns a verdict with logs.
-2. Run the coordinator in shadow: polling, allowlist, queue, and advisory commit statuses.
-3. Compare verdicts with the hosted results (`hugi compare`), then promote one repository at a time, once an outage alert and a rehearsed fallback exist.
-4. Harden operations: scheduled image refresh, queue-stall alerts, more repositories.
 
 ## Development
 
@@ -74,7 +85,7 @@ The host reads the workflow and toolchain files as data with `git`; nothing from
 
 `hugi run` and `hugi serve` share the cache, so each cached clone has a lock beside it, `repos/<owner>__<name>.git.hugi-lock`. A run holds the lock while it clones the repository, fetches into the clone, and resolves the commit there, and lets go before it reads any file. A second run of the same repository waits for the lock: `hugi serve` waits up to its git deadline of 10 minutes and then has no verdict, saying another Hugi process holds the clone; `hugi run` waits until the lock frees, or until you interrupt it. The kernel holds the lock and drops it when its holder exits, however it exits, so the lock itself never needs cleaning up. The lock covers Hugi processes, not a git that outlives one: a git still running after its `hugi run` was killed can have its lock files deleted by the next run, so that git's fetch fails and the next one succeeds. Hugi turns off git's automatic maintenance, so the only gits that write the clone are those Hugi starts: its clones and fetches run under the lock, and the lazy fetches that download a file's content after the lock is released take no ref lock. While it holds the lock, Hugi deletes every git lock file (`*.lock`) inside the clone, never following a symlink out of it, and then runs git's maintenance to completion, which packs together the small packs those lazy fetches leave. git leaves lock files when it is killed mid-fetch, for example by a reboot, and any one of them would fail every later fetch of that repository. A first clone is built in a temporary directory under `repos/.partial/` and moved into place only once it is complete, and one that was killed partway is deleted the next time the lock is held, so a half-made clone is never read. The lock is macOS's; on another system Hugi takes none, and runs there must not share a cache.
 
-The four phase-exit lanes:
+These examples use the four lanes from the [original timing experiment](spike/ci-timing).
 
 ```sh
 # norn: push to main
