@@ -25,7 +25,9 @@ const DESCRIPTION = "Print a run's summary and the log of the step that explains
 
 const DETAILS = `Use the run ID from the GitHub status or a unique prefix. Hugi looks under $XDG_STATE_HOME/hugi/runs. Open custom log directories directly.
 
-The summary includes the log of the step that explains the run, when available. Use --all for every step. With --format json, the record includes the selected log paths and contents.
+The summary includes the log of the step that explains the run, when available. Use --all for every step log.
+
+With --format json, the top-level logs array lists each selected path with its contents or a read error. The separate record field holds the run record when available.
 
 Use --service instead of a run ID to read the service log. On macOS the file is ~/Library/Logs/hugi/hugi.jsonl. Use --lines to select 1 to 10000 records. The default is 50. JSON output includes a raw field for any line that is not JSON.
 

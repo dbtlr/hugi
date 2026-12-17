@@ -35,12 +35,15 @@ Hugi validates even unused inputs. Unknown inputs fail.
 
 | Input | Effect |
 | --- | --- |
-| `install`, `reshim`, `experimental` | Control installation, shim generation, and experimental features. |
+| `install` | Defaults to `true`. Installs the tools from the repository configuration. |
+| `reshim` | Defaults to `false`. Set it to `true` to regenerate shims. |
+| `experimental` | Defaults to `false`. Set it to `true` to request experimental mise features. |
 | `env`, `export_path`, `add_shims_to_path` | Default to true. `env` exports variables. With `export_path` it also exports paths. The shim option adds shims behind workflow tools. |
-| `monorepo` | When true, a configuration that sets `monorepo.config_roots` fails. |
+| `monorepo` | Defaults to `true`. With this setting, installation fails if the configuration sets `monorepo.config_roots`. |
 | `install_args` | Space-separated tool names only. No versions, `@`, leading hyphens, tabs, line breaks, quotes, or backslashes. |
-| `working_directory` | Relative path inside the workspace. A leading `./` is valid. Parent traversal is invalid. |
-| `log_level`, `mise_env` | Set `MISE_LOG_LEVEL` and `MISE_ENV`. |
+| `working_directory` | Defaults to the workspace root. A relative path inside the workspace can start with `./`. Parent traversal is invalid. |
+| `log_level` | Defaults to `info`. Supplies `MISE_LOG_LEVEL` when the step leaves it unset or empty. |
+| `mise_env` | Sets `MISE_ENV` when supplied. |
 | `version` | Must match the guest version after stripping a leading `v`. A mismatch or failed version check fails the lane even with `continue-on-error`. |
 | `cache`, `cache_save`, `cache_save_post`, `cache_key`, `cache_key_prefix` | No cache operation. The image contains mise installs. |
 | `cache_max_age_days` | No effect. Requires a nonnegative integer. |

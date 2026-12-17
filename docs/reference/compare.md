@@ -133,10 +133,13 @@ repository on the installation and two per admitted open pull request.
 Hugi counts these pull requests at startup and every `poll_interval`.
 It updates the reserve after each count and when the reset time changes.
 
-The 500 extra requests cover runs and growth between counts or after the
-report ends. A surge can exhaust that margin. Hugi stops before it would go
-below the reserve and prints the reset time. A shorter window reduces the cost.
-Each invocation starts from scratch.
+The 500 extra requests cover runs and new pull requests between counts or
+after the report ends. In the busiest hour of the original service logs,
+13 runs used about 40 requests in addition to polling. A burst of short
+runs or new pull requests can exhaust the margin.
+
+Hugi stops before it would go below the reserve and prints the reset time.
+A shorter window reduces the cost. Each invocation starts from scratch.
 
 ## Exit codes
 

@@ -19,12 +19,16 @@ hugi logs 2026-11-19T233200Z-abcdef123-Xy7Kq2
 
 The summary includes the tool source, host load, and any leaked VM when
 available. Hugi prints the log of the [step that explains the run](../reference/records.md#which-step-explains-a-run).
-To see every step or get the record with log paths and contents, use these forms.
+Use `--all` for every step log. Add `--format json` for structured output.
 
 ```sh
 hugi logs 2026-11-19T233200Z-abcdef123-Xy7Kq2 --all
 hugi logs 2026-11-19T233200Z-abcdef123-Xy7Kq2 --all --format json
 ```
+
+The JSON report has a top-level `logs` array. Each entry includes the log
+path and either `contents` or a read `error`. The separate `record` field
+holds the run record. If the directory has no record, `note` explains why.
 
 If you chose a custom `--logs` path, open that directory directly.
 Hugi cannot find it by ID. An unknown ID or refused record exits 1.

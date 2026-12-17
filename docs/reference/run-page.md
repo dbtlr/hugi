@@ -7,8 +7,9 @@ Keep access on a private network restricted to operators.
 
 ## Listener
 
-Hugi listens only on `127.0.0.1` at `web.port`. A separate private proxy
-must make `web.url` reachable. Hugi does not check that route.
+Hugi listens only on `127.0.0.1` at `web.port`. For access from another
+device, you need a private route from `web.url` to that listener.
+A proxy on a tailnet is one option. Hugi does not check the route.
 The listener opens after startup cleanup and before the first poll.
 Shutdown drops open connections immediately.
 
