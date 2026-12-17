@@ -1,6 +1,6 @@
 /**
  * The share of the App installation's hourly request limit `hugi compare` leaves to the service
- * (README, "The report"): before each request it holds back what the service's polls need until
+ * (docs/reference/compare.md): before each request it holds back what the service's polls need until
  * the limit resets, plus 500, and stops before GitHub's remaining count falls below that.
  */
 import type { RateLimit } from '../github/client';

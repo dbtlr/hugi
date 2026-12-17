@@ -2,7 +2,7 @@
  * A step log as the run page shows it: text, never markup. A long log keeps only its last 1 MiB,
  * from the first whole line in it; bytes that are not UTF-8 become replacement characters; and
  * terminal escape sequences, carriage returns and other control characters are resolved the way
- * the README's "The run page" section says. Escaping for HTML is the renderer's job.
+ * docs/reference/run-page.md specifies. Escaping for HTML is the renderer's job.
  */
 
 /** The most of a log the page shows, from its end. */

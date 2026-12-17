@@ -1,5 +1,5 @@
 /**
- * A commit's lane statuses as entries (README, "Entries"): the latest status the Hugi App posted
+ * A commit's lane statuses as entries (docs/reference/compare.md): the latest status the Hugi App posted
  * under each lane context, with its verdict, run id and event read from it.
  */
 import type { CommitStatusState, PostedStatus } from '../github/client';

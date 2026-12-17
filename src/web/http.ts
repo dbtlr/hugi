@@ -1,5 +1,5 @@
 /**
- * How the run page answers a request (README, "The run page"): the Host check, the one path it
+ * How the run page answers a request (docs/reference/run-page.md): the Host check, the one path it
  * serves, the methods, and the headers every answer carries. A request is checked in that order,
  * so a wrong host, a wrong path and a wrong method are all answered before the run is looked up,
  * and a path that is not a run's is answered before anything on disk is read.

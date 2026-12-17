@@ -1,5 +1,5 @@
 /**
- * How `hugi serve` starts and runs (README, "Running the coordinator"): take the single-instance
+ * How `hugi serve` starts and runs (docs/reference/coordinator.md): take the single-instance
  * lock, load the configuration and check the setup, record the start in the service state, delete
  * the `hugi-svc-*` VMs a crash left, open the run page when the configuration has `web`, then run
  * the coordinator until it is stopped, keeping the state current from its events. The run page

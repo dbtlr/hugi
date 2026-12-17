@@ -75,7 +75,7 @@ describe('the counts', () => {
 });
 
 describe('the order of entries', () => {
-  test('lists the groups a reader must look at first, in the README’s order, then the rest', () => {
+  test('lists the groups a reader must look at first, in the documented order, then the rest', () => {
     const built = report([
       result({ postedAt: at(1) }, { class: 'agrees' }),
       result({ postedAt: at(2) }, { class: 'not_comparable', reason: 'hosted_other' }),

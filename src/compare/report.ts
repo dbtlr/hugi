@@ -1,5 +1,5 @@
 /**
- * The comparison's report (README, "The report"): per-lane counts, then each entry with both
+ * The comparison's report (docs/reference/compare.md): per-lane counts, then each entry with both
  * sides' evidence, in one plain shape that `--format json` prints as it is and the table renders.
  */
 import type { WorkflowJob, WorkflowRun } from '../github/client';

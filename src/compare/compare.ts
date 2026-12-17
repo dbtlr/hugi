@@ -1,8 +1,6 @@
 /**
- * `hugi compare`'s comparison of one repository (README, "Comparing verdicts with the hosted
- * results"): the window's commits, their lane statuses as entries, each entry's evidence and
- * class, and, for a pull-request disagreement, the commit the hosted job checked out. It reads
- * one request at a time and stores nothing.
+ * Compare one repository as docs/reference/compare.md describes. For pull request disagreements,
+ * include the commit the hosted job checked out. Read one request at a time and store nothing.
  */
 import type { ComparisonReader } from '../github/client';
 import { checkoutCommit } from './checkout';

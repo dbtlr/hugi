@@ -12,7 +12,7 @@ export type HostedName = {
    * The name GitHub records for the single `skipped` job when its reading of a job-level `if:`
    * skips a matrix job without expanding it: the name without the row's values. Equal to `name`
    * for a job with no matrix. Absent when the name uses the `matrix` context, because GitHub then
-   * records the unexpanded name in forms that vary (README: such a skip is not paired).
+   * records the unexpanded name in forms that vary (docs/reference/compare.md).
    */
   readonly skippedName?: string;
 };

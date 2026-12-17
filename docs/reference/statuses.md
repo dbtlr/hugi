@@ -1,0 +1,47 @@
+# GitHub commit statuses
+
+Hugi posts as the [GitHub App](../guides/coordinator.md#give-the-github-app-access).
+The host signs a short-lived JSON Web Token (JWT) with the private key. It exchanges
+that token for an installation token scoped to one repository. The host
+caches the token until shortly before expiry and uses it for reads and posts.
+The key and tokens never enter the VM.
+
+## Names
+
+| Lane | Context |
+| --- | --- |
+| Job `build` without a matrix | `hugi / build` |
+| Job `test` with `os: macos-15` and `xcode: 16` | `hugi / test (macos-15, 16)` |
+| Refused declaration | `hugi` |
+
+A lane name includes its job ID and matrix values in key order.
+JavaScript puts integer-like keys such as `'2'` first.
+The workflow path and tool source have no effect.
+Keep the matrix key order when [moving a job](../guides/promotion.md).
+
+GitHub can treat two contexts as one. Hugi ignores case, accents, and
+trailing spaces for this comparison. It treats `ß` like `s`.
+A collision or a character outside the Basic Multilingual Plane makes
+the declaration invalid.
+
+## State and description
+
+A run normally goes from `pending` to `success` or `failure`.
+A refusal gives one `failure` on `hugi`. A lane that fails before VM
+preparation has no run ID. See [coordinator retries](coordinator.md#retry-rules)
+for missing statuses.
+
+A pull request status goes on the head. Its description identifies the
+tested merge, so [the comparison](compare.md) can detect a base change.
+
+```text
+Passed [run 2026-11-19T233200Z-abcdef123-Xy7Kq2] (merge 0123456789ab)
+```
+
+GitHub allows 140 characters. Hugi shortens the step name and cause first.
+It keeps the run ID and merge ID intact. An invalid run directory name
+or an ID over 80 characters causes an error.
+
+If the [run page](run-page.md) is available, **Details** opens
+`<web.url>/runs/<run id>` on pending and final statuses with IDs.
+Statuses without an ID have no link.

@@ -1,5 +1,5 @@
 /**
- * The commit a hosted job tested, read from its log (README, "How each entry is classed"; ADR-0005):
+ * The commit a hosted job tested, read from its log (docs/reference/compare.md; ADR-0005):
  * what the job's first `actions/checkout` step checked out.
  */
 import { cleanLogText } from '../web/log-text';

@@ -1,6 +1,6 @@
 /**
  * `hugi serve`: the coordinator, run in the foreground until it is stopped, and installed as a
- * launchd user agent by `hugi service install` (README, "Running the coordinator"). The start
+ * launchd user agent by `hugi service install` (docs/reference/coordinator.md). The start
  * sequence is `startService` and the loop `runCoordinator`; `serveDeps` binds them to the leaf
  * ports (the host's spawn and paths, fetch, the VM runner, the clocks), so a test can replace each.
  */
@@ -51,7 +51,15 @@ import { openRunPageServer } from '../web/server';
 const DESCRIPTION =
   'Run the coordinator: poll GitHub, run each lane that lacks a verdict, and post its status.';
 
-const DETAILS = `hugi serve runs in the foreground until it is stopped; \`hugi service install\` runs it as a launchd user agent. It refuses to start, saying what to fix, when another hugi serve holds the lock, the configuration is refused, github_app or its key is unusable, or tart or git is not on its PATH, which \`hugi service install\` copies from the shell that installs it. It deletes every hugi-svc-* VM when it starts, including one a cut-short delete left half removed that tart list no longer shows, runs one lane at a time, and writes its state for \`hugi service status\`. With \`web\` in the configuration it also serves a read-only page for each run on 127.0.0.1 at web.port, which the Details link of each lane status that carries a run id opens. The README's "Running the coordinator" section has the rules.`;
+const DETAILS = `Run the coordinator in the foreground. For a launchd user agent, use hugi service install.
+
+Hugi needs a valid configuration, a readable GitHub App key, and both Tart and Git on PATH. Only one coordinator can run per user. The agent uses the PATH saved during installation.
+
+At startup, Hugi deletes leftover hugi-svc-* VMs, including partial deletions missing from the Tart list. It runs one lane at a time. Use hugi service status to check progress.
+
+With web settings, Hugi serves read-only run pages on 127.0.0.1 at web.port. Statuses with run IDs can link to those pages.
+
+See docs/reference/coordinator.md for startup, polling, and retries.`;
 
 /** A short random VM id: the `hugi-svc-` prefix plus 8 hex digits names the run's VM. */
 const newVmId = () => crypto.randomUUID().slice(0, 8);

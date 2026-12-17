@@ -23,11 +23,15 @@ import { isMapping } from '../yaml/strict';
 
 const DESCRIPTION = "Print a run's summary and the log of the step that explains it.";
 
-const DETAILS = `<run> is a run id, the name of the run's directory under the runs directory (\`$XDG_STATE_HOME/hugi/runs\`); a prefix of it is enough while it names one run. A commit status description ends its run with \`[run <id>]\`.
+const DETAILS = `Use the run ID from the GitHub status or a unique prefix. Hugi looks under $XDG_STATE_HOME/hugi/runs. Open custom log directories directly.
 
-Without options it prints the summary and the log of the step that explains the run: the step that set a failing verdict, or the step an interrupt stopped. --all prints every step's log. --format json prints the run's record with each printed log's path and contents.
+The summary includes the log of the step that explains the run, when available. Use --all for every step log.
 
---service replaces <run>: it prints the last records of Hugi's log (\`~/Library/Logs/hugi/hugi.jsonl\` on macOS), the log \`hugi serve\` writes, as time, level, message and any other fields, one line each. --lines <n> (1 to 10000, default 50) sets how many. --format json prints the records as a JSON array; a line that is not JSON appears as {"raw": "..."}.`;
+With --format json, the top-level logs array lists each selected path with its contents or a read error. The separate record field holds the run record when available.
+
+Use --service instead of a run ID to read the service log. On macOS the file is ~/Library/Logs/hugi/hugi.jsonl. Use --lines to select 1 to 10000 records. The default is 50. JSON output includes a raw field for any line that is not JSON.
+
+See docs/guides/logs.md for examples.`;
 
 /** Exit 1: no such run, or its record cannot be read. */
 class RunNotFoundError extends FatalError {

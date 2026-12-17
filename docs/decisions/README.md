@@ -4,24 +4,27 @@ description: Index of Hugi's architecture decision records and how each status b
 ---
 # Architecture decisions
 
-Each record captures one decision that is hard to reverse, with its context and the alternatives it rejected.
+Each record explains a decision, its context, and the alternatives.
+For the current operating instructions, start with [the guides](../README.md).
 
-## How a status binds
+## How to use a record
 
-- **accepted**: load-bearing. Code and plans must comply; a violation fails review. Change it only by superseding it with a new record, or by amending it as below.
-- **proposed**: the early shape of a decision. A violation is a warning that reopens the decision.
-- An accepted record can also be **amended** by a later accepted one that names each passage it changes. The amended record links to the amendment at each of those passages, and both bind.
-- **superseded** and **deprecated**: kept for history. They no longer bind.
+- **Accepted** records govern plans and code. A conflict fails review.
+- **Proposed** records describe an open decision. A conflict reopens the discussion.
+- **Amendments** identify the exact passages they change. The older record links to each accepted amendment. Read the two together.
+- **Superseded** and **deprecated** records preserve history. They no longer govern changes.
+
+To change an accepted decision, supersede it or amend it in a new record.
 
 ## Records
 
 | Record | Status | Decision |
 | --- | --- | --- |
-| [ADR-0001](0001-github-never-schedules.md) | accepted | Hugi owns scheduling; GitHub supplies commits and receives verdicts. |
-| [ADR-0002](0002-verification-only.md) | accepted | Hugi runs verification lanes only, with no secrets in the VM. |
-| [ADR-0003](0003-one-throwaway-vm-per-run.md) | accepted | Every run happens in a fresh VM cloned from the golden image and deleted afterwards. |
-| [ADR-0004](0004-lanes-declared-in-hugi-yaml.md) | accepted | A repository declares its lanes in `.github/hugi.yaml`; promotion moves them into a Hugi workflow GitHub never runs. |
-| [ADR-0005](0005-pull-requests-run-on-the-merge-commit.md) | accepted | A pull request runs on GitHub's merge commit, with the ref values GitHub's runner gives a `pull_request` job; its status goes on the head commit. |
-| [ADR-0006](0006-a-lane-chooses-where-its-tools-come-from.md) | accepted | A lane takes its tools from its workflow; a lane entry's `tools: mise` adds the repository's root mise config, which must agree with the workflow's pins. Steps find tools on a computed `PATH`, not through mise's shims. |
-| [ADR-0007](0007-a-workflow-installs-tools-from-its-mise-config.md) | accepted | A `jdx/mise-action` step runs in the guest at its own place, doing what the action does on GitHub's runner, after its config is checked against the workflow tools. It amends ADR-0006. |
-| [ADR-0008](0008-a-config-pinned-tool-wins-over-the-image-default.md) | accepted | Under `tools: mise`, the config's tool variables win over the image defaults', and a workflow tool's own variables win over the config's. It amends ADR-0006 and ADR-0007. |
+| [ADR-0001](0001-github-never-schedules.md) | accepted | Hugi schedules work. GitHub supplies commits and receives verdicts. |
+| [ADR-0002](0002-verification-only.md) | accepted | Lanes verify code without secrets in the VM. |
+| [ADR-0003](0003-one-throwaway-vm-per-run.md) | accepted | Each run uses a fresh clone of the golden image. Hugi deletes the clone after the run. |
+| [ADR-0004](0004-lanes-declared-in-hugi-yaml.md) | accepted | Each repository selects lanes in `.github/hugi.yaml`. Promotion moves the jobs to a Hugi workflow. |
+| [ADR-0005](0005-pull-requests-run-on-the-merge-commit.md) | accepted | Hugi tests the merge commit and reports on the head commit. |
+| [ADR-0006](0006-a-lane-chooses-where-its-tools-come-from.md) | accepted | The workflow supplies tools. A lane can also use the repository’s mise configuration. |
+| [ADR-0007](0007-a-workflow-installs-tools-from-its-mise-config.md) | accepted | The mise action runs at its own step in the guest. This amends ADR-0006. |
+| [ADR-0008](0008-a-config-pinned-tool-wins-over-the-image-default.md) | accepted | Workflow tool variables take precedence over configuration variables, which override image defaults. This amends ADR-0006 and ADR-0007. |

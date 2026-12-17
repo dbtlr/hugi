@@ -41,15 +41,20 @@ import { recordRunStart, storeRun } from './run-record';
 const DESCRIPTION =
   'Run one lane of a repository at a commit in a throwaway VM and report its verdict.';
 
-const DETAILS = `<repository> is \`owner/name\` (public, on GitHub) or a path to a local git repository, starting with \`./\`, \`../\`, \`/\`, or \`~\`. <commit> is a sha, a branch, or a tag; a name that is both a branch and a tag is refused, so pass its sha with --ref-type and --ref-name. For an \`owner/name\` repository, <commit> may also be \`pull/<n>\`: pull request <n>, run as a pull_request event on GitHub's merge commit, read with one unauthenticated call to GitHub's API. It takes no --ref-type or --ref-name; a branch named \`pull/<n>\` runs by its sha with --ref-name. <lane> is \`<workflow>:<job>\`, such as \`ci.yml:build\`.
+const DETAILS = `Choose a public GitHub repository (owner/name) or a local Git path starting with ./, ../, /, or ~. The lane is a workflow and job ID, such as ci.yml:test.
+
+Use a branch, tag, or commit SHA. A SHA needs --ref-name. If a name matches both a branch and a tag, use the SHA with --ref-name and --ref-type.
+
+For a GitHub pull request, use pull/<n> without --ref-type or --ref-name. Hugi reads the pull request with one anonymous API call and tests the merge commit. To select a branch named pull/<n>, use its SHA with --ref-name.
 
 Exit codes:
+- 0: pass. The lane succeeded.
+- 1: fail. Check the steps, timeouts, workflow, and tool versions.
+- 2: usage error. Check the job, matrix row, and upstream outputs. A job skipped for the event also gives no verdict.
+- 3: no verdict. Check source access, the VM, or the current pull request merge.
+- 130 (143 for SIGTERM): interrupted. Hugi tries to delete the VM and print a report. A second Ctrl-C or the four-minute cleanup limit can leave the VM behind.
 
-- 0: pass. The lane's steps succeeded.
-- 1: fail. A step failed or timed out, or the lane could not be read or its tools resolved.
-- 2: usage error, including a lane selection that picks nothing to run: a missing job, --matrix values that select no single combination, a needed upstream output not given with --needs, a --needs entry for a job outside the job's needs, or a job whose if: makes it skipped for the event (no verdict).
-- 3: no verdict. The VM failed to clone or boot or was lost mid-run, the source could not be fetched or read, or the VM run failed unexpectedly, a fault in Hugi itself. For pull/<n>: the pull request does not exist, GitHub's API failed or is rate-limited, or the pull request has no current merge (it is closed, has a merge conflict, GitHub has not computed the merge for its head yet, or it moved while Hugi read it).
-- 130 (143 for SIGTERM): interrupted. The VM is deleted and the report, with no verdict, is printed before Hugi exits. A second Ctrl-C exits at once, and Hugi exits anyway if cleanup takes more than four minutes; either can leave the VM behind. Remove a leftover \`hugi-run-*\` VM with \`tart delete\`.`;
+See docs/reference/run.md for examples and exit codes.`;
 
 /** Exit 1, raised after the report is printed: the lane's verdict is fail. */
 class FailVerdictError extends FatalError {

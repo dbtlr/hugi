@@ -79,7 +79,7 @@ const failedTest = (detail: string) =>
     steps: [{ index: 2, log: '02-test.log', name: 'Test', outcome: 'failure' }],
   });
 
-test("a failing step's detail gives the README's description form, not a repeat of the step", () => {
+test("a failing step's detail gives the documented status description without repeating the step", () => {
   expect(descriptionOf(failedTest('step 2 "Test" failed with exit code 3'), 'c'.repeat(40))).toBe(
     `Failed at Test: exit 3 [run ${RUN_ID}] (merge cccccccccccc)`,
   );
