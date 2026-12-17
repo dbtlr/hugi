@@ -38,7 +38,7 @@ const listVms = async () => ['hugi-svc-run1', 'hugi-svc-old', 'hugi-run-x', 'gol
 const byName = async (overrides: Partial<ProbeInput> = {}) =>
   Object.fromEntries((await serviceRows(input(overrides))).map((row) => [row.name, row.value]));
 
-test('the rows come in the README order, leaving the log to Loom', async () => {
+test('the rows come in the documented order, leaving the log to Loom', async () => {
   expect((await serviceRows(input())).map((row) => row.name)).toEqual([
     'run',
     'queue',

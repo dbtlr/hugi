@@ -1,5 +1,5 @@
 /**
- * The run page as HTML (README, "The run page"): pure functions from what was read of a run to a
+ * The run page as HTML (docs/reference/run-page.md): pure functions from what was read of a run to a
  * status code and a page. Every value from a record or a log goes through `html`, which escapes it.
  */
 import { isRepositoryName } from '../config/schema';

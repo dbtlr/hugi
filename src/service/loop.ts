@@ -1,6 +1,6 @@
 /**
  * The coordinator loop behind `hugi serve`: poll, report refused declarations, run one candidate
- * at a time, and post each lane's status (README, "Running the coordinator"). The queue is derived
+ * at a time, and post each lane's status (docs/reference/coordinator.md). The queue is derived
  * from GitHub's state at each poll; what the loop keeps between polls lives in memory only, so a
  * restart clears it: the waits after runs with no verdict, the verdicts it could not post, and
  * the failures it has logged. Every collaborator is injected, so the loop runs on a fake clock.

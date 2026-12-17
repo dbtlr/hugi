@@ -171,7 +171,7 @@ describe('headers', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
   });
 
-  test('the policy is the one the README states', () => {
+  test('the run page applies the documented content security policy', () => {
     expect(CONTENT_SECURITY_POLICY).toBe(
       "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     );

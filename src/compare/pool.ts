@@ -1,5 +1,5 @@
 /**
- * The hosted jobs an entry is set beside (README, "Pairing a lane with its hosted job"): every
+ * The hosted jobs an entry is set beside (docs/reference/compare.md): every
  * attempt of every hosted run pooled in one order, a job a rerun carried over dropped, and the
  * lane's jobs picked out by its hosted name.
  */

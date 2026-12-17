@@ -43,7 +43,7 @@ Hugi runs `jdx/mise-action` at the moving tag `v5`, at a release tag `v5.<minor>
 
 Hugi runs a `jdx/mise-action` step at its own place in the job, as one of the job's steps. Its `if:`, `timeout-minutes`, and `env` apply as to any step, and so does `continue-on-error`, except for the failures marked *Hugi's own* below. A step that its `if:` skips changes nothing.
 
-The step does, in the guest, what the action does on GitHub's runner, in the action's order, for the inputs that the [supported actions](../supported-actions.md#jdxmise-action) list accepts. Each variable the step writes to `GITHUB_ENV` is also set for the step's own remaining commands, as the action's `core.exportVariable` sets it for its own process:
+The step does, in the guest, what the action does on GitHub's runner, in the action's order, for the inputs that the [supported actions](../reference/mise-action.md#inputs) list accepts. Each variable the step writes to `GITHUB_ENV` is also set for the step's own remaining commands, as the action's `core.exportVariable` sets it for its own process:
 
 1. When `mise_env` is set, it writes `MISE_ENV`.
 2. When `version` is set, it checks that the guest's mise reports that version, with a `mise --version` of Hugi's own in its own directory. A mismatch fails the step, naming both versions, and is Hugi's own. A failure to read the guest's mise version is Hugi's own too, because the action fetches the version it names and runs no mise to learn it. Without `version`, the step uses the guest's mise.
@@ -135,4 +135,4 @@ Under `tools: mise`, the tool environment's variables win over the config's, so 
 - A lane that uses the action has one more step that does real work in its report, under the action's own step number and name.
 - Steps after the action can reach tools through mise's shims, so a version they run can depend on the directory they run in, as on GitHub's runner. The check covers the working directory's config only. A subdirectory's config is not compared, so for a workflow tool, the per-tool version variable wins under Hugi where a subdirectory pins it differently.
 - A repository whose config and workflow both supply a tool, by another backend, an idiomatic version file, or a partial version, fails under Hugi until the two name one install.
-- The action's inputs that Hugi cannot honour exactly fail the lane, as [supported actions](../supported-actions.md#jdxmise-action) lists.
+- The action's inputs that Hugi cannot honour exactly fail the lane, as [supported actions](../reference/mise-action.md#inputs) lists.

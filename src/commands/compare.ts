@@ -1,7 +1,7 @@
 /**
  * `hugi compare <owner/repo>`: each lane's verdict set beside the hosted result of the same lane
- * at the same commit, read from GitHub as the Hugi App (README, "Comparing verdicts with the
- * hosted results"). It exits 0 with a report, 1 with none, and 2 for a usage error.
+ * at the same commit, read from GitHub as the Hugi App (docs/reference/compare.md).
+ * It exits 0 with a report, 1 with none, and 2 for a usage error.
  */
 import { Command, FatalError, LoomError, UsageError } from '@loomcli/core';
 import type { Host, View } from '@loomcli/core';
@@ -29,11 +29,20 @@ import { resolveConfigPath } from '../source/locations';
 const DESCRIPTION =
   "Set each lane's verdict beside the hosted result of the same lane at the same commit.";
 
-const DETAILS = `hugi compare reads, as the Hugi GitHub App, the lane statuses Hugi posted on the repository's default branch commits since --since and on the head commits of the hosted pull_request runs created since then, pairs each with the lane's hosted job at the same commit, and classes it: agrees, hugi fails, hugi passes, selection differs, or not comparable with a reason. It stores nothing. The table lists each lane's counts and then the entries to look at; --format json prints the same report, and --format jsonl the same JSON on one line.
+const DETAILS = `Compare Hugi statuses with hosted jobs at the same commit. The GitHub App needs Actions read access. Hugi stores no comparison data.
 
---since takes a date, YYYY-MM-DD (midnight UTC), or a UTC time in ISO 8601 ending in Z; it defaults to 14 days ago. It holds back the requests the service needs until the App installation's rate limit resets, and stops at that reserve.
+The report covers default branch commits and heads of hosted pull request runs in the window. It groups agreements, disagreements, differences in selection, and entries that cannot be compared.
 
-Exit codes: 0 with a report, whatever it holds; 1 with none, saying why (the configuration, the App's installation or a permission, a failed read, or the reserve); 2 for a usage error. The README's "Comparing verdicts with the hosted results" section has the rules.`;
+Use --since with YYYY-MM-DD (midnight UTC) or an ISO 8601 UTC time ending in Z. The default is 14 days ago. A shorter window uses fewer API requests. Hugi stops at the service's request reserve.
+
+The table shows counts and entries to investigate. Use --format json for all entries or --format jsonl for the same JSON on one line.
+
+Exit codes:
+- 0: complete report, even if verdicts disagree.
+- 1: no report. Check the configuration, App access, read errors, or request reserve.
+- 2: usage error.
+
+See docs/reference/compare.md for pairing and classification rules.`;
 
 /** How far back the window starts by default. */
 const DEFAULT_DAYS = 14;

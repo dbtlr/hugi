@@ -1,5 +1,5 @@
 /**
- * Reads the evidence for each entry from GitHub (README, "Pairing a lane with its hosted job"),
+ * Reads the evidence for each entry from GitHub (docs/reference/compare.md),
  * stage by stage in the order the class rules use it, stopping once an early rule decides. Each
  * commit, file, merge, pull-request list, listing of a commit's runs for an event and run's jobs
  * is read once and shared by every entry that needs it.

@@ -173,7 +173,7 @@ function plistValue(plist: string, key: string): string | undefined {
     ?.replaceAll(/&(?:amp|apos|gt|lt|quot);/gu, (entity) => XML_ENTITIES[entity] ?? entity);
 }
 
-describe('the launchd unit hugi service install writes (README, Installing the service)', () => {
+describe('the launchd unit hugi service install writes (docs/guides/coordinator.md)', () => {
   let home: string;
   let bin: string;
   beforeEach(async () => {

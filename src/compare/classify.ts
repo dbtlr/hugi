@@ -1,5 +1,5 @@
 /**
- * The 13 ordered rules that class an entry (README, "How each entry is classed"). Pure: the
+ * The 13 ordered rules that class an entry (docs/reference/compare.md). Pure: the
  * rules read only the evidence, and the first that applies decides.
  */
 import type { CommitPullRequest, WorkflowJob, WorkflowRun } from '../github/client';
@@ -116,7 +116,7 @@ function hostedClass(evidence: Evidence, hosted: HostedEvidence): Classification
 }
 
 /**
- * The entry's class: the first of the README's 13 rules that applies. Throws when the evidence
+ * The entry's class: the first of the 13 comparison rules that applies. Throws when the evidence
  * stops before the rules decide, which is a reader's fault.
  */
 export function classify(evidence: Evidence): Classification {

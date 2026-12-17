@@ -1,5 +1,5 @@
 /**
- * The commits `hugi compare` checks (README, "The commits it checks"): the default branch's
+ * The commits `hugi compare` checks (docs/reference/compare.md): the default branch's
  * commits since the window's start, and the head commits of the hosted `pull_request` runs
  * created in the window.
  */

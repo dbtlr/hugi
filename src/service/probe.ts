@@ -122,7 +122,7 @@ async function leftoverVms(input: ProbeInput): Promise<string> {
   }
 }
 
-/** The rows `hugi service status` shows, in the README's order. */
+/** The rows `hugi service status` shows, in the order in docs/guides/service.md. */
 export async function serviceRows(input: ProbeInput): Promise<readonly ServiceDetail[]> {
   return [...stateRows(input), { name: 'leftover VMs', value: await leftoverVms(input) }];
 }

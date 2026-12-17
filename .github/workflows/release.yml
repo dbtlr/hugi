@@ -1,7 +1,7 @@
 name: Release
 
-# A vX.Y.Z tag publishes a release in the shape Loom's install.sh reads (README, "Installing a
-# release"), following Loom's release recipe. Bun cross-compiles the darwin binary on Linux.
+# A vX.Y.Z tag publishes a release in the shape Loom's install.sh reads (docs/guides/install.md).
+# Bun cross-compiles the Apple silicon binary on Linux.
 on:
   push:
     tags: ['v*']

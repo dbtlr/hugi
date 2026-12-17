@@ -1,7 +1,5 @@
 /**
- * The shapes `hugi compare` passes between reading and judging (README, "Comparing verdicts with
- * the hosted results"): a lane status as an entry, the evidence read for it, and the class it falls
- * into.
+ * Each lane status becomes an entry with evidence and a class. See docs/reference/compare.md.
  */
 import type {
   CommitPullRequest,
