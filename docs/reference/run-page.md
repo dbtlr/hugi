@@ -56,9 +56,12 @@ return remains. All record and log values are HTML-escaped.
 The server can reject malformed HTTP with a plain 400 before Hugi handles it.
 Hugi checks the host, path, and method before looking up a run.
 
+For `127.0.0.1` and `localhost`, the `Host` header must include the listener port.
+For the host in `web.url`, include a port only if the configured origin specifies one.
+
 | Status | Condition |
 | --- | --- |
-| 421 | `Host` differs from `127.0.0.1` or `localhost` with the listener port and from the configured origin's host with its port. |
+| 421 | The `Host` header matches none of the allowed values. |
 | 404 | The path differs from `/runs/<run id>`. A trailing slash or partial ID is invalid. The query string has no effect. |
 | 405 | The method is neither GET nor HEAD. The response includes `Allow: GET, HEAD`. |
 | 404 | The run does not exist or retention removed it. A run must be a real direct child of the runs directory. |

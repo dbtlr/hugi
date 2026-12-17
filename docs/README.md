@@ -9,7 +9,7 @@ For the design behind a run, see [How Hugi works](how-it-works.md).
 | --- | --- | --- |
 | Try an existing job | [Run a lane](reference/run.md) | [Source snapshots and cache](reference/source.md) |
 | Check a workflow | [Supported actions](supported-actions.md) | [Workflow syntax](reference/workflows.md) · [Tool versions](reference/tools.md) · [mise action](reference/mise-action.md) |
-| Maintain a Mac | [Build the golden image](guides/image.md) | [Image files](../image/README.md) · [Install or update Hugi](guides/install.md) |
+| Maintain a Mac | [Build the golden image](guides/image.md) | [Image files](../image/README.md) · [Install or update Hugi](guides/install.md) · [Check for a leftover VM](guides/run-cleanup.md) |
 | Automate pull requests | [Set up the coordinator](guides/coordinator.md) | [Lane declaration](reference/lanes.md) · [Host configuration](reference/configuration.md) |
 | Investigate a run | [Find the logs](guides/logs.md) | [Run records](reference/records.md) · [Run page](reference/run-page.md) · [GitHub statuses](reference/statuses.md) |
 | Diagnose a delay | [Check the service](guides/service.md) | [Polling and retries](reference/coordinator.md) |

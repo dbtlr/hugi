@@ -2,8 +2,8 @@
  * `jdx/mise-action` (ADR-0007): which references run, and what each input of v5.3.0 means under
  * Hugi. Every input is read as the action reads it, through `core.getInput`, which trims it. An
  * input Hugi honours becomes a setting; a no-op input must still be one the action accepts; an
- * input Hugi cannot honour exactly fails resolution. The table in `docs/supported-actions.md` is
- * the contract.
+ * input Hugi cannot honour exactly fails resolution. See the input table in
+ * `docs/reference/mise-action.md#inputs` for the contract.
  */
 import { posix } from 'node:path';
 
