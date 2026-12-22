@@ -19,7 +19,7 @@ import {
 import type { FakeGuest } from './fake-tart';
 import { stepFiles } from './guest-paths';
 import type { HostSnapshot } from './host-snapshot';
-import { KILL_GROUP_MARKER } from './housekeeping';
+import { CANCEL_STEP_MARKER, KILL_GROUP_MARKER } from './housekeeping';
 import { runInVm as runInVmAsIs, SERVICE_VM_PREFIX, VM_NAME_PREFIX } from './lifecycle';
 import type { RunDeps } from './lifecycle';
 import type { RunRequest } from './run-request';
@@ -149,9 +149,12 @@ const run = (h: Harness, request: RunRequest) =>
   advanceUntilSettled(h.clock, runInVm(request, h.deps));
 const deleted = (h: Harness) => h.tart.events.includes(`delete ${vmName}`);
 const stopped = (h: Harness) => h.tart.events.includes(`stop ${vmName}`);
-/** The process-group files of the steps the runner killed. */
-const killedGroups = (h: Harness) =>
-  h.tart.execs.filter((call) => call.argv[3] === KILL_GROUP_MARKER).map((call) => call.argv[4]);
+const processGroupsOf = (h: Harness, marker: string) =>
+  h.tart.execs.filter((call) => call.argv[3] === marker).map((call) => call.argv[4]);
+/** The process-group files of the steps killed because the whole run stops. */
+const killedGroups = (h: Harness) => processGroupsOf(h, KILL_GROUP_MARKER);
+/** The process-group files of the steps a timeout cut short, stopped as GitHub's runner does. */
+const cancelledGroups = (h: Harness) => processGroupsOf(h, CANCEL_STEP_MARKER);
 
 test('a passing plan clones, sizes, boots, checks out, runs every step, and deletes the VM', async () => {
   const h = harness({ steps: { 1: { output: 'hello\n', takesMs: 2000 }, 2: {} } });
@@ -520,7 +523,8 @@ test('a step timeout kills that step, fails the run, and still runs always steps
   expect(result).toMatchObject({ reason: 'step-failed', verdict: 'fail' });
   expect(result.steps.map((step) => step.outcome)).toEqual(['timeout', 'skipped', 'success']);
   expect(result.steps[0]!.seconds).toBeGreaterThanOrEqual(60);
-  expect(killedGroups(h)).toEqual([stepFiles(1).processGroup]);
+  expect(cancelledGroups(h)).toEqual([stepFiles(1).processGroup]);
+  expect(killedGroups(h)).toEqual([]);
   expect(deleted(h)).toBe(true);
 });
 
@@ -533,8 +537,25 @@ test('the job timeout spans all steps: it kills the running step and skips the r
   expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
   expect(result.steps.map((step) => step.outcome)).toEqual(['success', 'timeout', 'skipped']);
   expect(result.detail).toContain('step 2');
-  expect(killedGroups(h)).toEqual([stepFiles(2).processGroup]);
+  expect(cancelledGroups(h)).toEqual([stepFiles(2).processGroup]);
+  expect(killedGroups(h)).toEqual([]);
   expect(stopped(h) && deleted(h)).toBe(true);
+});
+
+test('a job timeout that passes while a timed-out step is being stopped still fails the run', async () => {
+  // The step's own timeout is at 60 s. Stopping it outlasts the job's 75 s, and no later step
+  // is there to notice the job deadline.
+  const h = harness({ steps: { 1: { hangs: true } }, wedged: { cancel: true } });
+  const result = await run(
+    h,
+    requestOf(
+      [runStep(1, { continueOnError: true, timeoutMinutes: 1 })],
+      {},
+      { timeoutMinutes: 1.25 },
+    ),
+  );
+  expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
+  expect(result.steps.map((step) => step.outcome)).toEqual(['timeout']);
 });
 
 describe('a step cut short by a timeout still has its command files applied, as on GitHub', () => {
@@ -548,7 +569,8 @@ describe('a step cut short by a timeout still has its command files applied, as 
     );
     expect(result).toMatchObject({ reason: 'passed', verdict: 'pass' });
     expect(result.steps.map((step) => step.outcome)).toEqual(['timeout', 'success']);
-    expect(killedGroups(h)).toEqual([stepFiles(1).processGroup]);
+    expect(cancelledGroups(h)).toEqual([stepFiles(1).processGroup]);
+    expect(killedGroups(h)).toEqual([]);
     const second = h.tart.launcherFor(2);
     expect(second).toContain("'A=1'");
     expect(second).toContain('export PATH="/one:');
@@ -742,7 +764,7 @@ test('a guest agent that stops answering mid-step is infrastructure', async () =
 });
 
 test('a wedged kill and a wedged log copy hit their deadlines, and the run still ends and cleans up', async () => {
-  const h = harness({ steps: { 1: { hangs: true } }, wedged: { kill: true, logCopy: true } });
+  const h = harness({ steps: { 1: { hangs: true } }, wedged: { cancel: true, logCopy: true } });
   const result = await run(h, requestOf([runStep(1, { timeoutMinutes: 1 })]));
   expect(result).toMatchObject({ reason: 'step-failed', verdict: 'fail' });
   expect(result.steps[0]!.outcome).toBe('timeout');
@@ -840,7 +862,26 @@ test('an interrupt during a step kills it, cleans up, and reports interrupted wi
   expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
   expect(result.steps.map((step) => step.outcome)).toEqual(['failure', 'skipped']);
   expect(killedGroups(h)).toEqual([stepFiles(1).processGroup]);
+  expect(cancelledGroups(h)).toEqual([]);
   expect(stopped(h) && deleted(h)).toBe(true);
+});
+
+test('an interrupt while a timed-out step is being stopped switches to the shorter kill', async () => {
+  const h = harness({ steps: { 1: { hangs: true } }, wedged: { cancel: true } });
+  const pending = runInVm(requestOf([runStep(1, { timeoutMinutes: 1 })]), h.deps);
+  for (let seconds = 0; seconds < 120 && cancelledGroups(h).length === 0; seconds += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- sequential by design
+    await settle();
+    h.clock.advance(1000);
+  }
+  expect(cancelledGroups(h)).toEqual([stepFiles(1).processGroup]);
+  expect(killedGroups(h)).toEqual([]);
+  h.interrupt.abort();
+  const result = await advanceUntilSettled(h.clock, pending);
+  expect(killedGroups(h)).toEqual([stepFiles(1).processGroup]);
+  expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+  expect(h.warnings).toEqual([]);
+  expect(deleted(h)).toBe(true);
 });
 
 test('an interrupt before the run starts clones nothing', async () => {
