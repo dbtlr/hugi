@@ -203,6 +203,7 @@ export function runCommand(overrides: RunCommandOverrides = {}) {
         cwd: host.cwd,
         env: host.env,
         platform: host.platform,
+        signal,
         spawn: host.spawn,
         tempDir: host.tmpdir,
         uid: host.uid,

@@ -188,6 +188,19 @@ test("the service's git calls end at the service's git deadline", async () => {
   expect(progress.failure?.message).toContain('git timed out after 600 seconds');
 });
 
+test('stopping the service ends the git call it is in', async () => {
+  const stop = new AbortController();
+  const { ports, started } = portsOf(() => ({ hangs: true }), { signal: stop.signal });
+  const setup = await serveDeps(ports).checkSetup(config);
+  const options = { ...serviceSourceOptions(ports, setup), cacheDir: join(scratch, 'cache') };
+  const failure = rejectionOf(
+    openHostSource(githubRepositorySpec('dbtlr/hugi'), 'a'.repeat(40), options),
+  );
+  await until(() => started.length > 0);
+  stop.abort();
+  expect((await failure).message).toContain('git was interrupted.');
+});
+
 test("the service's git runs by the path found, with `path` as its PATH", async () => {
   const { ports, started } = portsOf(() => ({ exitCode: 128 }));
   const setup = await serveDeps(ports).checkSetup(config);

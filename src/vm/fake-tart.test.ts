@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { advanceUntilSettled, FakeClock, FakeTart } from './fake-tart';
+import { advanceUntilSettled, FakeClock, FakeSpawn, FakeTart } from './fake-tart';
 
 const VM = 'hugi-run-t';
 
@@ -57,4 +57,10 @@ test('advanceUntilSettled returns the work once the clock reaches its timer', as
 test('advanceUntilSettled returns work that the last allowed advance settles', async () => {
   const clock = new FakeClock();
   expect(await advanceUntilSettled(clock, clock.sleep(3000), 1000, 3)).toBe(true);
+});
+
+test('FakeSpawn records the options each command was spawned with', () => {
+  const fake = new FakeSpawn(new FakeClock());
+  fake.spawn('git', ['fetch'], { cwd: '/repo', processGroup: true });
+  expect(fake.calls[0]?.options).toEqual({ cwd: '/repo', processGroup: true });
 });

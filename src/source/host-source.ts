@@ -116,6 +116,8 @@ export type HostSourceOptions = {
   readonly cacheDir: string;
   /** An optional deadline for each host git call, and for the wait for a cached clone's lock. */
   readonly deadlineMs?: number;
+  /** The run's cancellation, which ends a running git call. */
+  readonly signal?: AbortSignal;
   /** The clock that deadline is measured on; the system clock unless a test replaces it. */
   readonly clock?: Clock;
   /** The run's `host.spawn`, the only way this module starts a program. */
@@ -376,7 +378,22 @@ function fetchArgs(cloneUrl: string, refspecs: readonly string[]): string[] {
   return ['fetch', '--quiet', '--force', '--filter=blob:none', cloneUrl, ...refspecs];
 }
 
-async function resolveSha(git: Git, repository: Repository, revision: string): Promise<string> {
+/**
+ * Refuse to read an interrupted run's failed git calls as answers about the repository: a lookup
+ * that was cut short says nothing about whether a ref or a commit exists.
+ */
+function failIfInterrupted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) {
+    throw new SourceError('git was interrupted.');
+  }
+}
+
+async function resolveSha(
+  git: Git,
+  repository: Repository,
+  revision: string,
+  signal: AbortSignal | undefined,
+): Promise<string> {
   const args = ['rev-parse', '--verify', '--quiet', `${revision}^{commit}`];
   let outcome = await git(repository.gitDir, args);
   if (!outcome.ok) {
@@ -384,6 +401,7 @@ async function resolveSha(git: Git, repository: Repository, revision: string): P
     outcome = await git(repository.gitDir, args);
   }
   if (!outcome.ok) {
+    failIfInterrupted(signal);
     throw new SourceError(`The commit "${revision}" does not exist in the repository.`);
   }
   return outcome.stdout.trim();
@@ -480,6 +498,7 @@ function guestSourceOf(spec: RepositorySpec, sha: string, options: HostSourceOpt
         deadlineMs: options.deadlineMs,
         env: options.env,
         lazyFetch: false,
+        signal: options.signal,
         spawn: options.spawn,
         transport,
       },
@@ -515,6 +534,7 @@ function sourceGit(spec: RepositorySpec, options: HostSourceOptions): Git {
       deadlineMs: options.deadlineMs,
       env: options.env,
       lazyFetch: spec.kind === 'github',
+      signal: options.signal,
       spawn: options.spawn,
       transport: options.remoteTransport ?? 'https',
     },
@@ -605,6 +625,7 @@ async function openAt(
   }
   // A branch or tag resolves through its own namespace, so the sha and the ref kind agree.
   const kind = await refKindOf(git, repository.gitDir, commit);
+  failIfInterrupted(options.signal);
   // The cache also holds pull requests' refs, which only `openPullRequestSource` may use: any other
   // name git could resolve, such as `pull/7/merge~0`, would run one past the merge checks (ADR-0005).
   if (spec.kind === 'github' && kind === undefined && !looksLikeSha(commit)) {
@@ -616,6 +637,7 @@ async function openAt(
     git,
     repository,
     kind === undefined ? commit : `${REF_PREFIXES[kind]}${commit}`,
+    options.signal,
   );
   return {
     ...pinnedSource(spec, git, repository, sha, options, firstParentChanges(git, repository, sha)),

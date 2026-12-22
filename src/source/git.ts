@@ -23,6 +23,11 @@
  *   goes on writing a cached clone after Hugi has let go of its lock.
  * - `GIT_NO_LAZY_FETCH=1` for a local repository, so a partial clone's promisor remote is never
  *   contacted: a missing object is a read failure, not a fetch.
+ *
+ * git also leads its own process group, so ending a call signals the helpers it started
+ * (`git-remote-https`, `index-pack`) with it. A helper that ignores SIGTERM after git has exited,
+ * or that left the group, can outlive the call. No terminal key reaches that group, so the run's
+ * `signal` is what ends a call on Ctrl-C or a service stop.
  */
 import type { Child, ChildExit, Host } from '@loomcli/core';
 
@@ -44,6 +49,8 @@ export type GitOptions = {
   readonly spawn: Host['spawn'];
   /** An optional deadline for each git call, before termination begins. */
   readonly deadlineMs?: number;
+  /** The run's cancellation: aborting it ends a running call, and no later one starts. */
+  readonly signal?: AbortSignal;
   /** The run's `host.env`, from which git's environment is built. */
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly cwd: string;
@@ -115,7 +122,7 @@ function outcomeOf(exit: ChildExit): GitOutcome {
   };
 }
 
-/** Give git a chance to exit gracefully and bound the wait even if its pipes stay open. */
+/** Give git's process group a chance to exit gracefully and bound the wait even if its pipes stay open. */
 async function terminateGit(child: Child, clock: Clock): Promise<ChildExit | undefined> {
   child.kill('SIGTERM');
   const terminated = await resolvesWithin(clock, child.exited, GIT_TERM_GRACE_MS);
@@ -125,37 +132,79 @@ async function terminateGit(child: Child, clock: Clock): Promise<ChildExit | und
   child.kill('SIGKILL');
   const killed = await resolvesWithin(clock, child.exited, GIT_KILL_WAIT_MS);
   if (killed === undefined) {
-    // A helper git started can hold its pipes open past the kill; let the host stop waiting on it.
+    // A helper that outlived git, in its group or out of it, can hold its pipes open; let the host
+    // stop waiting on it.
     child.abandon();
   }
   return killed;
 }
 
-async function boundedOutcome(child: Child, clock: Clock, deadlineMs: number): Promise<GitOutcome> {
-  const exit = await resolvesWithin(clock, child.exited, deadlineMs);
-  if (exit !== undefined) {
-    return outcomeOf(exit);
+/** Why a call was ended before git exited. */
+type Cut = 'deadline' | 'interrupt';
+
+/** git's exit, unless the deadline passes or the run is interrupted first. */
+async function exitUnlessCut(
+  child: Child,
+  clock: Clock,
+  { deadlineMs, signal }: GitOptions,
+): Promise<ChildExit | Cut> {
+  const interrupted = Promise.withResolvers<Cut>();
+  const interrupt = (): void => interrupted.resolve('interrupt');
+  signal?.addEventListener('abort', interrupt, { once: true });
+  const first = Promise.race([child.exited, interrupted.promise]);
+  try {
+    if (deadlineMs === undefined) {
+      return await first;
+    }
+    return (await resolvesWithin(clock, first, deadlineMs)) ?? 'deadline';
+  } finally {
+    signal?.removeEventListener('abort', interrupt);
+  }
+}
+
+const interruptedOutcome = (stdout: string): GitOutcome => ({
+  ok: false,
+  stderr: 'git was interrupted.',
+  stdout,
+});
+
+async function supervisedOutcome(
+  child: Child,
+  clock: Clock,
+  options: GitOptions,
+): Promise<GitOutcome> {
+  const exit = await exitUnlessCut(child, clock, options);
+  if (typeof exit !== 'string') {
+    // The spawn's own signal can end git before the listener here hears the abort. That exit is
+    // the interrupt's doing, not an answer from git.
+    return options.signal?.aborted
+      ? interruptedOutcome(exit.kind === 'exited' ? exit.stdout.text : '')
+      : outcomeOf(exit);
   }
   const stopped = await terminateGit(child, clock);
-  return {
-    ok: false,
-    stderr: `git timed out after ${deadlineMs / 1000} seconds.`,
-    stdout: stopped?.kind === 'exited' ? stopped.stdout.text : '',
-  };
+  const stdout = stopped?.kind === 'exited' ? stopped.stdout.text : '';
+  return exit === 'interrupt'
+    ? interruptedOutcome(stdout)
+    : { ok: false, stderr: `git timed out after ${options.deadlineMs! / 1000} seconds.`, stdout };
 }
 
 export function createGit(options: GitOptions, clock: Clock = systemClock): Git {
   const env = hardenedEnv(options.env, options.lazyFetch);
   const config = hardenedConfig(options.transport);
-  const { deadlineMs } = options;
   return async (gitDir, args) => {
+    if (options.signal?.aborted) {
+      return interruptedOutcome('');
+    }
     const scoped = gitDir === undefined ? [] : ['--git-dir', gitDir];
+    // The spawn takes the signal so an abort sends the group SIGTERM at once, even when the
+    // process ends in the same turn (Ctrl-\ gives a run no time). `supervisedOutcome` listens
+    // too, and escalates an interrupted call as it does an overdue one.
     const child = options.spawn('git', [...config, ...scoped, ...args], {
       cwd: options.cwd,
       env,
+      processGroup: true,
+      signal: options.signal,
     });
-    return deadlineMs === undefined
-      ? outcomeOf(await child.exited)
-      : boundedOutcome(child, clock, deadlineMs);
+    return supervisedOutcome(child, clock, options);
   };
 }
