@@ -87,6 +87,11 @@ hugi service install
 hugi service status
 ```
 
+The install command waits three seconds and reads the agent twice. It prints
+`Started com.dbtlr.hugi` with the process ID when the agent stays up. If the
+agent exits or restarts in that time, the command fails and leaves the unit
+installed. Read the startup error with `hugi logs --service`.
+
 Look for a running agent and a successful poll. Open a pull request as an
 admitted author. Check for `hugi / test` on the head commit. If it never
 appears, [check the service](service.md) and the [event filters](../reference/lanes.md#event-selection).
