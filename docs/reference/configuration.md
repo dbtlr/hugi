@@ -31,6 +31,9 @@ poll_interval: 60
 vm:
   cpus: 4
   memory_gb: 4
+quiet_host:
+  load_limit: 16
+  max_wait: 1800
 runs:
   max_age_days: 30
   max_size_gb: 5
@@ -51,6 +54,8 @@ web:
 | `poll_interval` | 60 seconds | 15 to 3,600 seconds between poll starts. |
 | `vm.cpus` | 4 | 1 to 16. The host must support the selected size. |
 | `vm.memory_gb` | 4 | 2 to 64 GB. |
+| `quiet_host.load_limit` | Twice the host's CPU count | 1 to 1,000. A one-minute load average above it [holds lanes](coordinator.md#quiet-host-waits). |
+| `quiet_host.max_wait` | 1,800 seconds | 0 to 86,400 seconds. The cap on that wait; 0 holds no lane. |
 | `runs.max_age_days` | 30 | 1 to 3,650 days. |
 | `runs.max_size_gb` | 5 | 1 to 100,000 GB. |
 | `github_app.app_id` | Required with `github_app` | Numeric GitHub App ID. |
@@ -58,7 +63,7 @@ web:
 | `web.port` | Required with `web` | Local port, 1024 to 65535. |
 | `web.url` | Required with `web` | HTTP or HTTPS origin for the [run page](run-page.md). |
 
-Only the coordinator uses `vm` and `web`. Manual runs use the default VM size.
+Only the coordinator uses `vm`, `quiet_host`, and `web`. Manual runs use the default VM size.
 The coordinator and comparison command need [App credentials](../guides/coordinator.md#give-the-github-app-access).
 A manual run needs neither. The `runs` limits control [retention](records.md#retention).
 

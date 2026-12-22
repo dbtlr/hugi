@@ -22,6 +22,7 @@ export function renderConfigReport({ config, path }: ConfigReport): string {
     `allowlist:${listLines(config.allowlist)}`,
     `poll_interval: ${config.pollIntervalSeconds}`,
     `vm: ${config.vm.cpus} cpus, ${config.vm.memoryGb} GB memory`,
+    `quiet_host: load limit ${config.quietHost.loadLimit}, max wait ${config.quietHost.maxWaitSeconds} s`,
     `runs: keep ${config.runs.maxAgeDays} days, up to ${config.runs.maxSizeGb} GB`,
     config.githubApp === undefined
       ? 'github_app: not configured'
@@ -35,7 +36,11 @@ export function renderConfigReport({ config, path }: ConfigReport): string {
 const textView: View<ConfigReport> = { render: renderConfigReport };
 
 /** Seams a test replaces; production reads the file from disk. */
-export type ConfigCommandOverrides = { readonly readText?: ReadText };
+export type ConfigCommandOverrides = {
+  readonly readText?: ReadText;
+  /** The host's CPU count, which the default load limit follows. */
+  readonly cpuCount?: number;
+};
 
 function checkCommand(overrides: ConfigCommandOverrides) {
   return new Command('check', {
@@ -50,7 +55,7 @@ function checkCommand(overrides: ConfigCommandOverrides) {
     .views({ text: textView }, { default: 'text' })
     .action(async ({ host, options, out }) => {
       const path = resolveConfigPath(options.config, host.env, host.home);
-      const config = await loadConfig(path, overrides.readText);
+      const config = await loadConfig(path, overrides.readText, undefined, overrides.cpuCount);
       await out.results({ config, path });
     });
 }

@@ -217,6 +217,25 @@ test('a run whose VM leaked warns naming the lane, the commit and the VM, and it
   expect(record).toMatchObject({ leakedVm: 'hugi-svc-vm123456', state: 'finished' });
 });
 
+test("a run's record says how it waited for a quiet host, while it runs and after", async () => {
+  const hostWait = { startedSaturated: true, waitedSeconds: 1800 };
+  const during: unknown[] = [];
+  const { deps, hooks, starts } = harness();
+  await createRunCandidate(deps)(
+    pushCandidate(),
+    {
+      started: async (start) => {
+        await hooks.started(start);
+        during.push(await readRunRecord(join(runsDir, start.runId)));
+      },
+    },
+    hostWait,
+  );
+  expect(during).toEqual([expect.objectContaining({ hostWait, state: 'running' })]);
+  const record = await readRunRecord(join(runsDir, starts[0]!.runId));
+  expect(record).toMatchObject({ hostWait, state: 'finished' });
+});
+
 test("a run's record carries the host snapshots the run took", async () => {
   const host = {
     end: { runningVms: 0, takenAt: '2026-11-20T08:01:00.000Z' },

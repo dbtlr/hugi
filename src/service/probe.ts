@@ -72,6 +72,15 @@ function queueRow(state: ServiceState): string {
     : `${state.queue.candidates} candidates, ${state.queue.waiting} waiting`;
 }
 
+function hostWaitRow(state: ServiceState, now: Date): string {
+  const { hostWait } = state;
+  if (hostWait === undefined) {
+    return 'none';
+  }
+  const { commit, reading, repository, since, statusName } = hostWait;
+  return `${statusName}, ${repository} @ ${commit.slice(0, 12)}, since ${ago(since, now)}: ${reading}`;
+}
+
 /** The last poll's result, then the rate limit's wait while it lasts. */
 function pollRow(state: ServiceState, now: Date): string {
   const { lastPoll: poll, pollsHeldUntil: until } = state;
@@ -99,16 +108,22 @@ function liveState(input: ProbeInput): ServiceState | undefined {
     : undefined;
 }
 
-/** The four rows read from the state, in order; each says why when there is no usable state. */
+/** The five rows read from the state, in order; each says why when there is no usable state. */
 function stateRows(input: ProbeInput): readonly ServiceDetail[] {
   const { now, state } = input;
-  const names = ['run', 'queue', 'last poll', 'start'] as const;
+  const names = ['run', 'queue', 'host wait', 'last poll', 'start'] as const;
   if (state === undefined || isServiceStateError(state)) {
     const value = state === undefined ? 'no state yet' : `state unreadable: ${state.message}`;
     return names.map((name) => ({ name, value }));
   }
   const suffix = liveState(input) === undefined ? STALE : '';
-  const values = [runRow(state, now), queueRow(state), pollRow(state, now), startRow(state, now)];
+  const values = [
+    runRow(state, now),
+    queueRow(state),
+    hostWaitRow(state, now),
+    pollRow(state, now),
+    startRow(state, now),
+  ];
   return names.map((name, index) => ({ name, value: `${values[index]}${suffix}` }));
 }
 

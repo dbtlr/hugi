@@ -529,6 +529,26 @@ describe('the host line of the summary', () => {
     expect((await hugi(ID)).stdout).not.toContain('host:');
   });
 
+  test('shows the wait for a quiet host beside it, when the run had one', async () => {
+    const hostWait = { startedSaturated: true, waitedSeconds: 1800 };
+    await writeRunRecord(
+      join(runsDir, ID),
+      sampleRecord({ host: { start: at(20, 'warning', 0) }, hostWait }),
+    );
+    expect((await hugi(ID)).stdout).toContain(
+      '\nwait:     1800s for a quiet host; started saturated: yes\nhost:     start: ',
+    );
+    await writeRunRecord(
+      join(runsDir, ID),
+      sampleRunningRecord({ hostWait: { startedSaturated: false, waitedSeconds: 60 } }),
+    );
+    expect((await hugi(ID)).stdout).toContain(
+      'wait:     60s for a quiet host; started saturated: no',
+    );
+    await writeRunRecord(join(runsDir, ID), sampleRecord());
+    expect((await hugi(ID)).stdout).not.toContain('wait:');
+  });
+
   test('the JSON format carries the record as it is', async () => {
     const host = { start: at(3.21, 'normal', 1) };
     await writeRunRecord(join(runsDir, ID), sampleRecord({ host }));

@@ -1,8 +1,9 @@
 /**
- * Posts Hugi's verdicts to GitHub as commit statuses: one per lane, `pending` when its run
- * starts and then `success` or `failure`, and one `failure` named `hugi` for a refused
- * declaration. A pull request's statuses go on its head commit (ADR-0005), and the description
- * records the merge commit that was tested so shadow can tell base drift from a real mismatch.
+ * Posts Hugi's verdicts to GitHub as commit statuses: one per lane, `pending` when the host holds
+ * it and when its run starts, and then `success` or `failure`, and one `failure` named `hugi` for
+ * a refused declaration. A pull request's statuses go on its head commit (ADR-0005), and the
+ * description records the merge commit that was tested so shadow can tell base drift from a real
+ * mismatch.
  */
 import { messageOf } from '../errors';
 import type { LaneRef } from '../lane/step-plan';
@@ -152,7 +153,7 @@ export type StatusTarget = {
 
 export type LaneStatus = {
   readonly state: PostedState;
-  /** Why a lane failed, when known. */
+  /** Why a lane failed, when known, or what a `pending` lane that has not started waits for. */
   readonly cause?: string;
   /** The step that failed, when known. */
   readonly step?: string;

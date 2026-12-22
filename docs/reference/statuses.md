@@ -46,6 +46,19 @@ If the [run page](run-page.md) is available, **Details** opens
 `<web.url>/runs/<run id>` on pending and final statuses with IDs.
 Statuses without an ID have no link.
 
+## Waiting for a quiet host
+
+When the host first holds a lane, Hugi posts `pending` with this description.
+The status has no run ID, merge ID, or link.
+
+```text
+Running: not started, waiting for a quiet host
+```
+
+Hugi posts it once per lane and wait. The run's own `pending` status replaces it.
+If the lane never runs, the status stays. See
+[quiet-host waits](coordinator.md#quiet-host-waits).
+
 ## Rate limits
 
 GitHub can refuse a status post, or the token request before it, for a rate limit.
@@ -53,6 +66,6 @@ Hugi then starts a [rate-limit wait](coordinator.md#rate-limit-waits).
 
 | Refused status | What Hugi does |
 | --- | --- |
-| `pending` | Logs it and continues the run. Hugi does not send it again. |
+| `pending` | Logs it and continues: the run goes ahead, or the lane keeps waiting for a quiet host. Hugi does not send it again. |
 | `success` or `failure` | Keeps the verdict in memory. Posts it again after the wait, without running the lane, unless a poll finds a reason to [drop it](coordinator.md#retry-rules). |
 | Refused declaration (`hugi`) | Posts it again at a later poll, if the declaration is still refused. |

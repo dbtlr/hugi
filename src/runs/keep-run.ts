@@ -21,7 +21,15 @@ import type { LaneReport, RunLaneRequest, RunStart } from './run-lane';
 
 type Identity = Pick<
   RunRecord,
-  'commit' | 'event' | 'lane' | 'repository' | 'runId' | 'startedAt' | 'tools' | 'version'
+  | 'commit'
+  | 'event'
+  | 'hostWait'
+  | 'lane'
+  | 'repository'
+  | 'runId'
+  | 'startedAt'
+  | 'tools'
+  | 'version'
 >;
 
 /** What both records say about a run: who it is, which commit, when it started, and its tools choice. */
@@ -38,6 +46,7 @@ function identityOf(
       ...(merge ? { merge } : {}),
     },
     event: request.event,
+    ...(request.hostWait === undefined ? {} : { hostWait: request.hostWait }),
     lane: recordedLane(where.lane),
     repository: repositoryLabel(request.repository),
     runId: basename(logDir),

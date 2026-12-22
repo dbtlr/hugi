@@ -18,6 +18,7 @@ async function hugi(
   const exitCode = await createApp(
     {},
     {
+      cpuCount: 6,
       readText: async (path) => {
         tried.push(path);
         const text = files[path];
@@ -39,6 +40,7 @@ test('a valid file exits 0 and prints the effective configuration', async () => 
   expect(stdout).toContain('configuration: /c.yaml (valid)');
   expect(stdout).toContain('  - dbtlr/hugi');
   expect(stdout).toContain('poll_interval: 30');
+  expect(stdout).toContain('quiet_host: load limit 12, max wait 1800 s');
   expect(stdout).toContain('vm: 4 cpus, 4 GB memory');
   expect(stdout).toContain('runs: keep 30 days, up to 5 GB');
   expect(stdout).toContain('github_app: not configured');
@@ -95,6 +97,7 @@ test('--format json prints the path and the configuration', async () => {
     config: {
       allowlist: ['dbtlr'],
       pollIntervalSeconds: 30,
+      quietHost: { loadLimit: 12, maxWaitSeconds: 1800 },
       repositories: ['dbtlr/hugi'],
       runs: { maxAgeDays: 30, maxSizeGb: 5 },
       vm: { cpus: 4, memoryGb: 4 },

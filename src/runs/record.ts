@@ -32,6 +32,14 @@ export type RecordedStep = {
   readonly continuedOnError?: true;
 };
 
+/** How a run of the service waited for a quiet host before it started. */
+export type HostWait = {
+  /** Whole seconds the host held the lane. */
+  readonly waitedSeconds: number;
+  /** Whether the check before the start found the host saturated, the cap having run out. */
+  readonly startedSaturated: boolean;
+};
+
 type RecordBase = {
   /** The format's version, so a later reader can tell an older record from a newer one. */
   readonly version: 1;
@@ -61,6 +69,11 @@ type RecordBase = {
    * Absent from a record written before Hugi kept it.
    */
   readonly tools?: ToolsChoice;
+  /**
+   * Absent when no wait for a quiet host touched the run, and from a record written before Hugi
+   * kept it.
+   */
+  readonly hostWait?: HostWait;
 };
 
 /** Written when the run's directory is created, so a run in flight is visible before it ends. */
@@ -179,6 +192,15 @@ function isCommit(value: unknown): value is RecordBase['commit'] {
   );
 }
 
+const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+function isHostWait(value: unknown): value is HostWait {
+  return (
+    isMapping(value) && isCount(value.waitedSeconds) && typeof value.startedSaturated === 'boolean'
+  );
+}
+
 function isBase(record: Readonly<Record<string, unknown>>): boolean {
   return (
     record.version === 1 &&
@@ -189,14 +211,12 @@ function isBase(record: Readonly<Record<string, unknown>>): boolean {
     isString(record.event) &&
     EVENTS.has(record.event) &&
     isIsoTimestamp(record.startedAt) &&
-    (record.tools === undefined || (isString(record.tools) && TOOLS_CHOICES.has(record.tools)))
+    (record.tools === undefined || (isString(record.tools) && TOOLS_CHOICES.has(record.tools))) &&
+    (record.hostWait === undefined || isHostWait(record.hostWait))
   );
 }
 
 const PRESSURE_WORDS = new Set(['normal', 'warning', 'critical']);
-
-const isCount = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 function isSnapshot(value: unknown): boolean {
   if (!isMapping(value) || !isIsoTimestamp(value.takenAt)) {

@@ -20,12 +20,13 @@ An installed agent adds these rows in order.
 | Row | Meaning |
 | --- | --- |
 | `run` | Lane status name, repository, commit, and elapsed time since selection, or `idle`. The label `(preparing)` lasts until the VM is about to boot. |
-| `queue` | Candidates from the last poll and the number waiting. |
+| `queue` | Candidates from the last poll and the number that wait to run again or to post a verdict. |
+| `host wait` | The first lane in the queue that waits for a [quiet host](../reference/coordinator.md#quiet-host-waits), when Hugi first held it, and the reading that holds it, or `none`. |
 | `last poll` | Time the poll ended and `ok` or the number of failed reads. A whole poll failure counts as one. During a [rate-limit wait](../reference/coordinator.md#rate-limit-waits), the row also shows when the wait ends. |
 | `start` | Start time or the reason Hugi refused the last start. |
 | `leftover VMs` | Service VMs from Tart and its store, except the active VM. Shows `none` or a listing error when applicable. |
 
-The first four rows come from `service.json`. They are current only if a
+The first five rows come from `service.json`. They are current only if a
 live process holds the [lock](../reference/coordinator.md#startup) and its
 process ID matches both the lock and state files. Otherwise the rows can
 show stale data. The last row uses Tart from your shell and checks for
@@ -37,7 +38,8 @@ Hugi polls between runs. Compare the age of the last poll with the run time.
 
 | Observation | Next step |
 | --- | --- |
-| A lane is within its usual run time. | Wait for the queue to advance. A pending status appears near VM startup. |
+| A lane is within its usual run time. | Wait for the queue to advance. A pending status appears near VM startup, or earlier when the lane waits for a quiet host. |
+| `host wait` names a lane. | Wait, or reduce the host's load. The lane starts at its [cap](../reference/coordinator.md#quiet-host-waits) at the latest, or after the run that is active then. |
 | The pending lane matches the active run. | Wait for the run to finish. An unfinished run page alone cannot confirm activity. |
 | The agent stopped or refused to start. | Check the startup error in the service log. |
 | The service is idle for several poll intervals or reads fail repeatedly. | Check the service log for a stalled poll or repository error. |

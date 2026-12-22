@@ -5,9 +5,10 @@ import { ConfigError, validateConfig } from './schema';
 const MINIMAL = { allowlist: [], repositories: ['dbtlr/hugi'] };
 
 test('a minimal configuration gets the defaults', () => {
-  expect(validateConfig(MINIMAL)).toEqual({
+  expect(validateConfig(MINIMAL, 6)).toEqual({
     allowlist: [],
     pollIntervalSeconds: 60,
+    quietHost: { loadLimit: 12, maxWaitSeconds: 1800 },
     repositories: ['dbtlr/hugi'],
     runs: { maxAgeDays: 30, maxSizeGb: 5 },
     vm: { cpus: 4, memoryGb: 4 },
@@ -18,6 +19,7 @@ test('a full configuration is read as written', () => {
   const config = validateConfig({
     allowlist: ['dbtlr', 'a-b-1'],
     poll_interval: 15,
+    quiet_host: { load_limit: 1, max_wait: 86_400 },
     repositories: ['dbtlr/hugi', 'dbtlr/norn.git-x', 'Org-1/some_repo'],
     runs: { max_age_days: 7, max_size_gb: 20 },
     vm: { cpus: 16, memory_gb: 64 },
@@ -25,6 +27,7 @@ test('a full configuration is read as written', () => {
   expect(config).toEqual({
     allowlist: ['dbtlr', 'a-b-1'],
     pollIntervalSeconds: 15,
+    quietHost: { loadLimit: 1, maxWaitSeconds: 86_400 },
     repositories: ['dbtlr/hugi', 'dbtlr/norn.git-x', 'Org-1/some_repo'],
     runs: { maxAgeDays: 7, maxSizeGb: 20 },
     vm: { cpus: 16, memoryGb: 64 },
@@ -37,6 +40,30 @@ test('a runs mapping may set one key and default the other', () => {
     maxSizeGb: 1,
   });
   expect(validateConfig({ ...MINIMAL, runs: {} }).runs).toEqual({ maxAgeDays: 30, maxSizeGb: 5 });
+});
+
+test('a quiet_host mapping may set one key and default the other', () => {
+  expect(validateConfig({ ...MINIMAL, quiet_host: { max_wait: 0 } }, 4).quietHost).toEqual({
+    loadLimit: 8,
+    maxWaitSeconds: 0,
+  });
+  expect(validateConfig({ ...MINIMAL, quiet_host: { load_limit: 1000 } }, 4).quietHost).toEqual({
+    loadLimit: 1000,
+    maxWaitSeconds: 1800,
+  });
+});
+
+test.each([
+  [{ load_limit: 0 }, 'quiet_host.load_limit: must be between 1 and 1000, not 0'],
+  [{ load_limit: 1001 }, 'quiet_host.load_limit: must be between 1 and 1000'],
+  [{ load_limit: 2.5 }, 'quiet_host.load_limit: must be an integer'],
+  [{ max_wait: -1 }, 'quiet_host.max_wait: must be between 0 and 86400, not -1'],
+  [{ max_wait: 86_401 }, 'quiet_host.max_wait: must be between 0 and 86400'],
+  [{ max_wait: '30m' }, 'quiet_host.max_wait: must be an integer'],
+  [{ cap: 1 }, 'quiet_host.cap: is not a known key'],
+  [3, 'quiet_host: must be a mapping'],
+])('quiet_host %p is refused, naming the key', (quietHost, message) => {
+  expect(() => validateConfig({ ...MINIMAL, quiet_host: quietHost })).toThrow(message);
 });
 
 test('an Enterprise Managed User login is admitted', () => {

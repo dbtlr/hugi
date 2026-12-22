@@ -14,7 +14,10 @@ import type {
   RepositorySnapshot,
   Snapshot,
 } from '../queue/types';
+import type { HostWait } from '../runs/record';
 import { systemClock } from '../vm/clock';
+import type { HostSnapshot } from '../vm/host-snapshot';
+import { isMapping } from '../yaml/strict';
 import {
   commitGone,
   failureChanges,
@@ -28,6 +31,7 @@ import {
   runCoordinator,
 } from './loop';
 import type { CoordinatorEvent } from './loop';
+import { createQuietHostWait } from './quiet-host-wait';
 import { createRateLimitWait, LONGEST_RATE_LIMIT_WAIT_MS } from './rate-limit-wait';
 import type { RateLimitWait } from './rate-limit-wait';
 import type { CandidateHooks, CandidateOutcome } from './run-candidate';
@@ -116,7 +120,31 @@ type Setup = {
   readonly failPost?: (post: Post, attempt: number) => Error | undefined;
   /** GitHub's answer to a post, sent through the real reporter; `undefined` accepts it. */
   readonly answerPost?: (attempt: number) => Response | undefined;
+  /** The host at a time on the fake clock; quiet by default. */
+  readonly host?: (at: number) => HostSnapshot | undefined;
+  /** The longest the host holds lanes. */
+  readonly maxWaitMs?: number;
 };
+
+const LOAD_LIMIT = 16;
+const hostAt = (load: number): HostSnapshot => ({
+  loadAverage: { m1: load, m15: load, m5: load },
+  memoryPressure: 'normal',
+  takenAt: '2026-11-20T10:00:00.000Z',
+});
+const QUIET = hostAt(1);
+const BUSY = hostAt(20);
+
+/** A quiet host's wait, for the loops built by hand below. */
+const quietHost = () =>
+  createQuietHostWait({
+    clock: systemClock,
+    loadLimit: LOAD_LIMIT,
+    log: { info: () => {}, warn: () => {} },
+    maxWaitMs: 0,
+    now: () => new Date(),
+    readHost: async () => QUIET,
+  });
 
 const refusal = (headers: Record<string, string>, status = 403) =>
   new Response('{}', { headers, status });
@@ -183,6 +211,8 @@ async function coordinate(setup: Setup) {
   const timeline: string[] = [];
   const pollStarts: number[] = [];
   const runs: { job: string; at: number }[] = [];
+  const hostWaits: (HostWait | undefined)[] = [];
+  const descriptions: string[] = [];
   const posts: Post[] = [];
   const logs: { level: 'info' | 'warn' | 'error'; message: string }[] = [];
   const events: CoordinatorEvent[] = [];
@@ -216,7 +246,11 @@ async function coordinate(setup: Setup) {
   const wait = createRateLimitWait({ clock, log, now: wallNow, pollIntervalMs: intervalMs });
   const posted: { at: number; state: string }[] = [];
   const real = createStatusReporter({
-    fetch: async () => setup.answerPost?.(attempt) ?? Response.json({}, { status: 201 }),
+    fetch: async (_url, init) => {
+      const body: unknown = JSON.parse(String(init?.body));
+      descriptions.push(isMapping(body) ? String(body.description) : '');
+      return setup.answerPost?.(attempt) ?? Response.json({}, { status: 201 });
+    },
     invalidate: () => {},
     now: wallNow,
     onRateLimited: wait.refused,
@@ -248,14 +282,23 @@ async function coordinate(setup: Setup) {
         }
         return typeof next === 'function' ? next({ wait, wallNow }) : next;
       },
+      quietHost: createQuietHostWait({
+        clock,
+        loadLimit: LOAD_LIMIT,
+        log,
+        maxWaitMs: setup.maxWaitMs ?? 30 * MINUTE,
+        now: wallNow,
+        readHost: async () => (setup.host === undefined ? QUIET : setup.host(now)),
+      }),
       rateLimit: wait,
       report: (event) => {
         events.push(event);
       },
       reporter,
-      runCandidate: async (candidate, hooks) => {
+      runCandidate: async (candidate, hooks, hostWait) => {
         const job = candidate.lane.job;
         runs.push({ at: now, job });
+        hostWaits.push(hostWait);
         timeline.push(`run ${job}`);
         const outcome = await (setup.runs?.[job] ?? passing(job))(candidate, hooks);
         now += setup.runMs ?? 0;
@@ -266,7 +309,17 @@ async function coordinate(setup: Setup) {
   );
   const logged = (level: 'info' | 'warn' | 'error') =>
     logs.filter((each) => each.level === level).map((each) => each.message);
-  return { events, logged, pollStarts, posted, posts, runs, timeline };
+  return {
+    descriptions,
+    events,
+    hostWaits,
+    logged,
+    pollStarts,
+    posted,
+    posts,
+    runs,
+    timeline,
+  };
 }
 
 const finalPostsOf = (posts: Post[]) =>
@@ -755,6 +808,7 @@ test('stopping takes no more work and ends once the run in flight has ended', as
         log: { error: () => {}, info: () => {}, warn: () => {} },
         now: () => new Date(),
         poll: async () => pushPoll(['build', 'test']),
+        quietHost: quietHost(),
         rateLimit: quietWait(),
         report: () => {},
         reporter,
@@ -807,6 +861,7 @@ test('a backward step of the wall clock does not change the poll cadence', async
         }
         return [];
       },
+      quietHost: quietHost(),
       rateLimit: quietWait(),
       report: () => {},
       reporter,
@@ -918,6 +973,7 @@ describe('stopping while idle', () => {
         log: { error: () => {}, info: () => {}, warn: () => {} },
         now: () => new Date(),
         poll: async () => [],
+        quietHost: quietHost(),
         rateLimit: quietWait(),
         report: () => {},
         reporter,
@@ -1127,5 +1183,382 @@ describe('a rate limit', () => {
       { at: INTERVAL_MS, job: 'build' },
       { at: FIRST_WAIT_MS, job: 'lint' },
     ]);
+  });
+});
+
+const polls = (count: number, jobs = ['build']) =>
+  Array.from({ length: count }, () => pushPoll(jobs));
+
+const waitingPosts = (posts: Post[]) =>
+  posts.flatMap((post) =>
+    post.kind === 'lane' &&
+    post.status.state === 'pending' &&
+    post.status.cause === 'not started, waiting for a quiet host'
+      ? [post.lane.job]
+      : [],
+  );
+
+/** A run whose record exists, and that still ends with no verdict. */
+const recordedNoVerdict: Run = async (candidate, hooks) => {
+  await passing('build')(candidate, hooks);
+  return noVerdict(candidate, hooks);
+};
+
+describe('a saturated host', () => {
+  const busyUntil = (end: number) => (at: number) => (at < end ? BUSY : QUIET);
+  test.each([
+    ['memory pressure', { ...QUIET, memoryPressure: 'warning' as const }],
+    ['load above the limit', BUSY],
+  ])('by %s holds the lane while polling goes on', async (_name, host) => {
+    const { pollStarts, runs } = await coordinate({ host: () => host, polls: polls(4) });
+    expect(runs).toEqual([]);
+    expect(pollStarts).toEqual([0, 1, 2, 3, 4].map((each) => each * INTERVAL_MS));
+  });
+
+  test('a lane starts once a check finds the host quiet, and its run is told how long it waited', async () => {
+    const { hostWaits, runs } = await coordinate({
+      host: busyUntil(2 * MINUTE),
+      polls: polls(3),
+    });
+    expect(runs).toEqual([{ at: 2 * MINUTE, job: 'build' }]);
+    expect(hostWaits).toEqual([{ startedSaturated: false, waitedSeconds: 120 }]);
+  });
+
+  test('a run the host never held is told nothing', async () => {
+    const { hostWaits } = await coordinate({ polls: polls(1) });
+    expect(hostWaits).toEqual([undefined]);
+  });
+
+  test('at the cap, between two polls, a lane starts on the saturated host', async () => {
+    const { hostWaits, pollStarts, runs } = await coordinate({
+      host: () => BUSY,
+      maxWaitMs: 150_000,
+      polls: polls(3),
+    });
+    expect(runs).toEqual([{ at: 150_000, job: 'build' }]);
+    expect(hostWaits).toEqual([{ startedSaturated: true, waitedSeconds: 150 }]);
+    expect(pollStarts.slice(0, 4)).toEqual([0, MINUTE, 2 * MINUTE, 3 * MINUTE]);
+  });
+
+  test('a quiet check that starts one lane gives the next one no new cap', async () => {
+    const { hostWaits, runs } = await coordinate({
+      host: (at) => (at === 29 * MINUTE ? QUIET : BUSY),
+      polls: [...polls(30, ['build', 'test']), ...polls(1, ['test'])],
+      runMs: 10 * MINUTE,
+    });
+    expect(runs).toEqual([
+      { at: 29 * MINUTE, job: 'build' },
+      { at: 39 * MINUTE, job: 'test' },
+    ]);
+    expect(hostWaits).toEqual([
+      { startedSaturated: false, waitedSeconds: 29 * 60 },
+      { startedSaturated: true, waitedSeconds: 29 * 60 },
+    ]);
+  });
+
+  test('lanes that reach the cap together start one after the other, and a run is no host wait', async () => {
+    const { hostWaits, posts, runs } = await coordinate({
+      host: () => BUSY,
+      polls: [...polls(31, ['build', 'test']), ...polls(1, ['test'])],
+      runMs: 10 * MINUTE,
+    });
+    expect(runs).toEqual([
+      { at: 30 * MINUTE, job: 'build' },
+      { at: 40 * MINUTE, job: 'test' },
+    ]);
+    expect(hostWaits).toEqual([
+      { startedSaturated: true, waitedSeconds: 1800 },
+      { startedSaturated: true, waitedSeconds: 1800 },
+    ]);
+    expect(waitingPosts(posts)).toEqual(['build', 'test']);
+  });
+
+  test('a later lane waits its own cap, and does not hold back the one that reached it', async () => {
+    const { hostWaits, posts, runs } = await coordinate({
+      host: () => BUSY,
+      maxWaitMs: 3 * MINUTE,
+      polls: [...polls(2), ...polls(2, ['lint', 'build']), ...polls(2, ['lint'])],
+    });
+    expect(runs).toEqual([
+      { at: 3 * MINUTE, job: 'build' },
+      { at: 5 * MINUTE, job: 'lint' },
+    ]);
+    expect(hostWaits).toEqual([
+      { startedSaturated: true, waitedSeconds: 180 },
+      { startedSaturated: true, waitedSeconds: 180 },
+    ]);
+    expect(waitingPosts(posts)).toEqual(['build', 'lint']);
+  });
+
+  test.each([
+    ['started at its cap', 31],
+    ['stopped being a candidate', 2],
+  ])('a lane in a new busy spell waits, although an earlier one %s', async (_name, held) => {
+    const { hostWaits, logged, runs } = await coordinate({
+      host: (at) => (at <= 40 * MINUTE || at >= 600 * MINUTE ? BUSY : QUIET),
+      polls: [...polls(held), ...polls(600 - held, []), ...polls(31, ['test'])],
+    });
+    expect(runs.at(-1)).toEqual({ at: 630 * MINUTE, job: 'test' });
+    expect(hostWaits.at(-1)).toEqual({ startedSaturated: true, waitedSeconds: 1800 });
+    expect(logged('info').findLast((line) => line.includes('ended'))).toContain('after 1800s');
+  });
+
+  test('a host that cannot be read holds nothing', async () => {
+    const { hostWaits, runs } = await coordinate({ host: () => undefined, polls: polls(1) });
+    expect(runs).toEqual([{ at: 0, job: 'build' }]);
+    expect(hostWaits).toEqual([undefined]);
+  });
+
+  test('each waiting lane gets the pending status once, then the status of its run', async () => {
+    const { descriptions, posted } = await coordinate({
+      host: busyUntil(3 * MINUTE),
+      polls: polls(4, ['build', 'test']),
+      runs: { test: noVerdict },
+    });
+    expect(posted.filter((each) => each.at < 3 * MINUTE)).toEqual([
+      { at: 0, state: 'pending' },
+      { at: 0, state: 'pending' },
+    ]);
+    expect(descriptions.slice(0, 2)).toEqual([
+      'Running: not started, waiting for a quiet host',
+      'Running: not started, waiting for a quiet host',
+    ]);
+    expect(descriptions[0]!.length).toBeLessThanOrEqual(140);
+    expect(descriptions[2]).toStartWith('Running [run ');
+  });
+
+  test('a waiting status that cannot be posted is logged once and blocks nothing', async () => {
+    const { logged, posts, runs } = await coordinate({
+      failPost: (_post, attempt) => (attempt === 1 ? postError() : undefined),
+      host: busyUntil(2 * MINUTE),
+      polls: polls(3),
+    });
+    expect(waitingPosts(posts)).toEqual(['build']);
+    expect(logged('warn').filter((line) => line.includes('pending status'))).toHaveLength(1);
+    expect(runs).toEqual([{ at: 2 * MINUTE, job: 'build' }]);
+  });
+
+  test("a lane's wait ends when the host turns quiet, not when its turn comes", async () => {
+    const { hostWaits } = await coordinate({
+      host: busyUntil(MINUTE),
+      polls: [...polls(2, ['build', 'test']), pushPoll(['test'])],
+      runMs: 5 * MINUTE,
+    });
+    expect(hostWaits.slice(0, 2)).toEqual([
+      { startedSaturated: false, waitedSeconds: 60 },
+      { startedSaturated: false, waitedSeconds: 60 },
+    ]);
+  });
+
+  test('the next start reads the host again after each run', async () => {
+    const { runs } = await coordinate({
+      host: (at) => (at === 10_000 ? BUSY : QUIET),
+      polls: [pushPoll(['build', 'test']), pushPoll(['test'])],
+      runMs: 10_000,
+    });
+    expect(runs).toEqual([
+      { at: 0, job: 'build' },
+      { at: MINUTE, job: 'test' },
+    ]);
+  });
+
+  test('a rate limit that holds polls does not keep the host from being read again', async () => {
+    const { pollStarts, posts, runs } = await coordinate({
+      answerPost: (attempt) => (attempt === 1 ? refusal({ 'retry-after': '600' }) : undefined),
+      host: busyUntil(3 * MINUTE),
+      polls: [pushPoll(['build', 'test'])],
+    });
+    expect(runs.map((each) => each.at)).toEqual([3 * MINUTE, 3 * MINUTE]);
+    expect(pollStarts[1]).toBe(10 * MINUTE);
+    // The second lane's waiting status is held by the rate limit, and the host is quiet before it may post.
+    expect(waitingPosts(posts)).toEqual(['build']);
+  });
+
+  test('a lane held after its retry delay keeps its cap when a short rate-limit wait ends', async () => {
+    // Lane a gets no verdict at 0 and may run again at 5 min. A refused post holds polls for one
+    // minute, which ends long before the next poll at 30 min. The host turns busy at 12 min, so a
+    // is held from then, and its 10-minute cap must start it at 22 min, not at the next poll.
+    let first = true;
+    const { hostWaits, runs } = await coordinate({
+      answerPost: (attempt) => (attempt === 2 ? refusal({ 'retry-after': '60' }) : undefined),
+      host: (at) => (at >= 12 * MINUTE ? BUSY : QUIET),
+      intervalMs: 30 * MINUTE,
+      maxWaitMs: 10 * MINUTE,
+      polls: [pushPoll(['a', 'b']), pushPoll(['a'])],
+      runMs: 6 * MINUTE,
+      runs: {
+        a: (candidate, hooks) => {
+          const run = first ? noVerdict : passing('a');
+          first = false;
+          return run(candidate, hooks);
+        },
+      },
+    });
+    expect(runs[2]).toEqual({ at: 22 * MINUTE, job: 'a' });
+    expect(hostWaits[2]).toEqual({ startedSaturated: true, waitedSeconds: 600 });
+  });
+
+  test('a lane whose retry delay ends during a rate-limit wait is held until the host is quiet', async () => {
+    const quietAt = FIRST_WAIT_MS + 2 * MINUTE;
+    const { hostWaits, pollStarts, runs } = await coordinate({
+      answerPost: anHourAtFirstFinalPost,
+      host: (at) => (at >= FIRST_WAIT_MS && at < quietAt ? BUSY : QUIET),
+      polls: [pushPoll(['lint', 'build'])],
+      runs: { lint: passesAtSecondRun('lint') },
+    });
+    expect(runs).toEqual([
+      { at: 0, job: 'lint' },
+      { at: 0, job: 'build' },
+      { at: quietAt, job: 'lint' },
+    ]);
+    expect(hostWaits[2]).toEqual({ startedSaturated: false, waitedSeconds: 120 });
+    expect(pollStarts).toEqual([0, 60 * MINUTE]);
+  });
+
+  test('a waiting status a rate limit holds is posted at a later check', async () => {
+    const { posts } = await coordinate({
+      answerPost: (attempt) => (attempt === 1 ? refusal({ 'retry-after': '120' }) : undefined),
+      host: () => BUSY,
+      polls: polls(3, ['build', 'test']),
+    });
+    expect(waitingPosts(posts)).toEqual(['build', 'test']);
+  });
+
+  test('a rate-limit wait still holds polls while the host is quiet again', async () => {
+    const { pollStarts, runs } = await coordinate({
+      host: busyUntil(3 * MINUTE),
+      polls: [pushPoll(['build']), limitedPoll(() => refusal({ 'retry-after': '600' }))],
+    });
+    expect(runs).toEqual([{ at: 3 * MINUTE, job: 'build' }]);
+    expect(pollStarts).toEqual([0, MINUTE, 11 * MINUTE]);
+  });
+
+  test('a poll GitHub refuses keeps a held lane, which starts at its cap during the wait', async () => {
+    const { events, hostWaits, pollStarts, runs } = await coordinate({
+      host: () => BUSY,
+      polls: [pushPoll(['build']), limitedPoll(() => refusal({ 'retry-after': '3600' }))],
+    });
+    expect(runs).toEqual([{ at: 30 * MINUTE, job: 'build' }]);
+    expect(hostWaits).toEqual([{ startedSaturated: true, waitedSeconds: 1800 }]);
+    expect(pollStarts).toEqual([0, MINUTE, 61 * MINUTE]);
+    // Held at each minute from 0 to 29, and reported as released only when the lane starts.
+    const kinds = events.map((event) => event.kind).filter((kind) => kind !== 'poll-ended');
+    expect(kinds.filter((kind) => kind === 'host-held')).toHaveLength(30);
+    expect(kinds.slice(kinds.indexOf('host-released'))).toEqual([
+      'host-released',
+      'run-started',
+      'run-started',
+      'run-ended',
+    ]);
+  });
+
+  test.each([
+    ['cannot read the repository', failedPoll()],
+    ['rejects', () => Promise.reject(new Error('a bug'))],
+  ])('a poll that %s keeps a held lane', async (_name, poll) => {
+    const { hostWaits, runs } = await coordinate({
+      host: busyUntil(MINUTE),
+      polls: [pushPoll(['build']), poll],
+    });
+    expect(runs).toEqual([{ at: MINUTE, job: 'build' }]);
+    expect(hostWaits).toEqual([{ startedSaturated: false, waitedSeconds: 60 }]);
+  });
+
+  test('a held lane that has run is not kept by a later poll that reads nothing', async () => {
+    const { runs } = await coordinate({
+      host: busyUntil(MINUTE),
+      polls: [...polls(2), failedPoll(), failedPoll()],
+    });
+    expect(runs).toEqual([{ at: MINUTE, job: 'build' }]);
+  });
+
+  test('a refused declaration forgets the held lanes of its commit', async () => {
+    const { runs } = await coordinate({
+      host: busyUntil(MINUTE),
+      polls: [...polls(2, ['build', 'test']), failedPoll()],
+      runs: { build: refusing },
+    });
+    expect(runs).toEqual([{ at: MINUTE, job: 'build' }]);
+  });
+
+  test.each([
+    ['on a saturated host at its cap', () => BUSY, true],
+    ['on a quiet host', busyUntil(10 * MINUTE), false],
+  ])(
+    'a start that leaves no record %s keeps the wait for the run that has one',
+    async (_name, host, startedSaturated) => {
+      let starts = 0;
+      const { hostWaits, posts, runs } = await coordinate({
+        host,
+        maxWaitMs: 10 * MINUTE,
+        polls: polls(12),
+        runs: {
+          build: (candidate, hooks) => {
+            starts += 1;
+            return (starts === 1 ? dropped : passing('build'))(candidate, hooks);
+          },
+        },
+      });
+      expect(runs).toEqual([
+        { at: 10 * MINUTE, job: 'build' },
+        { at: 11 * MINUTE, job: 'build' },
+      ]);
+      expect(hostWaits).toEqual([
+        { startedSaturated, waitedSeconds: 600 },
+        { startedSaturated, waitedSeconds: 600 },
+      ]);
+      expect(waitingPosts(posts)).toEqual(['build']);
+    },
+  );
+
+  test('a run with a record ends the wait, so the next run of its lane waits anew', async () => {
+    const { hostWaits, runs } = await coordinate({
+      host: () => BUSY,
+      maxWaitMs: 2 * MINUTE,
+      polls: polls(10),
+      runs: { build: recordedNoVerdict },
+    });
+    expect(runs.map((each) => each.at / MINUTE)).toEqual([2, 9]);
+    expect(hostWaits[1]).toEqual({ startedSaturated: true, waitedSeconds: 120 });
+  });
+
+  test('a lane whose start was dropped does not start again from a poll that reads nothing', async () => {
+    const { runs } = await coordinate({
+      host: busyUntil(MINUTE),
+      polls: [...polls(2), failedPoll(), failedPoll()],
+      runs: { build: dropped },
+    });
+    expect(runs).toEqual([{ at: MINUTE, job: 'build' }]);
+  });
+
+  test('reports the waiting lane, since when and why, and that the wait is over', async () => {
+    const { events, logged } = await coordinate({
+      host: busyUntil(2 * MINUTE),
+      polls: polls(3),
+    });
+    const held = {
+      commit: HEAD,
+      kind: 'host-held' as const,
+      reading: 'load 20.00 above 16',
+      repository: REPOSITORY,
+      since: '2026-11-20T10:00:00.000Z',
+      statusName: nameOf('build'),
+    };
+    expect(events.filter((event) => event.kind.startsWith('host-'))).toEqual([
+      held,
+      held,
+      { kind: 'host-released' },
+    ]);
+    expect(logged('info').filter((line) => line.includes('quiet'))).toHaveLength(2);
+  });
+
+  test('a waiting lane that is no longer queued leaves the report', async () => {
+    const { events } = await coordinate({
+      host: () => BUSY,
+      polls: [pushPoll(['build']), pushPoll([])],
+    });
+    expect(
+      events.filter((event) => event.kind.startsWith('host-')).map((each) => each.kind),
+    ).toEqual(['host-held', 'host-released']);
   });
 });

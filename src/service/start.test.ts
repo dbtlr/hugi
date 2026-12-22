@@ -11,6 +11,7 @@ import type { ServiceState } from './state';
 const CONFIG: HugiConfig = {
   allowlist: [],
   pollIntervalSeconds: DEFAULTS.pollIntervalSeconds,
+  quietHost: { loadLimit: 8, maxWaitSeconds: DEFAULTS.maxWaitSeconds },
   repositories: ['dbtlr/hugi'],
   runs: { maxAgeDays: DEFAULTS.maxAgeDays, maxSizeGb: DEFAULTS.maxSizeGb },
   vm: { cpus: DEFAULTS.cpus, memoryGb: DEFAULTS.memoryGb },
@@ -405,4 +406,18 @@ test('applyEvent records until when a rate limit holds polling', () => {
   const base: ServiceState = { pid: 1, start: { kind: 'running' }, startedAt: NOW.toISOString() };
   const until = '2026-11-19T11:00:00.000Z';
   expect(applyEvent(base, { kind: 'polls-held', until }, NOW).pollsHeldUntil).toBe(until);
+});
+
+test('applyEvent keeps the lane the host holds until the wait is over', () => {
+  const base: ServiceState = { pid: 1, start: { kind: 'running' }, startedAt: NOW.toISOString() };
+  const hostWait = {
+    commit: 'abc',
+    reading: 'load 20.00 above 16',
+    repository: 'dbtlr/hugi',
+    since: NOW.toISOString(),
+    statusName: 'hugi / test',
+  };
+  const held = applyEvent(base, { kind: 'host-held', ...hostWait }, NOW);
+  expect(held.hostWait).toEqual(hostWait);
+  expect(applyEvent(held, { kind: 'host-released' }, NOW)).toEqual(base);
 });

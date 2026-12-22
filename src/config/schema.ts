@@ -4,6 +4,8 @@
  * how the host behaves; it never says what runs, so a `lanes` key is refused like any unknown key.
  * Every refusal is a `ConfigError` naming the key path at fault.
  */
+import { availableParallelism } from 'node:os';
+
 import { FatalError } from '@loomcli/core';
 
 import { VM_RESOURCES } from '../vm/lifecycle';
@@ -22,6 +24,8 @@ export type HugiConfig = {
   readonly allowlist: readonly string[];
   readonly pollIntervalSeconds: number;
   readonly vm: { readonly cpus: number; readonly memoryGb: number };
+  /** When the host is too busy for the service to start a lane, and the longest it waits. */
+  readonly quietHost: { readonly loadLimit: number; readonly maxWaitSeconds: number };
   /** How long and how much of the runs directory Hugi keeps (`applyRetention`). */
   readonly runs: { readonly maxAgeDays: number; readonly maxSizeGb: number };
   /** The GitHub App that posts statuses; absent when none is configured (`hugi run` needs none). */
@@ -50,6 +54,7 @@ export const DEFAULTS = {
   cpus: VM_RESOURCES.cpus,
   maxAgeDays: 30,
   maxSizeGb: 5,
+  maxWaitSeconds: 1800,
   memoryGb: VM_RESOURCES.memoryMb / 1024,
   pollIntervalSeconds: 60,
 } as const;
@@ -60,6 +65,10 @@ const MEMORY_GB_RANGE = [2, 64] as const;
 const MAX_AGE_DAYS_RANGE = [1, 3650] as const;
 const MAX_SIZE_GB_RANGE = [1, 100_000] as const;
 const WEB_PORT_RANGE = [1024, 65_535] as const;
+const LOAD_LIMIT_RANGE = [1, 1000] as const;
+const MAX_WAIT_RANGE = [0, 86_400] as const;
+/** The default load limit is this many times the host's CPU count. */
+const LOAD_PER_CPU = 2;
 
 const LOGIN = /^[A-Za-z0-9]+([-_][A-Za-z0-9]+)*$/u;
 const LOGIN_MAX = 39;
@@ -171,6 +180,23 @@ function readVm(value: unknown): HugiConfig['vm'] {
   return {
     cpus: integerOf(vm.cpus, 'vm.cpus', CPUS_RANGE, DEFAULTS.cpus),
     memoryGb: integerOf(vm.memory_gb, 'vm.memory_gb', MEMORY_GB_RANGE, DEFAULTS.memoryGb),
+  };
+}
+
+function readQuietHost(value: unknown, cpuCount: number): HugiConfig['quietHost'] {
+  const defaultLimit = Math.min(cpuCount * LOAD_PER_CPU, LOAD_LIMIT_RANGE[1]);
+  if (value === undefined) {
+    return { loadLimit: defaultLimit, maxWaitSeconds: DEFAULTS.maxWaitSeconds };
+  }
+  const quiet = mappingOf(value, 'quiet_host', ['load_limit', 'max_wait']);
+  return {
+    loadLimit: integerOf(quiet.load_limit, 'quiet_host.load_limit', LOAD_LIMIT_RANGE, defaultLimit),
+    maxWaitSeconds: integerOf(
+      quiet.max_wait,
+      'quiet_host.max_wait',
+      MAX_WAIT_RANGE,
+      DEFAULTS.maxWaitSeconds,
+    ),
   };
 }
 
@@ -291,13 +317,20 @@ function readWeb(value: unknown): WebConfig | undefined {
   return { port, url: webUrlOf(web.url) };
 }
 
-/** Validate the parsed configuration text; throws a `ConfigError` for the first problem found. */
-export function validateConfig(parsed: unknown): HugiConfig {
+/**
+ * Validate the parsed configuration text; throws a `ConfigError` for the first problem found.
+ * `cpuCount` is the host's, which the default load limit follows.
+ */
+export function validateConfig(
+  parsed: unknown,
+  cpuCount: number = availableParallelism(),
+): HugiConfig {
   const top = mappingOf(parsed, 'configuration', [
     'repositories',
     'allowlist',
     'poll_interval',
     'vm',
+    'quiet_host',
     'runs',
     'github_app',
     'web',
@@ -330,6 +363,7 @@ export function validateConfig(parsed: unknown): HugiConfig {
       POLL_INTERVAL_RANGE,
       DEFAULTS.pollIntervalSeconds,
     ),
+    quietHost: Object.freeze(readQuietHost(top.quiet_host, cpuCount)),
     repositories: Object.freeze(repositories),
     runs: Object.freeze(readRuns(top.runs)),
     vm: Object.freeze(readVm(top.vm)),

@@ -13,6 +13,7 @@ import type { InstallationTokens } from '../github/app-auth';
 import { GitHubReadError } from '../github/client';
 import { rejectionOf } from '../runs/testing';
 import { acquireServeLock, ServeLockError } from '../service/lock';
+import type { CoordinatorEvent } from '../service/loop';
 import { openHostSource } from '../source/host-source';
 import { resolveRunsDir } from '../source/locations';
 import { githubRepositorySpec } from '../source/repository-spec';
@@ -52,6 +53,7 @@ beforeEach(async () => {
     allowlist: [],
     githubApp: { appId: 1, privateKeyPath: keyPath },
     pollIntervalSeconds: DEFAULTS.pollIntervalSeconds,
+    quietHost: { loadLimit: 8, maxWaitSeconds: DEFAULTS.maxWaitSeconds },
     repositories: ['dbtlr/hugi'],
     runs: { maxAgeDays: DEFAULTS.maxAgeDays, maxSizeGb: DEFAULTS.maxSizeGb },
     vm: { cpus: 6, memoryGb: 8 },
@@ -314,6 +316,35 @@ describe('the coordinator', () => {
     },
   );
 
+  test('reads the host before it starts a lane, and holds the lane on a saturated one', async () => {
+    const stop = new AbortController();
+    const events: CoordinatorEvent[] = [];
+    const git = fakeGit([BRANCH_HEAD]);
+    const script: Script = (command, args) => {
+      if (command.endsWith('git')) {
+        return git(args);
+      }
+      return args.includes('kern.memorystatus_vm_pressure_level') ? { output: '4\n' } : {};
+    };
+    const { clock, ports } = portsOf(script, { fetch: laneGitHub(false), signal: stop.signal });
+    const deps = serveDeps(ports);
+    const ended = deps.coordinate(
+      config,
+      await deps.checkSetup(config),
+      async (event) => {
+        events.push(event);
+      },
+      undefined,
+    );
+    await until(() => events.some((event) => event.kind === 'host-held'));
+    stop.abort();
+    await advanceUntilSettled(clock, ended);
+    expect(events).toContainEqual(
+      expect.objectContaining({ kind: 'host-held', reading: 'memory pressure critical' }),
+    );
+    expect(events.map((event) => event.kind)).not.toContain('run-started');
+  });
+
   test('ends when the service is asked to stop', async () => {
     const run = await startCoordinator({ exitCode: 128 });
     await until(() => run.events.length > 0);
@@ -493,8 +524,10 @@ describe("a candidate's run, through the coordinator", () => {
       expect(run.first.request.event.event).toBe(kind);
       // The run opened its own source: a pull request's run fetches its refs, a push's resolves the commit.
       expect(run.runArgs.map((args) => args[0])).toContain(pull ? 'fetch' : 'rev-parse');
-      expect(run.runStarted.length).toBeGreaterThan(0);
-      for (const each of run.runStarted) {
+      // The host is read before the start, so only the git calls are compared.
+      const gits = run.runStarted.filter((each) => each.command.endsWith('git'));
+      expect(gits.length).toBeGreaterThan(0);
+      for (const each of gits) {
         expect(each).toEqual({ command: join(bin, 'git'), path: bin });
       }
       expect(run.first.deps.interrupt).toBe(run.signal);

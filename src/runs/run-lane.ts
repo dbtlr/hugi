@@ -23,6 +23,7 @@ import type {
 import { checkoutStepIndex, GUEST_RUNNER_PATHS } from '../vm';
 import type { RunReason, RunRequest, RunResult, StepResult } from '../vm';
 import { LaneNotSelectableError } from './errors';
+import type { HostWait } from './record';
 
 /** A push run of a commit, named by its sha, branch, or tag. */
 type PushTarget = {
@@ -50,6 +51,8 @@ type LaneSelection = {
   readonly toolSource: RunRequest['toolSource'];
   /** Where step logs go; the default is a fresh directory from `deps.newLogDir`. */
   readonly logDir?: string;
+  /** How the service's lane waited for a quiet host, which only the run's record uses. */
+  readonly hostWait?: HostWait;
 };
 
 export type PushRunRequest = PushTarget & LaneSelection;

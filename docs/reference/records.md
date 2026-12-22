@@ -22,7 +22,7 @@ workflow, or tool resolution error before this stage leaves no record.
 | --- | --- |
 | Running | ID, repository, lane, status name, full matrix row, event, head SHA, tested merge for pull requests, start time, and [tool source](tools.md). |
 | Finished | End time, verdict, reason, step numbers, names, outcomes, and log file names. A run without a verdict records the cause. |
-| Optional | `leakedVm` names a VM that cleanup left behind. `host` describes load. Older records can omit these fields and `tools`. |
+| Optional | `leakedVm` names a VM that cleanup left behind. `host` describes load. `hostWait` describes a [wait for a quiet host](#host-wait). Older records can omit these fields and `tools`. |
 
 Times use ISO 8601 UTC in the form from `Date.prototype.toISOString`.
 Step logs use `NN-<slug>.log`. A reader refuses invalid times or names,
@@ -62,6 +62,19 @@ Hugi samples `host.start` just before cloning and `host.end` after teardown.
 The sample uses sysctl and Tart. Each read has a five-second deadline.
 A sample takes at most 12 seconds. Hugi warns about missing readings and
 omits empty samples. Sampling does not change the verdict.
+
+## Host wait
+
+The coordinator writes `hostWait` in the `running` and `finished` records of a
+run that a [quiet-host wait](coordinator.md#quiet-host-waits) touched. Other
+records omit it, as do records of `hugi run`.
+
+| Field | Meaning |
+| --- | --- |
+| `waitedSeconds` | Whole seconds the host held this lane, without the time it waited behind another run. If an earlier start of the lane left no record, its wait counts too. 0 for a lane that starts on a saturated host when `quiet_host.max_wait` is 0. |
+| `startedSaturated` | `true` if the lane started at its cap, on a host that was still saturated. |
+
+`hugi logs` shows both on the `wait:` line, beside the `host:` line.
 
 ## Retention
 
