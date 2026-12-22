@@ -18,6 +18,7 @@ import type { Candidate } from '../queue/types';
 import { laneStatusOf } from '../runs/describe';
 import { LaneNotSelectableError } from '../runs/errors';
 import { buildRunRecord, recordRunStart, storeRun } from '../runs/keep-run';
+import type { HostWait } from '../runs/record';
 import { runLane } from '../runs/run-lane';
 import type { LaneReport, RunLaneDeps, RunLaneRequest } from '../runs/run-lane';
 import { NoCurrentMergeError, SourceError } from '../source/host-source';
@@ -68,6 +69,8 @@ export type CandidateHooks = {
 export type RunCandidate = (
   candidate: Candidate,
   hooks: CandidateHooks,
+  /** How the lane waited for a quiet host, for its record; absent when it did not. */
+  hostWait?: HostWait,
 ) => Promise<CandidateOutcome>;
 
 export type RunCandidateDeps = {
@@ -205,9 +208,15 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
     };
   };
 
-  const runPush = (candidate: Candidate, branch: string, hooks: CandidateHooks) => {
+  const runPush = (
+    candidate: Candidate,
+    branch: string,
+    hooks: CandidateHooks,
+    hostWait: HostWait | undefined,
+  ) => {
     const request: RunLaneRequest = {
       ...selection(candidate.lane),
+      ...(hostWait === undefined ? {} : { hostWait }),
       commit: candidate.commit,
       event: 'push',
       refName: branch,
@@ -236,6 +245,7 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
     candidate: Candidate,
     number: number,
     hooks: CandidateHooks,
+    hostWait: HostWait | undefined,
   ): Promise<CandidateOutcome> => {
     const { repository } = candidate;
     const head = { repository, sha: candidate.commit };
@@ -291,6 +301,7 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
     }
     const request: RunLaneRequest = {
       ...selection(lane),
+      ...(hostWait === undefined ? {} : { hostWait }),
       event: 'pull_request',
       pullRequest: number,
       repository: spec,
@@ -307,8 +318,8 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
     );
   };
 
-  return (candidate, hooks) =>
+  return (candidate, hooks, hostWait) =>
     candidate.event.kind === 'push'
-      ? runPush(candidate, candidate.event.branch, hooks)
-      : runPull(candidate, candidate.event.pullRequest.number, hooks);
+      ? runPush(candidate, candidate.event.branch, hooks, hostWait)
+      : runPull(candidate, candidate.event.pullRequest.number, hooks, hostWait);
 }

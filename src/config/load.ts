@@ -44,10 +44,11 @@ export async function loadConfig(
   path: string,
   readText: ReadText = (file) => readFile(file, 'utf8'),
   hint: string = HOW_TO_POINT,
+  cpuCount?: number,
 ): Promise<HugiConfig> {
   const text = await readConfigText(path, readText, hint);
   try {
-    return validateConfig(parseStrictYaml(text));
+    return validateConfig(parseStrictYaml(text), cpuCount);
   } catch (error) {
     if (error instanceof ConfigError) {
       throw new ConfigError(`${path}: ${error.message}`);

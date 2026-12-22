@@ -42,6 +42,7 @@ test('the rows come in the documented order, leaving the log to Loom', async () 
   expect((await serviceRows(input())).map((row) => row.name)).toEqual([
     'run',
     'queue',
+    'host wait',
     'last poll',
     'start',
     'leftover VMs',
@@ -54,6 +55,7 @@ test('a running service shows its run, queue, poll and start', async () => {
     'hugi / test (macos-15), dbtlr/hugi @ abcdef012345, started 2026-11-19T10:05:48.000Z, 4m12s elapsed',
   );
   expect(rows.queue).toBe('3 candidates, 1 waiting');
+  expect(rows['host wait']).toBe('none');
   expect(rows['last poll']).toBe('2026-11-19T10:07:00.000Z (3m ago), ok');
   expect(rows.start).toBe('started 2026-11-19T10:00:00.000Z (10m ago)');
   expect(rows['leftover VMs']).toBe('none');
@@ -87,7 +89,7 @@ test('a refused start shows when and why, and is stale, since its process has ex
 
 test('unless the process that wrote it holds the lock, every row read from the state says it is stale', async () => {
   const rows = await byName({ lockHolder: undefined });
-  for (const name of ['run', 'queue', 'last poll', 'start']) {
+  for (const name of ['run', 'queue', 'host wait', 'last poll', 'start']) {
     expect(rows[name]).toEndWith('(stale: the hugi serve that wrote it no longer runs)');
   }
   expect(rows['leftover VMs']).not.toContain('stale');
@@ -95,7 +97,7 @@ test('unless the process that wrote it holds the lock, every row read from the s
 
 test('a missing state says there is no state yet', async () => {
   const rows = await byName({ state: undefined });
-  for (const name of ['run', 'queue', 'last poll', 'start']) {
+  for (const name of ['run', 'queue', 'host wait', 'last poll', 'start']) {
     expect(rows[name]).toBe('no state yet');
   }
 });
@@ -104,7 +106,7 @@ test('an unreadable state says so in each state row', async () => {
   const rows = await byName({
     state: { kind: 'error', message: 'service.json is not valid JSON' },
   });
-  for (const name of ['run', 'queue', 'last poll', 'start']) {
+  for (const name of ['run', 'queue', 'host wait', 'last poll', 'start']) {
     expect(rows[name]).toBe('state unreadable: service.json is not valid JSON');
   }
 });
@@ -208,5 +210,18 @@ test('a wait met before the first poll ended still shows', async () => {
   const until = '2026-11-19T10:40:00.000Z';
   expect((await byName({ state: { ...first, pollsHeldUntil: until } }))['last poll']).toBe(
     `no poll yet; polling waits on a GitHub rate limit until ${until}`,
+  );
+});
+
+test('the host wait row names the waiting lane, since when, and the reading that holds it', async () => {
+  const hostWait = {
+    commit: 'abcdef0123456789abcdef0123456789abcdef01',
+    reading: 'memory pressure warning',
+    repository: 'dbtlr/hugi',
+    since: '2026-11-19T10:05:00.000Z',
+    statusName: 'hugi / test',
+  };
+  expect((await byName({ state: { ...state, hostWait } }))['host wait']).toBe(
+    'hugi / test, dbtlr/hugi @ abcdef012345, since 2026-11-19T10:05:00.000Z (5m ago): memory pressure warning',
   );
 });

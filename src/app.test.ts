@@ -274,6 +274,7 @@ describe('the launchd unit hugi service install writes (docs/guides/coordinator.
         'log',
         'run',
         'queue',
+        'host wait',
         'last poll',
         'start',
         'leftover VMs',

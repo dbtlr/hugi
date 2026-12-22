@@ -79,6 +79,14 @@ export function applyEvent(state: ServiceState, event: CoordinatorEvent, now: Da
         },
       };
     }
+    case 'host-held': {
+      const { commit, reading, repository, since, statusName } = event;
+      return { ...state, hostWait: { commit, reading, repository, since, statusName } };
+    }
+    case 'host-released': {
+      const { hostWait: _waited, ...rest } = state;
+      return rest;
+    }
     case 'run-ended': {
       const { run: _ended, ...rest } = state;
       return rest;

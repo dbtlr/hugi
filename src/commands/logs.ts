@@ -125,6 +125,15 @@ function describeSnapshot(snapshot: HostSnapshot): string {
   ].join(', ');
 }
 
+/** The wait for a quiet host, or no line for a run it did not touch. */
+function waitLine({ hostWait }: RunRecord): string[] {
+  return hostWait === undefined
+    ? []
+    : [
+        `wait:     ${hostWait.waitedSeconds}s for a quiet host; started saturated: ${hostWait.startedSaturated ? 'yes' : 'no'}`,
+      ];
+}
+
 /** The host line: the snapshots at the start and the end, or none when the record has neither. */
 function hostLine(host: HostLoad | undefined): string[] {
   const parts = [
@@ -152,7 +161,12 @@ function renderSummary(report: LogsReport): string {
     ...(record.tools === undefined ? [] : [`tools:    ${record.tools}`]),
   ];
   if (record.state === 'running') {
-    return [...identity, `started:  ${record.startedAt}`, 'state:    running'].join('\n');
+    return [
+      ...identity,
+      `started:  ${record.startedAt}`,
+      'state:    running',
+      ...waitLine(record),
+    ].join('\n');
   }
   const seconds = (Date.parse(record.endedAt) - Date.parse(record.startedAt)) / 1000;
   return [
@@ -162,6 +176,7 @@ function renderSummary(report: LogsReport): string {
     ...(record.leakedVm === undefined
       ? []
       : [`leaked:   ${record.leakedVm} (remove it with: tart delete ${record.leakedVm})`]),
+    ...waitLine(record),
     ...hostLine(record.host),
     'steps:',
     ...record.steps.map(

@@ -89,6 +89,31 @@ test('a passing run exits 0 and prints the steps, verdict, and log directory', a
   expect(stdout).toContain(`logs: ${LOGS}`);
 });
 
+test('a run by hand starts at once on a saturated host, without reading it first', async () => {
+  const read: string[] = [];
+  const mock = mockProcess({
+    argv: ARGS,
+    env: {},
+    programs: {
+      '/usr/sbin/sysctl': ({ args }) => {
+        read.push(args.join(' '));
+        return { stdout: '{ 999.00 999.00 999.00 }' };
+      },
+    },
+    stdin: '',
+  });
+  const started: string[][] = [];
+  const exitCode = await createApp({
+    openSource: async (_spec, commit) => source(undefined, commit),
+    runInVm: async () => {
+      started.push([...read]);
+      return result({});
+    },
+  }).run({ process: mock });
+  expect(exitCode).toBe(0);
+  expect(started).toEqual([[]]);
+});
+
 test('a failing step exits 1', async () => {
   const { exitCode, stdout } = await hugi(ARGS, result({ reason: 'step-failed', verdict: 'fail' }));
   expect(exitCode).toBe(1);

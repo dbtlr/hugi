@@ -33,6 +33,15 @@ export type ServiceStart =
   | { readonly kind: 'running' }
   | { readonly kind: 'refused'; readonly at: string; readonly reason: string };
 
+/** The lane the host holds: `since` is ISO 8601 UTC, `reading` what saturates the host. */
+export type ServiceHostWait = {
+  readonly statusName: string;
+  readonly repository: string;
+  readonly commit: string;
+  readonly since: string;
+  readonly reading: string;
+};
+
 export type ServiceState = {
   readonly pid: number;
   /** ISO 8601 UTC. */
@@ -41,6 +50,8 @@ export type ServiceState = {
   readonly lastPoll?: { readonly endedAt: string; readonly failures: number };
   readonly queue?: { readonly candidates: number; readonly waiting: number };
   readonly run?: ServiceRun;
+  /** Present while a start waits for a quiet host. */
+  readonly hostWait?: ServiceHostWait;
   /** ISO 8601 UTC: no poll starts before it, because of GitHub's rate limit. It may have passed. */
   readonly pollsHeldUntil?: string;
 };
@@ -89,6 +100,17 @@ function isRun(value: unknown): value is ServiceRun {
   );
 }
 
+function isHostWait(value: unknown): value is ServiceHostWait {
+  return (
+    isMapping(value) &&
+    isText(value.statusName) &&
+    isText(value.repository) &&
+    isText(value.commit) &&
+    isIsoTimestamp(value.since) &&
+    isText(value.reading)
+  );
+}
+
 function isLastPoll(value: unknown): boolean {
   return isMapping(value) && isIsoTimestamp(value.endedAt) && isCount(value.failures);
 }
@@ -108,6 +130,7 @@ function isState(value: unknown): value is ServiceState {
     (value.lastPoll === undefined || isLastPoll(value.lastPoll)) &&
     (value.queue === undefined || isQueue(value.queue)) &&
     (value.run === undefined || isRun(value.run)) &&
+    (value.hostWait === undefined || isHostWait(value.hostWait)) &&
     (value.pollsHeldUntil === undefined || isIsoTimestamp(value.pollsHeldUntil))
   );
 }

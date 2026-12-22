@@ -24,6 +24,7 @@ import { acquireServeLock, serveLockHolder } from '../service/lock';
 import { runCoordinator } from '../service/loop';
 import type { CoordinatorLog } from '../service/loop';
 import type { ProbeDeps } from '../service/probe';
+import { createQuietHostWait } from '../service/quiet-host-wait';
 import { createRateLimitWait } from '../service/rate-limit-wait';
 import { createRunCandidate } from '../service/run-candidate';
 import type { RunCandidateDeps } from '../service/run-candidate';
@@ -44,6 +45,7 @@ import { githubRepositorySpec } from '../source/repository-spec';
 import type { GitHubRepositorySpec, RepositorySpec } from '../source/repository-spec';
 import { systemClock } from '../vm/clock';
 import { createHostSnapshotSource } from '../vm/host-snapshot';
+import type { HostSnapshotSource } from '../vm/host-snapshot';
 import { runInVm, SERVICE_VM_PREFIX } from '../vm/lifecycle';
 import { sweepVms } from '../vm/sweep';
 import type { Clock } from '../vm/tart';
@@ -59,7 +61,7 @@ const DETAILS = `Run the coordinator in the foreground. For a launchd user agent
 
 Hugi needs a valid configuration, a readable GitHub App key, and both Tart and Git on PATH. Only one coordinator can run per user. The agent uses the PATH saved during installation.
 
-At startup, Hugi deletes leftover hugi-svc-* VMs, including partial deletions missing from the Tart list. It runs one lane at a time. Use hugi service status to check progress.
+At startup, Hugi deletes leftover hugi-svc-* VMs, including partial deletions missing from the Tart list. It runs one lane at a time. While the host is busy, it starts no lane, for at most quiet_host.max_wait seconds. Use hugi service status to check progress.
 
 With web settings, Hugi serves read-only run pages on 127.0.0.1 at web.port. Statuses with run IDs can link to those pages.
 
@@ -165,6 +167,17 @@ export function serviceSourceOptions(ports: ServePorts, setup: ServeSetup): Host
   };
 }
 
+/** The reader of the host's load, for a run's record and for the wait for a quiet host. */
+function serviceHostSnapshot(ports: ServePorts, setup: ServeSetup): HostSnapshotSource {
+  return createHostSnapshotSource({
+    clock: ports.clock,
+    now: ports.now,
+    spawn: setup.spawn,
+    tart: createTartCli(setup.spawn, ports.clock),
+    warn: (message) => ports.log.warn(message),
+  });
+}
+
 /** The VM runner a candidate's run uses: VMs named `hugi-svc-<vmId>`, interrupted when the service stops. */
 export function serviceRunInVm(
   ports: ServePorts,
@@ -173,13 +186,7 @@ export function serviceRunInVm(
 ): RunCandidateDeps['runInVm'] {
   const tart = createTartCli(setup.spawn, ports.clock);
   const resources = { cpus: config.vm.cpus, memoryMb: config.vm.memoryGb * 1024 };
-  const hostSnapshot = createHostSnapshotSource({
-    clock: ports.clock,
-    now: ports.now,
-    spawn: setup.spawn,
-    tart,
-    warn: (message) => ports.log.warn(message),
-  });
+  const hostSnapshot = serviceHostSnapshot(ports, setup);
   return (request, vmId) =>
     ports.runInVm(request, {
       clock: ports.clock,
@@ -291,6 +298,14 @@ async function coordinate(
           openPullRequest(githubRepositorySpec(repository), facts),
         openPush: (repository, sha) => openSource(githubRepositorySpec(repository), sha),
       }),
+    quietHost: createQuietHostWait({
+      clock: ports.clock,
+      loadLimit: config.quietHost.loadLimit,
+      log,
+      maxWaitMs: config.quietHost.maxWaitSeconds * 1000,
+      now: ports.now,
+      readHost: serviceHostSnapshot(ports, setup),
+    }),
     rateLimit,
     report,
     reporter: reporterFor(detailsOrigin),

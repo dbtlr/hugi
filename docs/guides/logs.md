@@ -17,7 +17,7 @@ A prefix works if it identifies one run.
 hugi logs 2026-11-19T233200Z-abcdef123-Xy7Kq2
 ```
 
-The summary includes the tool source, host load, and any leaked VM when
+The summary includes the tool source, the quiet-host wait, host load, and any leaked VM when
 available. Hugi prints the log of the [step that explains the run](../reference/records.md#which-step-explains-a-run).
 Use `--all` for every step log. Add `--format json` for structured output.
 
