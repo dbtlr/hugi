@@ -57,14 +57,20 @@ export function miseConfigEnvironment(event: EventContext, planEnv: Environment)
 
 /**
  * The variables that keep every mise config outside the workspace from loading: `configDir`, an
- * empty directory, as mise's config directory and the home of its global config, and a ceiling on
- * the upward search at the workspace's parent (ADR-0007, ADR-0008).
+ * empty directory, as mise's config directory and system config directory (in place of
+ * `/etc/mise`), and the home of its global and system config files, and a ceiling on the upward
+ * search at the workspace's parent. The system file is named too, because an inherited
+ * `MISE_SYSTEM_CONFIG_FILE` would take the place of the directory's config files. The directory
+ * is still needed: mise reads `miserc.toml` from it whatever the file variable says (ADR-0007,
+ * ADR-0008, ADR-0009).
  */
 export function miseIsolation(configDir: string): Environment {
   return {
     MISE_CEILING_PATHS: posix.dirname(GUEST_RUNNER_PATHS.workspace),
     MISE_CONFIG_DIR: configDir,
     MISE_GLOBAL_CONFIG_FILE: `${configDir}/config.toml`,
+    MISE_SYSTEM_CONFIG_DIR: configDir,
+    MISE_SYSTEM_CONFIG_FILE: `${configDir}/system.toml`,
   };
 }
 

@@ -134,8 +134,12 @@ const workingDirectory = (settings: MiseActionSettings): string =>
     ? GUEST_RUNNER_PATHS.workspace
     : `${GUEST_RUNNER_PATHS.workspace}/${settings.workingDirectory}`;
 
-/** The variables of the isolation below, which a step environment that sets them would lose. */
-const ISOLATION_VARIABLES = Object.keys(miseIsolation(''));
+/**
+ * The variables a step environment would lose to the isolation below: the ones the isolation sets,
+ * and `MISE_SYSTEM_DIR`, mise's older name for the system config directory, which mise reads only
+ * when `MISE_SYSTEM_CONFIG_DIR` is unset.
+ */
+const ISOLATION_VARIABLES = [...Object.keys(miseIsolation('')), 'MISE_SYSTEM_DIR'];
 
 /**
  * The environment of the step's own commands: the step's, then what it has written, then the

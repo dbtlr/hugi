@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 
 import {
+  miseIsolation,
   carriedGithubEnv,
   envAssignments,
   githubEnvironment,
@@ -22,6 +23,16 @@ const event = {
   repository: 'dbtlr/hugi',
   sha: 'abc123',
 } as const;
+
+test("mise's isolation points its config, global and system, at the one directory and stops the upward search", () => {
+  expect(miseIsolation('/iso')).toEqual({
+    MISE_CEILING_PATHS: '/Users/admin/hugi',
+    MISE_CONFIG_DIR: '/iso',
+    MISE_GLOBAL_CONFIG_FILE: '/iso/config.toml',
+    MISE_SYSTEM_CONFIG_DIR: '/iso',
+    MISE_SYSTEM_CONFIG_FILE: '/iso/system.toml',
+  });
+});
 
 test('the runner environment mirrors GitHub for a branch push', () => {
   const env = githubEnvironment(event);

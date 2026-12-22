@@ -258,6 +258,12 @@ describe('a jdx/mise-action step (ADR-0007)', () => {
       expect(script).toContain(
         "'MISE_GLOBAL_CONFIG_FILE=/Users/admin/hugi/control/step-02/mise-config/config.toml'",
       );
+      expect(script).toContain(
+        "'MISE_SYSTEM_CONFIG_DIR=/Users/admin/hugi/control/step-02/mise-config'",
+      );
+      expect(script).toContain(
+        "'MISE_SYSTEM_CONFIG_FILE=/Users/admin/hugi/control/step-02/mise-config/system.toml'",
+      );
       expect(script).not.toContain('MISE_IGNORED_CONFIG_PATHS');
       expect(script).not.toContain('MISE_NODE_VERSION');
       expect(script).toContain('export PATH="');
@@ -921,7 +927,15 @@ describe("Hugi's own failures of a jdx/mise-action step fail the lane even under
   });
 });
 
-test.each(['MISE_CONFIG_DIR', 'MISE_GLOBAL_CONFIG_FILE', 'MISE_CEILING_PATHS'])(
+test.each([
+  'MISE_CONFIG_DIR',
+  'MISE_GLOBAL_CONFIG_FILE',
+  'MISE_SYSTEM_CONFIG_DIR',
+  'MISE_SYSTEM_CONFIG_FILE',
+  // mise's older name for the system config directory, which `MISE_SYSTEM_CONFIG_DIR` overrides.
+  'MISE_SYSTEM_DIR',
+  'MISE_CEILING_PATHS',
+])(
   "a step environment that sets %s, which Hugi's isolation replaces, fails the step as Hugi's own",
   async (name) => {
     const h = harness();
