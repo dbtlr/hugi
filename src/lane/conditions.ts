@@ -180,7 +180,7 @@ export function stepCondition(value: unknown, ctx: Context): StepWhen | null {
     return null;
   }
   if (success && failure) {
-    return 'always';
+    return cancelled ? 'always' : 'not-cancelled';
   }
   if (success && !failure && !cancelled) {
     return 'success';
@@ -190,7 +190,7 @@ export function stepCondition(value: unknown, ctx: Context): StepWhen | null {
   }
   throw conditionError(
     scalar(value, 'if').trim(),
-    new Error('cannot reduce to success, failure, or always'),
+    new Error('cannot reduce to success, failure, not-cancelled, or always'),
   );
 }
 

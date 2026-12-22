@@ -5,11 +5,13 @@
  *
  * Each step starts detached in its own session (see `step-launcher.ts`); the
  * host polls for the exit status the step's supervisor writes, then copies the
- * step's log from the guest. A step that outlives its timeout, or runs when the
- * job times out, is stopped as GitHub's runner stops it; one that runs when Hugi is
- * interrupted is killed with its whole process group (`stopStep` in `./housekeeping`).
- * As on GitHub's runner, a step that timed out still has its command files applied,
- * after the kill. Hugi's own interrupt skips them, since no later step runs after it.
+ * step's log from the guest. A step that outlives its timeout, or that the job
+ * timeout cuts short, is stopped as GitHub's runner stops it; one that runs when Hugi is
+ * interrupted, or when the time after a job timeout runs out, is killed with its whole
+ * process group (`./housekeeping`). As on GitHub's runner, a step that timed out still has
+ * its command files applied, after the kill. An interrupt, or the end of the time after a job
+ * timeout on a running step, skips them, since no later step runs. A step that its own timeout
+ * was already stopping when that time ended still has them read.
  * A VM that exits, or a guest agent that stops answering, ends the run as
  * `infrastructure`.
  *
@@ -20,13 +22,17 @@
  *
  * GitHub's run-time conditions apply, including to the synthetic "Install
  * tools" step: after a failure, `success` steps are skipped while `always` and
- * `failure` steps still run. One exception: once the job times out, every
- * remaining step is skipped, `always` steps included.
+ * `failure` steps still run. The job timeout fails the run and cancels the job, as
+ * on GitHub: from then on only `always` steps run, one already running included,
+ * until `ALWAYS_GRACE_MS` has passed. The run then ends as a `timeout`, whatever
+ * those steps did; only an interrupt still turns it into a run without a verdict.
  */
+import { messageOf } from '../errors';
 import type { ActionStep, PlanStep, RunStep, StepWhen } from '../lane/step-plan';
 import type { MiseActionResolution } from '../toolchain/types';
 import { buildWorkspaceScript, checkoutStepIndex } from './checkout';
 import { withDeadline } from './deadline';
+import type { Deadlined } from './deadline';
 import {
   describeFailure,
   describeInterrupt,
@@ -49,7 +55,7 @@ import { stepFiles } from './guest-paths';
 import type { StepFiles } from './guest-paths';
 import { runHostStep } from './host-step';
 import type { HostStepContext, HostStepRun, HostStepVerdict } from './host-step';
-import { copyGuestFile, readGuestFile, stopStep } from './housekeeping';
+import { copyGuestFile, killStepGroup, readGuestFile, stopStep } from './housekeeping';
 import type { GuestCall } from './housekeeping';
 import { openLogFile, stepLogName } from './logs';
 import { runMiseActionStep } from './mise-action-step';
@@ -96,14 +102,17 @@ export type PlanOutcome = {
 };
 
 /**
- * What ended a step, if anything other than its own exit. `infrastructure` is a step the runner
- * performs itself, the checkout, failing, or a step whose command files the guest did not let Hugi
- * read when a later step depends on them.
+ * What ended a step, if anything other than its own exit. `job-timeout` cut short a step the
+ * cancelled job no longer runs; `grace-over` cut short an `always` step when the time such steps get
+ * after the job timeout ran out. `infrastructure` is a step the runner performs itself, the checkout,
+ * failing, a step Hugi could not run after the job timeout, or a step whose command files the guest
+ * did not let Hugi read when a later step depends on them.
  */
 type StepEnd =
   | 'exited'
   | 'step-timeout'
   | 'job-timeout'
+  | 'grace-over'
   | 'interrupted'
   | 'vm-lost'
   | 'infrastructure';
@@ -128,9 +137,29 @@ type MiseConfigStep = {
 
 const MILLISECONDS_PER_MINUTE = 60_000;
 
-/** Whether a step with this `when` runs, given whether an earlier step has failed. */
-export function shouldRun(when: StepWhen, anEarlierStepFailed: boolean): boolean {
+/**
+ * How long after the job timeout `always` steps may run. GitHub's service force-ends a job this long
+ * after it cancels it. The value is measured on a hosted runner: the runner's source has none, since
+ * the service sends it with the cancellation.
+ */
+const ALWAYS_GRACE_MS = 5 * MILLISECONDS_PER_MINUTE;
+
+/** Clock time (ms) at which the last step ends, whatever its condition. */
+const graceEnd = (ctx: StepRunContext): number => ctx.jobDeadline + ALWAYS_GRACE_MS;
+
+/**
+ * Whether a step with this `when` runs. The job timeout cancels the job, and in a cancelled job
+ * GitHub's runner finds `success()`, `failure()` and `!cancelled()` false, even after a failed step
+ * (actions/runner v2.338.2, `StepsRunner.cs`).
+ */
+function shouldRun(when: StepWhen, anEarlierStepFailed: boolean, jobTimedOut: boolean): boolean {
   if (when === 'always') {
+    return true;
+  }
+  if (jobTimedOut) {
+    return false;
+  }
+  if (when === 'not-cancelled') {
     return true;
   }
   return when === 'failure' ? anEarlierStepFailed : !anEarlierStepFailed;
@@ -293,6 +322,8 @@ type CommandFiles =
 const INTERRUPTED_NOTE =
   "hugi: the run was interrupted, so this step's command files were not applied\n";
 
+const GRACE_OVER_NOTE = `hugi: the ${ALWAYS_GRACE_MS / MILLISECONDS_PER_MINUTE} minutes for always() steps after the job timeout ran out, so this step was stopped and its command files were not applied\n`;
+
 /** Read and apply the step's command files, as `applyCommandFiles`, saying why when they were not. */
 async function readCommandFiles(
   ctx: StepRunContext,
@@ -326,18 +357,18 @@ function commandFilesNote(read: CommandFiles): string {
 }
 
 /**
- * The checkout step: materialize the workspace from the staging repository, bounded by the job
- * deadline. Anything but a clean exit ends the run, since the failure lies outside the lane.
+ * The checkout step: materialize the workspace from the staging repository, within `limitMs`, the
+ * time the job leaves it. A failure ends the run, since it lies outside the lane.
  */
 function runCheckoutStep(
   ctx: StepRunContext,
   step: PlanStep,
-  remainingMs: number,
+  limitMs: number,
 ): Promise<HostStepRun<never>> {
   return runHostStep(
     hostContext(ctx),
     step,
-    remainingMs,
+    limitMs,
     async (tools): Promise<HostStepVerdict<never>> => {
       const exitCode = await tools.exec(buildWorkspaceScript(ctx.request));
       if (exitCode !== 0) {
@@ -354,14 +385,6 @@ type StepRun = {
   readonly end: StepEnd;
   readonly carried: CarriedState;
 };
-
-/** Which deadline or signal cut a step short, once a lost VM is ruled out. */
-function cutShortBy(timedOut: boolean, jobLimited: boolean): StepEnd {
-  if (timedOut) {
-    return jobLimited ? 'job-timeout' : 'step-timeout';
-  }
-  return 'interrupted';
-}
 
 /**
  * The runner's layer of a step's environment: GitHub's variables, the workflow tools' version
@@ -381,19 +404,74 @@ function runnerEnvironment(ctx: StepRunContext, carried: CarriedState): Environm
   return rest;
 }
 
-/** How long a step may run, and whether the job deadline, not its own timeout, is the limit. */
-function stepLimit(step: PlanStep, remainingMs: number) {
-  const stepLimitMs = (step.timeoutMinutes ?? Number.POSITIVE_INFINITY) * MILLISECONDS_PER_MINUTE;
-  return { jobLimited: remainingMs <= stepLimitMs, limitMs: Math.min(stepLimitMs, remainingMs) };
+/** How long a step may run, and which end it meets when that time passes. */
+type StepLimit = {
+  readonly limitMs: number;
+  /** Clock time (ms) at which it passes. */
+  readonly endsAt: number;
+  readonly end: 'step-timeout' | 'job-timeout' | 'grace-over';
+};
+
+/**
+ * The limit of a step that starts now: its own timeout, or the job's when that comes first. The job
+ * timeout does not stop an `always` step, since GitHub's runner tests a running step's condition
+ * again when the job is cancelled and leaves the step alone if it still holds (`StepsRunner.cs`).
+ */
+function stepLimit(
+  ctx: StepRunContext,
+  step: Pick<PlanStep, 'when' | 'timeoutMinutes'>,
+): StepLimit {
+  const ownMs = (step.timeoutMinutes ?? Number.POSITIVE_INFINITY) * MILLISECONDS_PER_MINUTE;
+  const always = step.when === 'always';
+  const now = ctx.clock.now();
+  const jobEndsAt = always ? graceEnd(ctx) : ctx.jobDeadline;
+  if (now + ownMs < jobEndsAt) {
+    return { end: 'step-timeout', endsAt: now + ownMs, limitMs: ownMs };
+  }
+  return {
+    end: always ? 'grace-over' : 'job-timeout',
+    endsAt: jobEndsAt,
+    limitMs: jobEndsAt - now,
+  };
+}
+
+/**
+ * The end of a step its limit cut short, once it has been stopped. Stopping a step takes up to ten
+ * seconds, and the job deadline can pass meanwhile. GitHub cancels the job then, whatever the step's
+ * own timeout or continue-on-error would have given.
+ */
+function endOnceStopped(ctx: StepRunContext, limit: StepLimit): StepLimit['end'] {
+  const jobTimedOutMeanwhile = limit.endsAt < ctx.jobDeadline && ctx.clock.now() >= ctx.jobDeadline;
+  return jobTimedOutMeanwhile ? 'job-timeout' : limit.end;
+}
+
+/**
+ * Stop a step that was cut short: as GitHub's runner does after a timeout, but with the shorter kill
+ * of its process group when the whole run stops or the grace is over, even when either comes while
+ * the runner's sequence is under way.
+ */
+async function stopCutShort(
+  ctx: StepRunContext,
+  files: StepFiles,
+  end: StepEnd,
+): Promise<Deadlined<void>> {
+  if (end === 'grace-over') {
+    return killStepGroup(guestCall(ctx), files);
+  }
+  const stopped = await withDeadline(
+    ctx.clock,
+    graceEnd(ctx) - ctx.clock.now(),
+    (signal) => stopStep(guestCall(ctx), files, signal),
+    { parent: ctx.interrupt, waitForWork: true },
+  );
+  return stopped.ok ? stopped.value : stopped;
 }
 
 async function runOneStep(
   ctx: StepRunContext,
   step: RunStep,
   carried: CarriedState,
-  remainingMs: number,
 ): Promise<StepRun> {
-  const { jobLimited, limitMs } = stepLimit(step, remainingMs);
   const files = stepFiles(step.index);
   const env = stepEnvironment({
     fromGithubEnv: carried.fromGithubEnv,
@@ -405,9 +483,10 @@ async function runOneStep(
   await launch(ctx, step, buildStepLauncher({ env, extraPath: carried.extraPath, files, step }));
 
   const stopWaiting = AbortSignal.any([ctx.interrupt, ctx.vmLost]);
+  const limit = stepLimit(ctx, step);
   const watched = await withDeadline(
     ctx.clock,
-    limitMs,
+    limit.limitMs,
     (signal) => waitForExit(ctx, files, signal),
     {
       parent: stopWaiting,
@@ -428,16 +507,23 @@ async function runOneStep(
     return { carried, end: 'vm-lost', result: { ...base, error, outcome: 'failure' } };
   }
   if (waited.kind === 'cut-short') {
-    const killed = await stopStep(guestCall(ctx), files, ctx.interrupt);
+    const killed = await stopCutShort(ctx, files, timedOut ? limit.end : 'interrupted');
     if (!killed.ok) {
       ctx.warn(`could not kill step ${step.index} in ${ctx.vm}: ${killed.why}`);
     }
-    // Stopping a step takes up to ten seconds, and the job deadline can pass meanwhile. GitHub
-    // cancels the job then, whatever the step's own timeout or continue-on-error would have given.
-    const end = cutShortBy(timedOut, jobLimited || ctx.clock.now() >= ctx.jobDeadline);
+    const end = timedOut ? endOnceStopped(ctx, limit) : 'interrupted';
     if (end === 'interrupted') {
       const logFile = await copyLog(ctx, step, files);
       return { carried, end, result: { ...base, logFile, outcome: 'failure' } };
+    }
+    if (end === 'grace-over') {
+      const logFile = await copyLog(ctx, step, files, GRACE_OVER_NOTE);
+      // As for any timed-out step, an interrupt while it is being stopped ends the run without a verdict.
+      return {
+        carried,
+        end: ctx.interrupt.aborted ? 'interrupted' : end,
+        result: { ...base, logFile, outcome: 'timeout' },
+      };
     }
     // GitHub's runner processes a timed-out step's command files too, so a later step (after
     // continue-on-error, or under `always`) sees them. The step stays a timeout whatever they hold.
@@ -517,24 +603,6 @@ function installToolsStep(tools: readonly string[]): RunStep | undefined {
   };
 }
 
-/** How a step that ended early ends the run. */
-function stopFor(
-  ctx: StepRunContext,
-  end: Exclude<StepEnd, 'exited' | 'step-timeout'>,
-  result: StepResult,
-): Required<PlanOutcome> {
-  if (end === 'interrupted') {
-    return { detail: describeInterrupt(result), reason: 'interrupted' };
-  }
-  if (end === 'job-timeout') {
-    return {
-      detail: describeJobTimeout(ctx.request.plan.timeoutMinutes, result),
-      reason: 'timeout',
-    };
-  }
-  return { detail: describeVmLoss(result, result.error), reason: 'infrastructure' };
-}
-
 function hostContext(ctx: StepRunContext): HostStepContext {
   return {
     clock: ctx.clock,
@@ -551,12 +619,46 @@ type Walk = {
   carried: CarriedState;
   failed: boolean;
   firstFailure: string | undefined;
+  /** The job timeout has passed: only `always` steps still run, and none can change this outcome. */
+  jobTimeout: Required<PlanOutcome> | undefined;
+  /** No further step runs, whatever its condition. */
   stop: Required<PlanOutcome> | undefined;
   /** The tool environment's computation has been tried. */
   toolEnvironmentTried: boolean;
   /** The plan's checkout step ran and succeeded. */
   checkedOut: boolean;
 };
+
+/** Note that the job timed out, during `step` when one was running; the first note stands. */
+function noteJobTimeout(
+  ctx: StepRunContext,
+  walk: Walk,
+  step?: Pick<PlanStep, 'index' | 'name'>,
+): Required<PlanOutcome> {
+  walk.jobTimeout ??= {
+    detail: describeJobTimeout(ctx.request.plan.timeoutMinutes, step),
+    reason: 'timeout',
+  };
+  return walk.jobTimeout;
+}
+
+/** Note how a step that ended early ends the run or, at the job timeout, all but its `always` steps. */
+function endEarly(
+  ctx: StepRunContext,
+  walk: Walk,
+  end: Exclude<StepEnd, 'exited' | 'step-timeout'>,
+  result: StepResult,
+): void {
+  if (end === 'job-timeout') {
+    noteJobTimeout(ctx, walk, result);
+  } else if (end === 'grace-over') {
+    walk.stop = noteJobTimeout(ctx, walk, result);
+  } else if (end === 'interrupted') {
+    walk.stop = { detail: describeInterrupt(result), reason: 'interrupted' };
+  } else {
+    walk.stop = { detail: describeVmLoss(result, result.error), reason: 'infrastructure' };
+  }
+}
 
 /** The step list: the tool install first, and for `tools: mise` the config install after the checkout. */
 function stepsOf(
@@ -592,7 +694,7 @@ async function computeToolEnvironment(
 ): Promise<void> {
   walk.toolEnvironmentTried = true;
   const remainingMs = ctx.jobDeadline - ctx.clock.now();
-  if (walk.stop || walk.failed || remainingMs <= 0) {
+  if (walk.stop || walk.jobTimeout || walk.failed || remainingMs <= 0) {
     return;
   }
   const run = await runToolEnvironment(hostContext(ctx), ctx.request, ctx.pins, remainingMs);
@@ -605,13 +707,13 @@ async function computeToolEnvironment(
     walk.failed = true;
     walk.firstFailure ??= describeFailure(run.result);
   } else {
-    walk.stop = stopFor(ctx, run.end, run.result);
+    endEarly(ctx, walk, run.end, run.result);
   }
 }
 
 /**
  * Fold a step's end into the walk. `continue-on-error` lets a failure or a step timeout pass,
- * except a failure that is Hugi's own (ADR-0007); any other end stops the run.
+ * except a failure that is Hugi's own (ADR-0007); any other end is `endEarly`'s.
  */
 function foldStep(
   ctx: StepRunContext,
@@ -634,7 +736,7 @@ function foldStep(
       : run.result,
   );
   if (!ranToEnd) {
-    walk.stop = stopFor(ctx, run.end, run.result);
+    endEarly(ctx, walk, run.end, run.result);
   } else if (failedStep && !tolerated) {
     walk.failed = true;
     walk.firstFailure ??= describeFailure(run.result);
@@ -652,10 +754,9 @@ async function runMiseAction(
   action: MiseActionResolution,
   walk: Walk,
   results: StepResult[],
-  remainingMs: number,
 ): Promise<void> {
   const { carried } = walk;
-  const { jobLimited, limitMs } = stepLimit(step, remainingMs);
+  const limit = stepLimit(ctx, step);
   const { MISE_IGNORED_CONFIG_PATHS: _ignored, ...runner } = runnerEnvironment(ctx, carried);
   const env = stepEnvironment({
     fromGithubEnv: carried.fromGithubEnv,
@@ -677,7 +778,7 @@ async function runMiseAction(
         ? {}
         : { toolPath: carried.toolEnvironment.PATH }),
     },
-    limitMs,
+    limit.limitMs,
   );
   walk.carried = {
     ...carried,
@@ -685,7 +786,7 @@ async function runMiseAction(
     extraPath: prependPaths(carried.extraPath, parsePathFile(run.writes.path.join('\n'))),
     fromGithubEnv: { ...carried.fromGithubEnv, ...run.writes.env },
   };
-  const end: StepEnd = run.end === 'job-timeout' && !jobLimited ? 'step-timeout' : run.end;
+  const end = run.end === 'job-timeout' ? endOnceStopped(ctx, limit) : run.end;
   foldStep(ctx, walk, results, { end, result: run.result }, step.continueOnError && !run.hugisOwn);
 }
 
@@ -695,7 +796,6 @@ async function runMiseConfig(
   step: MiseConfigStep,
   walk: Walk,
   results: StepResult[],
-  remainingMs: number,
 ): Promise<void> {
   const first = walk.carried.toolEnvironment;
   if (first === undefined) {
@@ -708,11 +808,11 @@ async function runMiseConfig(
     ctx.request,
     ctx.pins,
     first,
-    remainingMs,
+    ctx.jobDeadline - ctx.clock.now(),
   );
   results.push(run.result);
   if (run.end !== 'exited') {
-    walk.stop = stopFor(ctx, run.end, run.result);
+    endEarly(ctx, walk, run.end, run.result);
   } else if (run.result.outcome === 'success' && run.value) {
     walk.carried = { ...walk.carried, toolEnvironment: run.value };
   } else {
@@ -721,11 +821,95 @@ async function runMiseConfig(
   }
 }
 
+/** Run one step whose turn it is, and fold what became of it into the walk. */
+async function performStep(
+  ctx: StepRunContext,
+  step: PlanStep | MiseConfigStep,
+  miseAction: MiseActionResolution | undefined,
+  walk: Walk,
+  results: StepResult[],
+): Promise<void> {
+  if (step.kind === 'mise-config') {
+    return runMiseConfig(ctx, step, walk, results);
+  }
+  if (step.kind === 'action' && miseAction !== undefined) {
+    return runMiseAction(ctx, step, miseAction, walk, results);
+  }
+  if (step.kind === 'action') {
+    const limit = stepLimit(ctx, { when: step.when });
+    const checkout = await runCheckoutStep(ctx, step, limit.limitMs);
+    const end = checkout.end === 'job-timeout' ? limit.end : checkout.end;
+    walk.checkedOut = end === 'exited';
+    foldStep(ctx, walk, results, { end, result: checkout.result }, false);
+    return;
+  }
+  const run = await runOneStep(ctx, step, walk.carried);
+  walk.carried = run.carried;
+  foldStep(ctx, walk, results, run, step.continueOnError);
+}
+
+/**
+ * `performStep`, plus what the job timeout asks of an `always` step: one that ran past it makes the
+ * run a timeout, and one that could not be run after it is recorded, since that fault can no longer
+ * take the run's verdict away.
+ */
+async function performWithinJob(
+  ctx: StepRunContext,
+  step: PlanStep | MiseConfigStep,
+  miseAction: MiseActionResolution | undefined,
+  walk: Walk,
+  results: StepResult[],
+): Promise<void> {
+  const began = ctx.clock.now();
+  try {
+    await performStep(ctx, step, miseAction, walk, results);
+  } catch (error) {
+    // A fault that began before the job timeout and ended after it is still a fault after it.
+    if (step.when === 'always' && ctx.clock.now() >= ctx.jobDeadline) {
+      noteJobTimeout(ctx, walk, step);
+    }
+    if (walk.jobTimeout === undefined || ctx.interrupt.aborted) {
+      throw error;
+    }
+    const seconds = (ctx.clock.now() - began) / 1000;
+    const result: StepResult = {
+      error: messageOf(error),
+      index: step.index,
+      name: step.name,
+      outcome: 'failure',
+      seconds,
+    };
+    foldStep(ctx, walk, results, { end: 'infrastructure', result }, false);
+    return;
+  }
+  const ranMs = (results.at(-1)?.seconds ?? 0) * 1000;
+  if (step.when === 'always' && began + ranMs >= ctx.jobDeadline) {
+    noteJobTimeout(ctx, walk, step);
+  }
+}
+
+/** How the run ended. The job timeout's verdict outlives a fault after it, but not an interrupt. */
+function outcomeOf(ctx: StepRunContext, walk: Walk): PlanOutcome {
+  if (walk.jobTimeout && walk.stop?.reason !== 'interrupted') {
+    if (walk.stop?.reason === 'infrastructure') {
+      ctx.warn(`after the job timeout, no further step could run: ${walk.stop.detail}`);
+    }
+    return walk.jobTimeout;
+  }
+  if (walk.stop) {
+    return walk.stop;
+  }
+  if (walk.failed) {
+    return { detail: walk.firstFailure, reason: 'step-failed' };
+  }
+  return { reason: 'passed' };
+}
+
 /**
  * Execute the request's tool install and every step of its plan, appending
  * each step's result to `results` as it finishes, so a caller keeps them even
- * when this throws. Steps never run after the job timeout, an interrupt, or
- * the loss of the VM.
+ * when this throws. No step runs after an interrupt or the loss of the VM, and
+ * only `always` steps run after the job timeout, until `graceEnd`.
  */
 export async function runSteps(ctx: StepRunContext, results: StepResult[]): Promise<PlanOutcome> {
   const walk: Walk = {
@@ -733,24 +917,26 @@ export async function runSteps(ctx: StepRunContext, results: StepResult[]): Prom
     checkedOut: false,
     failed: false,
     firstFailure: undefined,
+    jobTimeout: undefined,
     stop: undefined,
     toolEnvironmentTried: false,
   };
   const checkoutIndex = checkoutStepIndex(ctx.request.plan);
   const install = installToolsStep(ctx.request.tools);
   const miseActions = new Map(ctx.request.miseActions?.map((action) => [action.index, action]));
+  const conditionHolds = (when: StepWhen): boolean =>
+    shouldRun(when, walk.failed, walk.jobTimeout !== undefined);
 
   for (const step of stepsOf(ctx.request, install)) {
     if (!walk.toolEnvironmentTried && step !== install) {
       // oxlint-disable-next-line no-await-in-loop -- sequential by design
       await computeToolEnvironment(ctx, walk, results);
     }
-    const remainingMs = ctx.jobDeadline - ctx.clock.now();
     const miseAction = step.kind === 'action' ? miseActions.get(step.index) : undefined;
     const performed =
       step.kind !== 'action' || step.index === checkoutIndex || miseAction !== undefined;
     const wanted = step.kind === 'mise-config' ? walk.checkedOut : true;
-    if (walk.stop || !performed || !wanted || !shouldRun(step.when, walk.failed)) {
+    if (walk.stop || !performed || !wanted || !conditionHolds(step.when)) {
       results.push(skipped(step));
       continue;
     }
@@ -759,45 +945,23 @@ export async function runSteps(ctx: StepRunContext, results: StepResult[]): Prom
       results.push(skipped(step));
       continue;
     }
-    if (remainingMs <= 0) {
-      walk.stop = {
-        detail: describeJobTimeout(ctx.request.plan.timeoutMinutes),
-        reason: 'timeout',
-      };
+    const now = ctx.clock.now();
+    if (now >= ctx.jobDeadline) {
+      // No step was running, so the deadline passed while Hugi finished the last one that ran:
+      // while it read that step's command files or copied its log. Naming that step keeps a
+      // later `always` step's failure from explaining the run.
+      noteJobTimeout(
+        ctx,
+        walk,
+        results.findLast((result) => result.outcome !== 'skipped'),
+      );
+    }
+    if (now >= graceEnd(ctx) || !conditionHolds(step.when)) {
       results.push(skipped(step));
       continue;
     }
-    if (step.kind === 'mise-config') {
-      // oxlint-disable-next-line no-await-in-loop -- sequential by design
-      await runMiseConfig(ctx, step, walk, results, remainingMs);
-      continue;
-    }
-    if (step.kind === 'action' && miseAction !== undefined) {
-      // oxlint-disable-next-line no-await-in-loop -- sequential by design
-      await runMiseAction(ctx, step, miseAction, walk, results, remainingMs);
-      continue;
-    }
-    if (step.kind === 'action') {
-      // oxlint-disable-next-line no-await-in-loop -- sequential by design
-      const checkout = await runCheckoutStep(ctx, step, remainingMs);
-      results.push(checkout.result);
-      walk.checkedOut = checkout.end === 'exited';
-      if (checkout.end !== 'exited') {
-        walk.stop = stopFor(ctx, checkout.end, checkout.result);
-      }
-      continue;
-    }
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
-    const run = await runOneStep(ctx, step, walk.carried, remainingMs);
-    walk.carried = run.carried;
-    foldStep(ctx, walk, results, run, step.continueOnError);
+    await performWithinJob(ctx, step, miseAction, walk, results);
   }
-
-  if (walk.stop) {
-    return walk.stop;
-  }
-  if (walk.failed) {
-    return { detail: walk.firstFailure, reason: 'step-failed' };
-  }
-  return { reason: 'passed' };
+  return outcomeOf(ctx, walk);
 }

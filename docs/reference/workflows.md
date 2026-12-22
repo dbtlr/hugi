@@ -80,19 +80,35 @@ including what a trap in the shell wrote.
 
 An interrupt of `hugi run` or a stop of the service uses a shorter sequence.
 Hugi sends SIGTERM to the process group, then SIGKILL after 5 seconds.
-It does not apply the step's command files.
+It does not apply the step's command files. It skips every remaining step,
+including steps with `always()`.
+
+### After the job timeout
+
+The run fails with reason `timeout`, whatever the later steps do. As on
+GitHub, steps with `always()` still run, in order, for at most 5 minutes
+after the job timeout. This also applies when the job timeout passes while
+Hugi stops a step that reached its own timeout.
+
+- An `always()` step that is running at the job timeout continues.
+- An `always()` `run` or `jdx/mise-action` step keeps its own `timeout-minutes`. After that timeout stops it, the next `always()` step runs.
+- Hugi skips remaining steps with no condition, `success()`, or `failure()`. It also skips a condition that is false for a canceled job, such as `!cancelled()`.
+- When the 5 minutes end, Hugi stops the running step with the shorter sequence and records it as timed out. It skips every later step.
+
+A job timeout during the source fetch runs no step and gives no verdict.
 
 ## Differences from GitHub
 
 GitHub compares path entries using the current culture. It can treat two
 paths as equal when they differ by a soft hyphen. Hugi keeps both.
 
-After a job timeout, GitHub still runs steps with `always()`. Hugi skips
-all remaining steps. Both fail the run.
-
 When a step's other processes still hold its output open after the shell
 exits, GitHub waits up to 5 seconds before it reads the command files. Hugi
 reads them at once, so a later write counts on GitHub alone.
+
+Hugi ignores `timeout-minutes` on an `actions/checkout` step. Only the job
+timeout limits it, or the 5 minutes after the job timeout for an `always()`
+checkout.
 
 GitHub stops a timed-out `jdx/mise-action` step with the same signals as a
 `run` step, so a tool install it started can run on. Hugi ends the step's

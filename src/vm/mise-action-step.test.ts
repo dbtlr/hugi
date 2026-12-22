@@ -158,7 +158,7 @@ function harness(miseAction: FakeMiseAction = {}, guest: Partial<FakeGuest> = {}
     tart.events.filter((event) => event.startsWith('mise action ')).map((event) => event.slice(12));
   // Read with its lines unquoted, so a test can match them as `guestScript` was given them.
   const script = (phase: MiseActionPhase) => readableGuestScript(tart.miseActionScript(2, phase));
-  return { phases, run, script, tart };
+  return { clock, phases, run, script, tart };
 }
 
 const probe = (overrides: Partial<typeof FAKE_MISE_PROBE>) =>
@@ -178,6 +178,24 @@ const listed = (role: string, dir: string, executables: string[]) => ({
 });
 const outcomes = (result: { steps: readonly { name: string; outcome: string }[] }) =>
   result.steps.map((step) => [step.name, step.outcome]);
+
+/** Run the mise step with a hung install past a one-minute job timeout; resolves to its seconds. */
+const jobTimingOut = async (when: ActionStep['when']) => {
+  const h = harness({ hangs: 'install' });
+  const request = requestOf({
+    later: [runStep(3), runStep(4, { when: 'always' })],
+    step: { timeoutMinutes: 3, when },
+  });
+  const result = await h.run({ ...request, plan: { ...request.plan, timeoutMinutes: 1 } });
+  expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
+  expect(outcomes(result).slice(2)).toEqual([
+    ['Set up mise', 'timeout'],
+    ['Step 3', 'skipped'],
+    ['Step 4', 'success'],
+  ]);
+  expect(h.tart.launcherFor(4)).toContain("'MISE_YES=1'");
+  return result.steps[2]!.seconds;
+};
 
 const ALL_PHASES: MiseActionPhase[] = [
   'probe',
@@ -648,6 +666,39 @@ describe('a jdx/mise-action step (ADR-0007)', () => {
       requestOf({ step: { continueOnError: true, timeoutMinutes: 1 } }),
     );
     expect(passed.reason).toBe('passed');
+  });
+
+  test('a job timeout that passes while its own timeout is stopping it still fails the run', async () => {
+    const h = harness({ hangs: 'install' });
+    const exec = h.tart.exec.bind(h.tart);
+    h.tart.exec = async (vm, argv, options) => {
+      const answer = await exec(vm, argv, options);
+      if (options?.signal?.aborted && options.stdin?.startsWith('# hugi-mise-action 2 install\n')) {
+        // The guest command takes until after the job's 75 s to end.
+        await h.clock.sleep(20_000);
+      }
+      return answer;
+    };
+    const request = requestOf({
+      later: [runStep(3), runStep(4, { when: 'always' })],
+      step: { continueOnError: true, timeoutMinutes: 1 },
+    });
+    const result = await h.run({ ...request, plan: { ...request.plan, timeoutMinutes: 1.25 } });
+    expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
+    // Named here, not at the next always step's start: the step's own end is the job timeout.
+    expect(result.detail).toContain('during step 2');
+    expect(result.steps[2]).not.toHaveProperty('continuedOnError');
+    expect(outcomes(result).slice(2)).toEqual([
+      ['Set up mise', 'timeout'],
+      ['Step 3', 'skipped'],
+      ['Step 4', 'success'],
+    ]);
+  });
+
+  test('the job timeout stops it, or lets it run on under always(), and later always steps get what it wrote', async () => {
+    expect(await jobTimingOut('success')).toBeLessThanOrEqual(60);
+    // Its own timeout ends it, within the 5 minutes always() steps get.
+    expect(await jobTimingOut('always')).toBe(180);
   });
 
   test.each<MiseActionPhase>([

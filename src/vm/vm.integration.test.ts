@@ -448,20 +448,54 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
   );
 
   test(
-    'the job timeout ends a long step, skips the rest, and leaves no VM',
+    'the job timeout ends a long step, runs only the always step after it, and leaves no VM',
     async () => {
       await waitForFreeSlot();
       const req = request(
         'job-timeout',
-        [step(1, 'echo working\nsleep 6004'), step(2, 'echo never', { when: 'always' })],
+        [
+          step(1, 'echo working\nsleep 6004'),
+          step(2, 'echo never'),
+          step(3, 'echo cleaned up', { when: 'always' }),
+        ],
         {},
         0.75,
       );
       const deps = realDeps();
       const result = await runInVm(req, deps);
       expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
-      expect(result.steps.map((s) => s.outcome)).toEqual(['timeout', 'skipped']);
+      expect(result.steps.map((s) => s.outcome)).toEqual(['timeout', 'skipped', 'success']);
       expect(logOf(req, '01-step-1.log')).toContain('working');
+      expect(logOf(req, '03-step-3.log')).toBe('cleaned up\n');
+      expect(await vmRemains(deps.vm)).toBe(false);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "an always step after the job timeout reads what the timed-out step's trap wrote to GITHUB_ENV",
+    async () => {
+      await waitForFreeSlot();
+      const req = request(
+        'job-timeout-trap',
+        [
+          step(
+            1,
+            'trap \'echo "FROM_TRAP=written" >> "$GITHUB_ENV"; exit 1\' INT\necho waiting\nsleep 6011 &\nwait',
+          ),
+          step(2, 'echo "trap=$FROM_TRAP"; exit 3', { when: 'always' }),
+          step(3, 'echo "still trap=$FROM_TRAP"', { when: 'always' }),
+        ],
+        {},
+        0.75,
+      );
+      const deps = realDeps();
+      const result = await runInVm(req, deps);
+      expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
+      expect(result.steps.map((s) => s.outcome)).toEqual(['timeout', 'failure', 'success']);
+      expect(logOf(req, '01-step-1.log')).toBe('waiting\n');
+      expect(logOf(req, '02-step-2.log')).toBe('trap=written\n');
+      expect(logOf(req, '03-step-3.log')).toBe('still trap=written\n');
       expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,

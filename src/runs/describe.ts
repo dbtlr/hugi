@@ -1,6 +1,6 @@
 /** What a run's record says about its status: the step that explains it and the lane status it stands for. */
 import type { LaneStatus } from '../github/statuses';
-import { failureCause, namesStep } from '../vm/failure-detail';
+import { failureCause, jobTimeoutDuring, namesStep } from '../vm/failure-detail';
 import type { FinishedRecord, RecordedStep, RunRecord } from './record';
 
 /**
@@ -10,17 +10,32 @@ import type { FinishedRecord, RecordedStep, RunRecord } from './record';
  * (`namesStep`): Hugi was interrupted while the step finished, or could not read its command files.
  * Only the last step that ran is a candidate, since every step after a stop is recorded as skipped,
  * so a step name that mimics another step's suffix in the detail cannot point at that step.
+ *
+ * A job timeout sets the verdict too, and `always` steps can fail after it. So when the detail says
+ * the job timed out during a step, only the steps up to that one are candidates, and that step
+ * explains the run when none of them failed: an `always` step runs on past the job timeout.
  */
 export function explainingStep(record: FinishedRecord): RecordedStep | undefined {
-  const failed = record.steps.find(
+  const { detail } = record;
+  const timedOutAt = record.steps.findIndex(
+    (step) =>
+      step.outcome !== 'skipped' &&
+      detail !== undefined &&
+      jobTimeoutDuring(detail, step) !== undefined,
+  );
+  const candidates = timedOutAt === -1 ? record.steps : record.steps.slice(0, timedOutAt + 1);
+  const failed = candidates.find(
     (step) =>
       (step.outcome === 'failure' || step.outcome === 'timeout') && step.continuedOnError !== true,
   );
-  if (failed !== undefined || record.detail === undefined) {
+  if (failed !== undefined || detail === undefined) {
     return failed;
   }
+  if (timedOutAt !== -1) {
+    return record.steps[timedOutAt];
+  }
   const last = record.steps.findLast((step) => step.outcome !== 'skipped');
-  return last !== undefined && namesStep(record.detail, last) ? last : undefined;
+  return last !== undefined && namesStep(detail, last) ? last : undefined;
 }
 
 /**

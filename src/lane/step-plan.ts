@@ -78,9 +78,11 @@ export type RunnerPaths = {
 /**
  * When a step runs, from the run-time half of its `if:`.
  * `success` (the default) runs only while no earlier step has failed,
- * `always` runs regardless, `failure` runs only after an earlier step failed.
+ * `failure` runs only after an earlier step failed, and `not-cancelled` runs
+ * whatever earlier steps did. None of these runs once the job timeout has
+ * cancelled the job; `always` runs even then.
  */
-export type StepWhen = 'success' | 'always' | 'failure';
+export type StepWhen = 'success' | 'failure' | 'not-cancelled' | 'always';
 
 type StepBase = {
   /** 1-based position in the job's `steps:` list, kept for log names. */

@@ -6,7 +6,10 @@
  *
  * The job's `timeout-minutes` starts once the VM answers and covers the
  * source fetch and every step, as on GitHub; a fetch still running at the
- * deadline is `infrastructure`, since it lies outside the lane's steps. After
+ * deadline is `infrastructure`, since it lies outside the lane's steps, and no
+ * step runs. A deadline that passes during the steps leaves `always` steps a
+ * few more minutes (`./step-executor`), so teardown can start that much later;
+ * its own budget starts when it does. After
  * boot the runner watches the `tart run` process, and a VM that exits ends the
  * run as `infrastructure`. Every housekeeping call (status polls, log copies,
  * kills, `tart stop`) has a short deadline of its own, and every tart process

@@ -280,6 +280,7 @@ test('read-time conditions drop steps while status conditions reduce to StepWhen
     "failure() && github.event_name == 'pull_request'",
     "!startsWith(github.ref, 'refs/tags/') && runner.arch != 'X64'",
     "always() && runner.os == 'Linux'",
+    'success() || failure()',
   ];
   const text = workflow({
     steps: conditions.map((condition, index) => ({
@@ -299,11 +300,12 @@ test('read-time conditions drop steps while status conditions reduce to StepWhen
     [2, 'success'],
     [3, 'always'],
     [4, 'failure'],
-    [5, 'always'],
+    [5, 'not-cancelled'],
     [7, 'success'],
     [8, 'success'],
     [9, 'always'],
     [11, 'success'],
+    [13, 'not-cancelled'],
   ]);
 });
 

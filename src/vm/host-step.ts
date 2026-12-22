@@ -1,7 +1,8 @@
 /**
  * A step the runner drives from the host as a series of guest scripts, instead of launching one
  * detached script: the checkout, the tool environment, and the install from the repository's mise
- * config. The step is bounded by the job deadline, ends early when the VM is lost or Hugi is
+ * config. The step is bounded by the limit its caller passes (the job deadline, or for an `always`
+ * step up to five minutes after it), ends early when the VM is lost or Hugi is
  * interrupted, and writes its output to a log file of its own.
  */
 import { withDeadline } from './deadline';
