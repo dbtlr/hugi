@@ -1,7 +1,9 @@
 /**
- * Keeping a `hugi run` in the run store: a `running` record written when the run's directory is
- * created, the `finished` record written when the run ends, then retention. None of them can
- * change the run's verdict, so a failure of any is a warning.
+ * Keeping a run in the run store, for `hugi run` and the service alike: a `running` record written
+ * when the run's directory is created, the `finished` record written when the run ends, then
+ * retention. A `running` record that cannot be written stops the run before it starts. The
+ * `finished` record and retention cannot change the run's verdict, so a failure of either is a
+ * warning.
  */
 import { access } from 'node:fs/promises';
 import { basename } from 'node:path';
@@ -11,10 +13,10 @@ import { DEFAULTS } from '../config/schema';
 import type { HugiConfig } from '../config/schema';
 import { errnoCode } from '../errno';
 import { messageOf } from '../errors';
-import { logNameOf, recordedLane, writeRunRecord } from '../runs/record';
-import type { FinishedRecord, RunRecord, RunningRecord } from '../runs/record';
-import { applyRetention } from '../runs/retention';
 import { repositoryLabel } from '../source/repository-spec';
+import { logNameOf, recordedLane, writeRunRecord } from './record';
+import type { FinishedRecord, RunRecord, RunningRecord } from './record';
+import { applyRetention } from './retention';
 import type { LaneReport, RunLaneRequest, RunStart } from './run-lane';
 
 type Identity = Pick<

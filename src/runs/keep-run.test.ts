@@ -17,13 +17,13 @@ import { mockProcess } from '@loomcli/testing';
 
 import { createApp } from '../app';
 import { describeStatus } from '../github/statuses';
-import { laneStatusOf } from '../runs/describe';
-import { readRunRecord, writeRunRecord } from '../runs/record';
-import { sampleRecord } from '../runs/testing';
 import type { HostSource } from '../source/host-source';
 import type { RunRequest, RunResult } from '../vm';
+import { laneStatusOf } from './describe';
+import { buildRunningRecord, buildRunRecord, recordRunStart, storeRun } from './keep-run';
+import { readRunRecord, writeRunRecord } from './record';
 import type { RunLaneRequest } from './run-lane';
-import { buildRunningRecord, buildRunRecord, recordRunStart, storeRun } from './run-record';
+import { sampleRecord } from './testing';
 
 const SHA = 'b'.repeat(40);
 const WORKFLOW = `

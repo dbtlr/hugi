@@ -14,16 +14,10 @@ import type { ConfigCommandOverrides } from './commands/config';
 import { logsCommand } from './commands/logs';
 import { runCommand } from './commands/run';
 import type { RunCommandOverrides } from './commands/run';
-import { serveCommand } from './commands/serve';
-import { requireHostTools, serviceEnvironment, spawnWithTools } from './service/host-tools';
-import { serveLockHolder } from './service/lock';
+import { serveCommand, statusProbeDeps } from './commands/serve';
+import { serviceEnvironment } from './service/host-tools';
 import { createProbe } from './service/probe';
-import type { ProbeDeps } from './service/probe';
-import { readServiceState } from './service/state';
-import { resolveServeLockPath, resolveServiceStateDir } from './source/locations';
 import { VERSION } from './version';
-import { createTartCli } from './vm/tart-cli';
-import { listVmStore, resolveVmStoreDir } from './vm/vm-store';
 
 /** What the bare `hugi` prints; `--version` replaces it with the version. */
 const USAGE = 'Run "hugi --help" to see the usage.';
@@ -56,29 +50,6 @@ export const SERVICE_OUTPUT = 'Library/Logs/hugi/serve.log';
  * whole budget, and a VM a kill leaves under launchd is deleted at the next start.
  */
 export const SERVICE_STOP_TIMEOUT_MS = 60_000;
-
-/** The host facts `hugi service status` reads its rows with. */
-export type StatusHost = Pick<Host, 'env' | 'home' | 'platform' | 'spawn'>;
-
-/**
- * Where the rows `hugi service status` adds come from: the state `hugi serve` writes, the lock,
- * and tart, found on the `PATH` of the shell running `status`. The VMs are those tart lists plus
- * the directories of tart's VM store it does not, such as a VM a cut-short delete left half
- * removed, as the startup sweep finds them.
- */
-export function statusProbeDeps(host: StatusHost): ProbeDeps {
-  return {
-    listVms: async () => {
-      const tools = requireHostTools(host.env, ['tart']);
-      const listed = await createTartCli(spawnWithTools(host.spawn, tools, host.env)).list();
-      const stored = await listVmStore(resolveVmStoreDir(host.env, host.home));
-      return [...listed, ...stored.filter((name) => !listed.includes(name))];
-    },
-    lockHolder: () => serveLockHolder(resolveServeLockPath(host.home), host.platform),
-    now: () => new Date(),
-    readState: () => readServiceState(resolveServiceStateDir(host.env, host.home)),
-  };
-}
 
 const statusRows = (context: ProbeContext) => createProbe(statusProbeDeps(context.host))(context);
 

@@ -22,7 +22,7 @@ import type {
 } from '../toolchain/resolver';
 import { checkoutStepIndex, GUEST_RUNNER_PATHS } from '../vm';
 import type { RunReason, RunRequest, RunResult, StepResult } from '../vm';
-import { RunUsageError } from './run-args';
+import { LaneNotSelectableError } from './errors';
 
 /** A push run of a commit, named by its sha, branch, or tag. */
 type PushTarget = {
@@ -129,13 +129,13 @@ export function exitCodeForVerdict(verdict: LaneReport['verdict']): 0 | 1 | 3 {
   return verdict === 'fail' ? 1 : 3;
 }
 
-/** A name that is both a branch and a tag is the caller's to settle, so it is a usage error. */
+/** A name that is both a branch and a tag is the caller's to settle, so it selects no lane. */
 async function refusingAmbiguity<Value>(pending: Promise<Value>): Promise<Value> {
   try {
     return await pending;
   } catch (error) {
     if (error instanceof AmbiguousRefError) {
-      throw new RunUsageError(
+      throw new LaneNotSelectableError(
         `"${error.refName}" is both a branch and a tag. Pass its sha with --ref-type and --ref-name.`,
       );
     }
@@ -147,7 +147,7 @@ function resolvePushEvent(request: PushRunRequest, source: HostSource): EventCon
   const named = source.refKind;
   const refName = request.refName ?? (named === undefined ? undefined : request.commit);
   if (refName === undefined) {
-    throw new RunUsageError(
+    throw new LaneNotSelectableError(
       `"${request.commit}" is not a branch or tag, so --ref-name is required.`,
     );
   }
@@ -192,22 +192,22 @@ async function readPlan(
   try {
     return readLane(text, { ...request.lane, matrix: request.matrix }, event, GUEST_RUNNER_PATHS);
   } catch (error) {
-    throw selectionAsUsage(error);
+    throw asNotSelectable(error);
   }
 }
 
 /**
  * A selection that picks no runnable lane is the caller's to fix, not a verdict on the code: it
- * becomes a usage error. Any other error passes through unchanged.
+ * becomes a `LaneNotSelectableError`. Any other error passes through unchanged.
  */
-function selectionAsUsage(error: unknown): unknown {
+function asNotSelectable(error: unknown): unknown {
   if (error instanceof JobSkippedError) {
-    return new RunUsageError(
+    return new LaneNotSelectableError(
       `${error.message}: it is skipped for this event, as on GitHub, and Hugi gives no verdict.`,
     );
   }
   if (error instanceof LaneSelectionError) {
-    return new RunUsageError(error.message);
+    return new LaneNotSelectableError(error.message);
   }
   return error;
 }

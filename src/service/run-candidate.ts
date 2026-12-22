@@ -6,10 +6,6 @@
  */
 import { basename } from 'node:path';
 
-import { RunUsageError } from '../commands/run-args';
-import { runLane } from '../commands/run-lane';
-import type { LaneReport, RunLaneDeps, RunLaneRequest } from '../commands/run-lane';
-import { buildRunRecord, recordRunStart, storeRun } from '../commands/run-record';
 import type { DeclaredLane } from '../declaration/read';
 import { messageOf } from '../errors';
 import { GitHubReadError } from '../github/client';
@@ -20,6 +16,10 @@ import type { LaneRef } from '../lane/step-plan';
 import { pullRequestDeclarationAt } from '../queue/poll';
 import type { Candidate } from '../queue/types';
 import { laneStatusOf } from '../runs/describe';
+import { LaneNotSelectableError } from '../runs/errors';
+import { buildRunRecord, recordRunStart, storeRun } from '../runs/keep-run';
+import { runLane } from '../runs/run-lane';
+import type { LaneReport, RunLaneDeps, RunLaneRequest } from '../runs/run-lane';
 import { NoCurrentMergeError, SourceError } from '../source/host-source';
 import type { OpenedSource } from '../source/host-source';
 import { createRunDirectory } from '../source/locations';
@@ -177,7 +177,7 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
         warn: deps.warn,
       });
     } catch (error) {
-      if (error instanceof RunUsageError) {
+      if (error instanceof LaneNotSelectableError) {
         return { kind: 'dropped', reason: error.message, waits: true };
       }
       throw error;

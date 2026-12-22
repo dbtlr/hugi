@@ -9,6 +9,16 @@ import { helpCommand } from '@loomcli/plugins/help/extension';
 import { messageOf } from '../errors';
 import { createGitHubReader } from '../github/client';
 import type { Fetch } from '../github/pull-request';
+import { LaneNotSelectableError } from '../runs/errors';
+import { recordRunStart, storeRun } from '../runs/keep-run';
+import { exitCodeForVerdict, runLane } from '../runs/run-lane';
+import type {
+  LaneReport,
+  ReportStep,
+  ResolvedActionStep,
+  RunLaneDeps,
+  RunLaneRequest,
+} from '../runs/run-lane';
 import { openHostSource, openPullRequestSource } from '../source/host-source';
 import type { HostSourceOptions } from '../source/host-source';
 import {
@@ -28,15 +38,6 @@ import {
   parsePullRequestArgument,
   RunUsageError,
 } from './run-args';
-import { exitCodeForVerdict, runLane } from './run-lane';
-import type {
-  LaneReport,
-  ReportStep,
-  ResolvedActionStep,
-  RunLaneDeps,
-  RunLaneRequest,
-} from './run-lane';
-import { recordRunStart, storeRun } from './run-record';
 
 const DESCRIPTION =
   'Run one lane of a repository at a commit in a throwaway VM and report its verdict.';
@@ -240,7 +241,7 @@ export function runCommand(overrides: RunCommandOverrides = {}) {
           }),
         runStarted: (start) => recordRunStart({ request, start, startedAt }),
         warn: (message) => void out.warn(message),
-      });
+      }).catch(asUsageError);
       await storeRun({
         configPath: resolveConfigPath(undefined, host.env, host.home),
         report,
@@ -257,6 +258,14 @@ export function runCommand(overrides: RunCommandOverrides = {}) {
         );
       }
     });
+}
+
+/** A request that selects no runnable lane is, for `hugi run`, the caller's arguments to fix. */
+function asUsageError(error: unknown): never {
+  if (error instanceof LaneNotSelectableError) {
+    throw new RunUsageError(error.message);
+  }
+  throw error;
 }
 
 /**
