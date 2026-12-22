@@ -7,7 +7,8 @@ import type { Host } from '@loomcli/core';
 import { mockProcess } from '@loomcli/testing';
 
 import pkg from '../package.json' with { type: 'json' };
-import { createApp, SHUTDOWN_BUDGET_MS, statusProbeDeps } from './app';
+import { createApp, SHUTDOWN_BUDGET_MS } from './app';
+import { statusProbeDeps } from './commands/serve';
 import { acquireServeLock } from './service/lock';
 import { createProbe } from './service/probe';
 import { writeServiceState } from './service/state';

@@ -3,6 +3,8 @@
  * launchd user agent by `hugi service install` (docs/reference/coordinator.md). The start
  * sequence is `startService` and the loop `runCoordinator`; `serveDeps` binds them to the leaf
  * ports (the host's spawn and paths, fetch, the VM runner, the clocks), so a test can replace each.
+ * `statusProbeDeps` binds where `hugi service status` reads its rows: the service's state file,
+ * its lock, and tart's VMs.
  */
 import { Command } from '@loomcli/core';
 import type { Host, Log } from '@loomcli/core';
@@ -18,14 +20,15 @@ import type { Fetch, PullRequestFacts } from '../github/pull-request';
 import { createStatusReporter, withDetailsLinks } from '../github/statuses';
 import { pollRepositories } from '../queue/poll';
 import { requireHostTools, SERVICE_HOST_TOOLS, spawnWithTools } from '../service/host-tools';
-import { acquireServeLock } from '../service/lock';
+import { acquireServeLock, serveLockHolder } from '../service/lock';
 import { runCoordinator } from '../service/loop';
 import type { CoordinatorLog } from '../service/loop';
+import type { ProbeDeps } from '../service/probe';
 import { createRunCandidate } from '../service/run-candidate';
 import type { RunCandidateDeps } from '../service/run-candidate';
 import { startService } from '../service/start';
 import type { StartDeps } from '../service/start';
-import { writeServiceState } from '../service/state';
+import { readServiceState, writeServiceState } from '../service/state';
 import { SERVICE_GIT_DEADLINE_MS } from '../source/git';
 import { openHostSource, openPullRequestSource } from '../source/host-source';
 import type { HostSourceOptions } from '../source/host-source';
@@ -315,6 +318,29 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
         listVmStore: () => listVmStore(resolveVmStoreDir(setup.env, host.home)),
       }),
     writeState: (state) => writeServiceState(paths.stateDir, state),
+  };
+}
+
+/** The host facts `hugi service status` reads its rows with. */
+export type StatusHost = Pick<Host, 'env' | 'home' | 'platform' | 'spawn'>;
+
+/**
+ * Where the rows `hugi service status` adds come from: the state `hugi serve` writes, the lock,
+ * and tart, found on the `PATH` of the shell running `status`. The VMs are those tart lists plus
+ * the directories of tart's VM store it does not, such as a VM a cut-short delete left half
+ * removed, as the startup sweep finds them.
+ */
+export function statusProbeDeps(host: StatusHost): ProbeDeps {
+  return {
+    listVms: async () => {
+      const tools = requireHostTools(host.env, ['tart']);
+      const listed = await createTartCli(spawnWithTools(host.spawn, tools, host.env)).list();
+      const stored = await listVmStore(resolveVmStoreDir(host.env, host.home));
+      return [...listed, ...stored.filter((name) => !listed.includes(name))];
+    },
+    lockHolder: () => serveLockHolder(resolveServeLockPath(host.home), host.platform),
+    now: () => new Date(),
+    readState: () => readServiceState(resolveServiceStateDir(host.env, host.home)),
   };
 }
 

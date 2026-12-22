@@ -19,7 +19,7 @@ import {
   SourceError,
 } from '../source/host-source';
 import type { RunRequest, RunResult } from '../vm';
-import { RunUsageError } from './run-args';
+import { LaneNotSelectableError } from './errors';
 import { exitCodeForVerdict, runLane } from './run-lane';
 import type { PushRunRequest, RunLaneDeps, RunLaneRequest, RunStart } from './run-lane';
 
@@ -321,14 +321,14 @@ test('a lane the reader rejects is a fail verdict and boots no VM', async () => 
   expect(calls).toHaveLength(0);
 });
 
-/** The usage error `runLane` throws for `lane`, or undefined when it does not throw one. */
+/** The message of the `LaneNotSelectableError` `runLane` throws for `lane`; the test fails when it throws none. */
 async function selectionFailure(workflow: string, overrides: Partial<PushRunRequest>) {
   const { calls, deps } = harness({ '.github/workflows/ci.yml': workflow });
   const failure = await runLane({ ...request, ...overrides }, deps).catch(
     (error: unknown) => error,
   );
   expect(calls).toHaveLength(0);
-  expect(failure).toBeInstanceOf(RunUsageError);
+  expect(failure).toBeInstanceOf(LaneNotSelectableError);
   return messageOf(failure);
 }
 
@@ -357,11 +357,11 @@ test.each([
     { needs: { changes: { outputs: { code: 'true' } } } },
     /"changes" is not in the job's needs/,
   ],
-] as const)('%s is a usage error and boots no VM', async (_name, workflow, overrides, message) => {
+] as const)('%s selects no lane and boots no VM', async (_name, workflow, overrides, message) => {
   expect(await selectionFailure(workflow, overrides)).toMatch(message);
 });
 
-test('a job whose if: is false is a usage error saying it is skipped and has no verdict', async () => {
+test('a job whose if: is false selects no lane, saying it is skipped and has no verdict', async () => {
   const skipped = WORKFLOW.replace(
     'runs-on:',
     "if: github.event_name == 'pull_request'\n    runs-on:",
@@ -408,10 +408,10 @@ test('a tag commit argument infers the tag ref type unless one is given', async 
   expect(calls[0]!.event).toMatchObject({ refName: 'v1.0.0', refType: 'tag' });
 });
 
-test('a sha commit argument without --ref-name is a usage error and boots no VM', async () => {
+test('a sha commit argument without --ref-name selects no lane and boots no VM', async () => {
   const { calls, deps } = harness({ '.github/workflows/ci.yml': WORKFLOW });
   const failure = await runLane({ ...request, commit: SHA }, deps).catch((error: unknown) => error);
-  expect(failure).toBeInstanceOf(RunUsageError);
+  expect(failure).toBeInstanceOf(LaneNotSelectableError);
   expect(calls).toHaveLength(0);
 });
 
@@ -540,7 +540,7 @@ test('a workflow path that names a directory is an unreadable lane', async () =>
   expect(calls).toHaveLength(0);
 });
 
-test('a commit that names both a branch and a tag is a usage error and boots no VM', async () => {
+test('a commit that names both a branch and a tag selects no lane and boots no VM', async () => {
   const { calls, deps } = harness({});
   const failure = await runLane(request, {
     ...deps,
@@ -548,7 +548,7 @@ test('a commit that names both a branch and a tag is a usage error and boots no 
       throw new AmbiguousRefError('main');
     },
   }).catch((error: unknown) => error);
-  expect(failure).toBeInstanceOf(RunUsageError);
+  expect(failure).toBeInstanceOf(LaneNotSelectableError);
   expect(failure instanceof Error && failure.message).toContain('--ref-type');
   expect(calls).toHaveLength(0);
 });
