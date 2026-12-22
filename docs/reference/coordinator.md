@@ -69,7 +69,8 @@ refusal adds one. Fast failures can consume many requests.
 | The final status post fails. | Keep the verdict. Retry the post at every poll without running the lane again. |
 
 Other candidates can run during a delay. Hugi logs repeated waits and
-unexpected errors. Each service Git call has a deadline.
+unexpected errors. Each service Git call has a
+[deadline](source.md#access-and-locking).
 
 Waits and unposted verdicts live in memory. A restart clears them.
 A poll also clears an entry when either condition holds.

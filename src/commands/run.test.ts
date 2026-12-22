@@ -318,6 +318,29 @@ test('SIGINT waits for the VM teardown, then reports the interrupted run and exi
   expect(mock.stdout.text).toContain('verdict: none (interrupted');
 });
 
+test('SIGINT ends the git call `hugi run` is waiting on', async () => {
+  const started = Promise.withResolvers<{ readonly processGroup: boolean }>();
+  const mock = mockProcess({
+    argv: ['run', './', 'main', 'ci.yml:build', '--logs', LOGS],
+    env: {},
+    programs: {
+      // A git that runs until something ends it.
+      git: (call) => {
+        started.resolve(call);
+        const ended = Promise.withResolvers<{ readonly signal: 'SIGTERM' }>();
+        call.signal.addEventListener('abort', () => ended.resolve({ signal: 'SIGTERM' }));
+        return ended.promise;
+      },
+    },
+    stdin: '',
+  });
+  const running = createApp({}).run({ process: mock });
+  expect((await started.promise).processGroup).toBe(true);
+  mock.signals.raise('SIGINT');
+  expect(await running).toBe(130);
+  expect(mock.stdout.text).toContain('git was interrupted.');
+});
+
 /** Runs `hugi run` against a source whose workflow read throws `error`. */
 async function hugiWithFailingRead(error: Error) {
   const mock = mockProcess({ argv: ARGS, env: {}, stdin: '' });

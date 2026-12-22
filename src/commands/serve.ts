@@ -147,7 +147,7 @@ async function checkSetup(ports: ServePorts, config: HugiConfig): Promise<ServeS
   };
 }
 
-/** How the service's git reads the cache and the network: each call bounded by its deadline. */
+/** How the service's git reads the cache and the network: each call bounded by its deadline and the stop. */
 export function serviceSourceOptions(ports: ServePorts, setup: ServeSetup): HostSourceOptions {
   const { host } = ports;
   return {
@@ -157,6 +157,7 @@ export function serviceSourceOptions(ports: ServePorts, setup: ServeSetup): Host
     deadlineMs: SERVICE_GIT_DEADLINE_MS,
     env: setup.env,
     platform: host.platform,
+    signal: ports.signal,
     spawn: setup.spawn,
     tempDir: host.tmpdir,
     uid: host.uid,

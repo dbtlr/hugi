@@ -1290,3 +1290,88 @@ describe('a cached clone stays usable after a killed or concurrent fetch', () =>
     });
   });
 });
+
+/** Options whose real git runs until a call whose arguments include `marker`, which interrupts the run. */
+function interruptedAt(marker: string, cacheDir: string): HostSourceOptions {
+  const interrupt = new AbortController();
+  const host = hostOptions(cacheDir, { remoteTransport: 'file', signal: interrupt.signal });
+  return {
+    ...host,
+    spawn: (command, args, spawnOptions) => {
+      const child = host.spawn(command, args, spawnOptions);
+      if (args.includes(marker)) {
+        interrupt.abort();
+      }
+      return child;
+    },
+  };
+}
+
+describe('host git process groups and interrupts', () => {
+  test('every git spawn, snapshot and cached clone included, asks for its own group', async () => {
+    const upstream = await upstreamRepository('process-groups');
+    const host = hostOptions(join(root, 'process-groups-cache'), { remoteTransport: 'file' });
+    const groups: (boolean | undefined)[] = [];
+    const options: HostSourceOptions = {
+      ...host,
+      spawn: (command, args, spawnOptions) => {
+        groups.push(
+          spawnOptions !== undefined && 'processGroup' in spawnOptions
+            ? spawnOptions.processGroup
+            : undefined,
+        );
+        return host.spawn(command, args, spawnOptions);
+      },
+    };
+    const local = await openHostSource({ kind: 'local', path: repo }, 'main', options);
+    await (await local.guestSource()).release();
+    await openHostSource(specOf('process-groups', upstream), 'main', options);
+    expect(groups.length).toBeGreaterThan(5);
+    expect(new Set(groups)).toEqual(new Set([true]));
+  });
+
+  test("the run's interrupt ends a hung git call", async () => {
+    const interrupt = new AbortController();
+    const hung = new FakeSpawn(new FakeClock(), () => ({ hangs: true }));
+    const options = hostOptions(join(root, 'cache'), {
+      signal: interrupt.signal,
+      spawn: hung.spawn,
+    });
+    const failure = failureOf(openHostSource({ kind: 'local', path: repo }, 'main', options));
+    interrupt.abort();
+    expect(messageOf(await failure)).toContain('git was interrupted.');
+    expect(hung.calls[0]?.signals).toEqual(['SIGTERM']);
+  });
+
+  test('an interrupt while a local ref is looked up is not reported as a missing commit', async () => {
+    const options = interruptedAt('show-ref', join(root, 'interrupted-local-cache'));
+    const failure = await failureOf(openHostSource({ kind: 'local', path: repo }, 'main', options));
+    expect(failure).toBeInstanceOf(SourceError);
+    expect(messageOf(failure)).toContain('git was interrupted.');
+    expect(messageOf(failure)).not.toContain('does not exist');
+  });
+
+  test('an interrupt while a GitHub ref is looked up is not reported as an unknown name', async () => {
+    const upstream = await upstreamRepository('interrupted-lookup');
+    const cacheDir = join(root, 'interrupted-github-cache');
+    const spec = specOf('interrupted-lookup', upstream);
+    // A first open fills the cache, so the second reaches the ref lookup without a clone.
+    await openHostSource(spec, 'main', hostOptions(cacheDir, { remoteTransport: 'file' }));
+    const failure = await failureOf(
+      openHostSource(spec, 'main', interruptedAt('show-ref', cacheDir)),
+    );
+    expect(failure).toBeInstanceOf(SourceError);
+    expect(messageOf(failure)).toContain('git was interrupted.');
+    expect(messageOf(failure)).not.toContain('is not a sha, a branch, or a tag');
+  });
+
+  test('an interrupt while a commit is resolved is not reported as a missing commit', async () => {
+    const options = interruptedAt(
+      'refs/heads/main^{commit}',
+      join(root, 'interrupted-resolve-cache'),
+    );
+    const failure = await failureOf(openHostSource({ kind: 'local', path: repo }, 'main', options));
+    expect(messageOf(failure)).toContain('git was interrupted.');
+    expect(messageOf(failure)).not.toContain('does not exist');
+  });
+});

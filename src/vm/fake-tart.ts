@@ -634,6 +634,8 @@ export type FakeCommand = {
 export type SpawnedCommand = {
   readonly command: string;
   readonly args: readonly string[];
+  /** The spawn options the caller gave. */
+  readonly options: Parameters<Host['spawn']>[2];
   /** The signals sent to the process, in order. */
   readonly signals: string[];
   /** Virtual time of the spawn and of the process's exit (undefined while it runs). */
@@ -657,6 +659,7 @@ export class FakeSpawn {
     const call: SpawnedCommand = {
       args,
       command,
+      options,
       signals: [],
       startedAt: this.clock.now(),
     };

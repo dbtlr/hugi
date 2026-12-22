@@ -42,9 +42,18 @@ and `core.sshCommand`. With `HOME=/dev/null`, Git cannot use your `.netrc`.
 Network fetches use HTTPS and an explicit GitHub URL. Only the fetch
 that builds a local snapshot uses the file transport.
 
+Each Git call runs in its own process group. Ctrl-C or a service stop ends
+the running call, and Hugi starts no later one. The coordinator also limits
+each call to ten minutes. In both cases Hugi sends SIGTERM to the group.
+If Git is still running after one second, Hugi sends SIGKILL to the group.
+Hugi then waits one more second before it stops waiting. Once Git itself
+has exited, Hugi sends its group no further signal. A helper that outlives
+Git can keep running.
+
 On macOS the kernel holds a lock per cached repository. Hugi locks during
 clone, fetch, and revision resolution. It releases the lock before reading
-files. A manual run waits until the lock is free or you interrupt it.
+files. A manual run waits until the lock is free. Ctrl-C during that
+wait takes effect when the lock is free.
 The coordinator waits up to ten minutes, then gives no verdict.
 On other systems the lock is absent. Concurrent runs must use separate caches.
 
