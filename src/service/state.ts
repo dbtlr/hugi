@@ -41,6 +41,8 @@ export type ServiceState = {
   readonly lastPoll?: { readonly endedAt: string; readonly failures: number };
   readonly queue?: { readonly candidates: number; readonly waiting: number };
   readonly run?: ServiceRun;
+  /** ISO 8601 UTC: no poll starts before it, because of GitHub's rate limit. It may have passed. */
+  readonly pollsHeldUntil?: string;
 };
 
 /** The state file exists but cannot be used; `message` says why and names the file. */
@@ -105,7 +107,8 @@ function isState(value: unknown): value is ServiceState {
     isStart(value.start) &&
     (value.lastPoll === undefined || isLastPoll(value.lastPoll)) &&
     (value.queue === undefined || isQueue(value.queue)) &&
-    (value.run === undefined || isRun(value.run))
+    (value.run === undefined || isRun(value.run)) &&
+    (value.pollsHeldUntil === undefined || isIsoTimestamp(value.pollsHeldUntil))
   );
 }
 

@@ -11,6 +11,7 @@ import type {
   CommitStatuses,
   DeclarationReport,
   Queue,
+  ReadFailure,
   RepositoryFailure,
   RepositorySnapshot,
   RunInFlight,
@@ -123,9 +124,10 @@ function firstByKey<Value>(values: readonly Value[], key: (value: Value) => stri
 
 /** The reads that failed in one repository's snapshot. */
 function failuresOf(repository: RepositorySnapshot): RepositoryFailure[] {
-  const failed = ({ cause, unexpected }: { cause: string; unexpected?: true }) => ({
+  const failed = ({ cause, rateLimit, unexpected }: ReadFailure) => ({
     cause,
     repository: repository.repository,
+    ...(rateLimit === undefined ? {} : { rateLimit }),
     ...(unexpected === undefined ? {} : { unexpected }),
   });
   if (repository.kind === 'failed') {

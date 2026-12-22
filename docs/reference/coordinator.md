@@ -45,7 +45,8 @@ Hugi starts the optional [run page](run-page.md) before the first poll.
    with its ID before booting `hugi-svc-<id>`. Run the steps and post
    [the final status](statuses.md). A failed VM deletion adds a warning
    with the lane, commit, and VM name. The next start retries cleanup.
-6. If `poll_interval` has elapsed since the last poll started, poll again.
+6. A poll is due when `poll_interval` has elapsed since the last poll started
+   and no [rate-limit wait](#rate-limit-waits) holds it. If a poll is due, poll again.
    Otherwise take the next available candidate. If none remains, wait for the next poll.
 
 A poll costs about four GitHub API requests per repository and two more
@@ -59,14 +60,15 @@ refusal adds one. Fast failures can consume many requests.
 
 | Event | Coordinator response |
 | --- | --- |
-| A poll cannot read a repository, branch, or pull request. | Skip the affected commit until a later poll. Log each distinct failure once and log recovery. Rate limits count as read failures. |
+| A poll cannot read a repository, branch, or pull request. | Skip the affected commit until a later poll. Log each distinct failure once and log recovery. |
+| GitHub refuses any request for a [rate limit](#rate-limit-waits). | Hold the next poll. A refused read also skips what it was reading, as above. |
 | The head changed, the pull request closed, or a current merge is unavailable. | Drop the candidate without a status or delay. Reconsider it at the next poll. |
 | The new merge has an invalid declaration. | Post the declaration failure. |
 | Selection changed at run time, including a missing declaration or changed trigger. | Drop the lane without a status. Log the mismatch once and apply the no-verdict delay. |
 | The pending post fails. | Log the failure and continue the run. |
 | The run has no verdict, or the initial pull request read fails. | Leave any pending status in place. Wait five minutes. Double the delay after each repeat, up to one hour. |
 | The VM runner throws unexpectedly. | Finish the record with no verdict. Log the lane and commit as an error. Apply the same delay. |
-| The final status post fails. | Keep the verdict. Retry the post at every poll without running the lane again. |
+| The final status post fails. | Keep the verdict. Retry the post at every poll without running the lane again. After a rate limit, the next poll comes after the wait. |
 
 Other candidates can run during a delay. Hugi logs repeated waits and
 unexpected errors. Each service Git call has a
@@ -80,6 +82,38 @@ A poll also clears an entry when either condition holds.
 
 An incomplete read keeps the entry. Only the lane's own repository counts,
 even if a fork and its upstream share the commit.
+
+## Rate-limit waits
+
+Hugi recognizes two forms of rate-limit refusal.
+
+| Refusal | GitHub's answer | Time GitHub names |
+| --- | --- | --- |
+| Secondary limit | 403 or 429 with `retry-after`, while requests remain | `retry-after`: a number of seconds, or an HTTP date |
+| Hourly limit | 403 or 429 with `x-ratelimit-remaining: 0` | `x-ratelimit-reset`, in epoch seconds |
+
+Hugi uses `x-ratelimit-reset` only with `x-ratelimit-remaining: 0`. If that
+answer also carries `retry-after`, the later time applies. A 429 with requests
+left and no `retry-after` is a secondary limit that names no time.
+
+A secondary limit can also answer 403 with requests left and no `retry-after`.
+Hugi treats that answer as an ordinary failure and starts no wait.
+
+The rule covers reads, status posts, and App token requests.
+
+- Hugi starts no poll before the named time. One refusal holds polling for at most one hour.
+- If GitHub names no time that Hugi can read, Hugi waits one `poll_interval`, or 60 seconds if that is longer.
+- The wait covers every enrolled repository, whichever request GitHub refused. GitHub counts the hourly limit per installation.
+- The active run continues. Candidates from the last poll still run, subject to their retry delays.
+- A poll that is in progress finishes its reads. It posts no kept verdict or refusal after a rate limit.
+- The log warns once when a wait starts. If a later refusal extends the wait, the log gives the new end time at the information level. It reports `cleared` after a poll meets no rate limit.
+- A refused read has no warning of its own. A refused post is logged once, at the information level.
+- [`hugi service status`](../guides/service.md) shows when the wait ends.
+
+A candidate that runs during a wait can still need GitHub. A refused pull request
+read gives no verdict. A refused pending post does not stop the run.
+
+The wait lives in memory. A restart clears it, so Hugi can poll at once.
 
 ## Shutdown
 

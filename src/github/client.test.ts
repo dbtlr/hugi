@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { once } from 'node:events';
 import { join } from 'node:path';
 
+import { GitHubAppError } from './app-auth';
 import { createGitHubReader, GitHubReadError } from './client';
 import type { Fetch } from './pull-request';
 
@@ -484,4 +485,34 @@ describe('a failed read is one error naming the repository and endpoint', () => 
     );
     expect(calls).toHaveLength(0);
   });
+});
+
+const limitedForAMinute: Fetch = async () =>
+  new Response('{}', { headers: { 'retry-after': '60' }, status: 403 });
+
+test('a rate-limited read carries the named time as data', async () => {
+  const failure = await failureOf(
+    createGitHubReader({
+      fetch: limitedForAMinute,
+      now: () => new Date(0),
+      token: async () => TOKEN,
+    }).defaultBranchHead(REPO),
+  );
+  expect(failure.rateLimit).toEqual({ retryAt: new Date(60_000) });
+});
+
+test('a read whose token GitHub refused for a rate limit carries the named time', async () => {
+  const refused = new GitHubAppError(REPO, 'GET /x', 'limited', {
+    rateLimit: { retryAt: new Date(60_000) },
+    status: 403,
+  });
+  const failure = await failureOf(
+    createGitHubReader({
+      fetch: serving({}).fetch,
+      token: async () => {
+        throw refused;
+      },
+    }).defaultBranchHead(REPO),
+  );
+  expect(failure.rateLimit).toEqual({ retryAt: new Date(60_000) });
 });

@@ -541,3 +541,18 @@ describe('the installation of a repository', () => {
     );
   });
 });
+
+const limited = () => new Response('{}', { headers: { 'retry-after': '60' }, status: 429 });
+
+describe('a token request GitHub refuses for a rate limit', () => {
+  test.each(['installation', 'mint'] as const)(
+    'at the %s call carries the named time',
+    async (at) => {
+      const error = await failureOf(tokens(fakeGitHub({ [at]: limited() }).fetch)(REPO)());
+      expect(error.rateLimit).toEqual({ retryAt: new Date(NOW + 60_000) });
+      expect(error.message).toContain(
+        "GitHub's secondary rate limit refused Hugi's GitHub App (status 429, retry after 60 s) at ",
+      );
+    },
+  );
+});

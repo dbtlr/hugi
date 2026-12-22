@@ -5,6 +5,7 @@
  */
 import type { DeclaredLane } from '../declaration/read';
 import type { CommitStatusState } from '../github/client';
+import type { RateLimitRefusal } from '../github/request';
 import type { PullRequestRef } from '../lane/step-plan';
 
 /** The event a commit is considered for: a push to the default branch, or an open pull request. */
@@ -25,7 +26,12 @@ export type CommitStatuses = ReadonlyMap<string, CommitStatusState>;
  * Why a read failed. A read that failed for a reason the poller does not expect, such as a bug or
  * repository content that trips one, is marked `unexpected`, so the caller logs it loudly.
  */
-export type ReadFailure = { readonly cause: string; readonly unexpected?: true };
+export type ReadFailure = {
+  readonly cause: string;
+  readonly unexpected?: true;
+  /** Set when GitHub refused the read for a rate limit. */
+  readonly rateLimit?: RateLimitRefusal;
+};
 
 /** What one poll learned about a commit. */
 export type CommitRead =

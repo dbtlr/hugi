@@ -2,11 +2,13 @@
  * The coordinator loop behind `hugi serve`: poll, report refused declarations, run one candidate
  * at a time, and post each lane's status (docs/reference/coordinator.md). The queue is derived
  * from GitHub's state at each poll; what the loop keeps between polls lives in memory only, so a
- * restart clears it: the waits after runs with no verdict, the verdicts it could not post, and
- * the failures it has logged. Every collaborator is injected, so the loop runs on a fake clock.
+ * restart clears it: the waits after runs with no verdict, the wait on GitHub's rate limit, the
+ * verdicts it could not post, and the failures it has logged. Every collaborator is injected, so
+ * the loop runs on a fake clock.
  */
 import type { HugiConfig } from '../config/schema';
 import { messageOf } from '../errors';
+import { rateLimitOf } from '../github/request';
 import { DECLARATION_STATUS, statusNameKey } from '../github/status-name';
 import { StatusPostError } from '../github/statuses';
 import type { LaneStatus, StatusReporter, StatusTarget } from '../github/statuses';
@@ -14,6 +16,7 @@ import type { LaneRef } from '../lane/step-plan';
 import { deriveQueue } from '../queue/derive';
 import type { Candidate, Queue, RepositoryFailure, RunInFlight, Snapshot } from '../queue/types';
 import type { Clock } from '../vm/tart';
+import type { RateLimitWait } from './rate-limit-wait';
 import type { CandidateOutcome, RunCandidate } from './run-candidate';
 
 /** The first wait after a run with no verdict; it doubles after each further one. */
@@ -36,6 +39,8 @@ export type CoordinatorEvent =
       /** Those of them that wait: after a run with no verdict, or to post their verdict. */
       readonly waiting: number;
     }
+  /** Sent when a rate limit holds polling, and again when it holds it longer. ISO 8601 UTC. */
+  | { readonly kind: 'polls-held'; readonly until: string }
   /** Sent when a candidate is taken, and again with its VM id once its VM is about to boot. */
   | (LaneIdentity & { readonly kind: 'run-started'; readonly vmId?: string })
   | (LaneIdentity & { readonly kind: 'run-ended' });
@@ -50,13 +55,18 @@ export type CoordinatorDeps = {
   /** One poll of every enrolled repository (`pollRepositories` bound to its deps). */
   readonly poll: () => Promise<Snapshot>;
   readonly runCandidate: RunCandidate;
+  /**
+   * The wait on GitHub's rate limit. Whatever sends the poll's, the run's and the reporter's
+   * requests tells it of each refusal.
+   */
+  readonly rateLimit: RateLimitWait;
   readonly reporter: StatusReporter;
   /**
    * The clock the interval and the waits are measured on: monotonic in production, so a step of
    * the wall clock neither stalls polling nor cuts a wait short.
    */
   readonly clock: Clock;
-  /** The wall clock, only to show in the log when a wait ends. */
+  /** The wall clock, only to show when a wait ends. */
   readonly now: () => Date;
   /** Aborts when the service is asked to stop; the run in flight is interrupted through its own wiring. */
   readonly signal: AbortSignal;
@@ -216,19 +226,19 @@ function describeLane(lane: LaneIdentity): string {
 
 /**
  * Run the coordinator until `deps.signal` aborts. Polls start at least `pollIntervalSeconds`
- * apart. After each poll the loop posts the verdicts it could not post before and the refused
- * declarations, then runs the first candidate that is not waiting; until the interval has passed
- * since the poll started, it takes the next one from the same queue. It resolves once the signal
- * has aborted and the run in flight, if any, has ended.
+ * apart, and none starts while a rate limit holds them. After each poll the loop posts the
+ * verdicts it could not post before and the refused declarations, then runs the first candidate
+ * that is not waiting; until the next poll is due, it takes the next one from the same queue. It
+ * resolves once the signal has aborted and the run in flight, if any, has ended.
  */
 export async function runCoordinator(
   config: CoordinatorConfig,
   deps: CoordinatorDeps,
 ): Promise<void> {
   const intervalMs = config.pollIntervalSeconds * 1000;
-  const { clock, log, reporter, signal } = deps;
+  const { clock, log, rateLimit, reporter, signal } = deps;
 
-  /** A time on `clock` as the wall clock would show it, for the log. */
+  /** A time on `clock` as the wall clock would show it, for the log and the state. */
   const wallTimeOf = (at: number) =>
     new Date(deps.now().getTime() + (at - clock.now())).toISOString();
   const waits = new Map<string, Waiting>();
@@ -244,14 +254,27 @@ export async function runCoordinator(
     }
   };
 
+  let reportedHold = -Infinity;
+  /** Record until when a rate limit holds polling, each time that moves. */
+  const reportHold = async () => {
+    const until = rateLimit.notBefore();
+    if (until > reportedHold && rateLimit.holds()) {
+      reportedHold = until;
+      await emit({ kind: 'polls-held', until: wallTimeOf(until) });
+    }
+  };
+
   /** Log a failure as a warning when Hugi expects it, and as an error when it does not. */
   const logFailure = (error: unknown, message: string) =>
     (error instanceof StatusPostError ? log.warn : log.error)(message);
 
-  const isWaiting = (candidate: Candidate) => {
+  /** When the lane may run: after its retry delay, and never while its verdict is unposted. */
+  const mayRunAt = (candidate: Candidate) => {
     const key = laneKey(candidate);
-    return unposted.has(key) || (waits.get(key)?.wait.until ?? -Infinity) > clock.now();
+    return unposted.has(key) ? Infinity : (waits.get(key)?.wait.until ?? -Infinity);
   };
+
+  const isWaiting = (candidate: Candidate) => mayRunAt(candidate) > clock.now();
 
   /** Post a status; each distinct failure is logged once, and its clearing once. */
   const post = async (key: string, what: string, send: () => Promise<void>) => {
@@ -259,9 +282,17 @@ export async function runCoordinator(
       await send();
     } catch (error) {
       const message = messageOf(error);
-      if (postFailures.get(key) !== message) {
-        postFailures.set(key, message);
-        logFailure(error, `could not post ${what}: ${message}`);
+      // The wait has warned of a rate limit, whose message may differ at each try.
+      const limited = rateLimitOf(error) !== undefined;
+      const seen = limited ? 'rate limit' : message;
+      if (postFailures.get(key) !== seen) {
+        postFailures.set(key, seen);
+        const line = `could not post ${what}: ${message}`;
+        if (limited) {
+          log.info(line);
+        } else {
+          logFailure(error, line);
+        }
       }
       return false;
     }
@@ -298,7 +329,14 @@ export async function runCoordinator(
       threw = true;
       current.set('poll', { message: `the poll failed: ${messageOf(error)}`, unexpected: true });
     }
-    for (const failure of queue.failures) {
+    // A read a rate limit refused is the wait's to log. It learned nothing, so no earlier failure
+    // is cleared by a poll that met one.
+    if (queue.failures.some((failure) => failure.rateLimit !== undefined)) {
+      for (const [key, failure] of readFailures) {
+        current.set(key, failure);
+      }
+    }
+    for (const failure of queue.failures.filter((each) => each.rateLimit === undefined)) {
       current.set(readFailureKey(failure), {
         message: `cannot read ${readFailureScope(failure)}: ${failure.cause}`,
         unexpected: failure.unexpected === true,
@@ -317,6 +355,9 @@ export async function runCoordinator(
         unposted.delete(key);
         postFailures.delete(key);
         log.info(`dropped the unposted verdict of ${describeLane(verdict)}: ${forgotten}`);
+        continue;
+      }
+      if (rateLimit.holds()) {
         continue;
       }
       // oxlint-disable-next-line no-await-in-loop -- one post at a time
@@ -351,6 +392,7 @@ export async function runCoordinator(
 
   /** Steps 1 and 2: poll, post what is owed, and return the queue to run from. */
   const pollOnce = async (): Promise<Candidate[]> => {
+    const refusalsBefore = rateLimit.refusals();
     const { failures, queue, snapshot } = await readQueue();
     if (signal.aborted) {
       return [];
@@ -358,9 +400,16 @@ export async function runCoordinator(
     pruneWaits(snapshot, queue.candidates);
     const posted = await retryUnposted(snapshot, queue.candidates);
     for (const report of queue.declarationReports) {
-      // oxlint-disable-next-line no-await-in-loop -- one post at a time
-      await postRefusal({ repository: report.repository, sha: report.commit }, report.cause);
+      // A held one is posted at a later poll, which reports the refusal again.
+      if (!rateLimit.holds()) {
+        // oxlint-disable-next-line no-await-in-loop -- one post at a time
+        await postRefusal({ repository: report.repository, sha: report.commit }, report.cause);
+      }
     }
+    if (rateLimit.refusals() === refusalsBefore) {
+      rateLimit.cleared();
+    }
+    await reportHold();
     const candidates = queue.candidates.filter((candidate) => !posted.has(laneKey(candidate)));
     await emit({
       failures,
@@ -463,49 +512,73 @@ export async function runCoordinator(
               state: 'pending',
             });
           } catch (error) {
-            logFailure(
-              error,
-              `could not post the pending status of ${describeLane(candidate)}; the run goes ahead: ${messageOf(error)}`,
-            );
+            const line = `could not post the pending status of ${describeLane(candidate)}; the run goes ahead: ${messageOf(error)}`;
+            if (rateLimitOf(error) === undefined) {
+              logFailure(error, line);
+            } else {
+              log.info(line);
+              await reportHold();
+            }
           }
         },
       });
     } catch (error) {
       log.error(`the run of ${describeLane(candidate)} failed unexpectedly: ${messageOf(error)}`);
       waitAfterNoVerdict(candidate, 'the run failed unexpectedly');
+      await reportHold();
       await emit({ kind: 'run-ended', ...identity });
       return undefined;
     }
     await settle(candidate, outcome);
+    await reportHold();
     await emit({ kind: 'run-ended', ...identity });
     return outcome;
   };
 
-  /** Steps 3 and 4: run the queue's candidates until the interval has passed since the poll. */
+  /** When the next poll is due: an interval after the last one started, and after any wait on it. */
+  const nextPollAt = (polledAt: number) => Math.max(polledAt + intervalMs, rateLimit.notBefore());
+
+  /**
+   * Steps 3 and 4: run the queue's candidates until the next poll is due. While a rate limit holds
+   * polling, a lane also runs when its retry delay ends, even if it already ran from this queue;
+   * otherwise it waits for the next poll to queue it.
+   */
   const runQueue = async (polledAt: number, queue: readonly Candidate[]) => {
     let pending = queue;
+    let delayed: readonly Candidate[] = [];
     do {
-      const candidate = nextCandidate(pending, isWaiting);
+      const runnable = rateLimit.holds() ? [...delayed, ...pending] : pending;
+      const candidate = nextCandidate(runnable, isWaiting);
       if (candidate === undefined) {
-        return;
+        const next = Math.min(...runnable.map(mayRunAt));
+        if (next >= rateLimit.notBefore()) {
+          return;
+        }
+        // oxlint-disable-next-line no-await-in-loop -- the loop waits for the next delay to end
+        await clock.sleep(next - clock.now(), signal);
+        continue;
       }
       pending = pending.filter((each) => each !== candidate);
+      delayed = delayed.filter((each) => each !== candidate);
       logWaiting(pending);
       // oxlint-disable-next-line no-await-in-loop -- one lane at a time
       const outcome = await runOne(candidate);
       if (outcome?.kind === 'declaration-refused') {
         // The refusal settles every lane of the commit that has no verdict (ADR-0005).
-        pending = pending.filter(
-          (each) => each.repository !== candidate.repository || each.commit !== candidate.commit,
-        );
+        const ofAnother = (each: Candidate) =>
+          each.repository !== candidate.repository || each.commit !== candidate.commit;
+        pending = pending.filter(ofAnother);
+        delayed = delayed.filter(ofAnother);
+      } else if (isWaiting(candidate)) {
+        delayed = [...delayed, candidate];
       }
-    } while (!signal.aborted && clock.now() - polledAt < intervalMs);
+    } while (!signal.aborted && clock.now() < nextPollAt(polledAt));
   };
 
   let polledAt: number | undefined;
   while (!signal.aborted) {
     if (polledAt !== undefined) {
-      const due = polledAt + intervalMs - clock.now();
+      const due = nextPollAt(polledAt) - clock.now();
       if (due > 0) {
         // oxlint-disable-next-line no-await-in-loop -- the loop waits for its next poll
         await clock.sleep(due, signal);

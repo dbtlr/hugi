@@ -12,6 +12,8 @@ import { messageOf } from '../errors';
 import { isMapping } from '../yaml/strict';
 import { API_HEADERS, FULL_SHA, factsOf, READ_TIMEOUT_MS } from './pull-request';
 import type { Fetch, PullRequestFacts } from './pull-request';
+import { API, discardBody, rateLimitOf, send } from './request';
+import type { RateLimitListener, RateLimitRefusal, Sent as SentRequest } from './request';
 
 /** Supplies the token each read sends; minting an installation token is the caller's. */
 export type TokenProvider = () => Promise<string>;
@@ -35,6 +37,8 @@ export class GitHubReadError extends Error {
    * it because the App's installation lacks that permission.
    */
   readonly missingPermission?: string;
+  /** Set when the read, or the token it needed, was refused for a rate limit. */
+  readonly rateLimit?: RateLimitRefusal;
 
   constructor(
     repository: string,
@@ -42,6 +46,7 @@ export class GitHubReadError extends Error {
     message: string,
     status?: number,
     missingPermission?: string,
+    rateLimit?: RateLimitRefusal,
   ) {
     super(message);
     this.repository = repository;
@@ -51,6 +56,9 @@ export class GitHubReadError extends Error {
     }
     if (missingPermission !== undefined) {
       this.missingPermission = missingPermission;
+    }
+    if (rateLimit !== undefined) {
+      this.rateLimit = rateLimit;
     }
   }
 }
@@ -207,9 +215,11 @@ export type GitHubReaderOptions = {
   readonly beforeRequest?: () => void | Promise<void>;
   /** Called with each answer's `x-ratelimit-*` headers, when it carries all three. */
   readonly onRateLimit?: (limit: RateLimit) => void;
+  /** Hears each read GitHub refuses for a rate limit. */
+  readonly onRateLimited?: RateLimitListener;
+  /** The wall clock, which a refusal's `retry-after` seconds count from. */
+  readonly now?: () => Date;
 };
-
-const API = 'https://api.github.com';
 
 /** GitHub's largest page; a listing reads at most `MAX_PAGES` of them. */
 const PER_PAGE = 100;
@@ -270,11 +280,7 @@ type Request = {
 };
 
 /** An answer whose status is acceptable, and the time limit that still bounds its body. */
-type Sent = {
-  readonly response: Response;
-  /** The error for a body read that ran out of time, or `undefined` while there is time. */
-  readonly timedOut: () => GitHubReadError | undefined;
-};
+type Sent = SentRequest<GitHubReadError>;
 
 /** One endpoint of one repository: every request it makes, and how a failure reads. */
 class Endpoint {
@@ -288,8 +294,8 @@ class Endpoint {
     this.#name = `GET ${path}`;
   }
 
-  fail(message: string, status?: number): GitHubReadError {
-    return new GitHubReadError(this.#repository, this.#name, message, status);
+  fail(message: string, status?: number, rateLimit?: RateLimitRefusal): GitHubReadError {
+    return new GitHubReadError(this.#repository, this.#name, message, status, undefined, rateLimit);
   }
 
   malformed(detail: string): GitHubReadError {
@@ -317,7 +323,11 @@ class Endpoint {
         sleep(timeoutMs, EXPIRED, { signal: settled.signal }),
       ]);
     } catch (error) {
-      throw this.fail(`Cannot get a GitHub token for ${this.#name}: ${messageOf(error)}`);
+      throw this.fail(
+        `Cannot get a GitHub token for ${this.#name}: ${messageOf(error)}`,
+        undefined,
+        rateLimitOf(error),
+      );
     } finally {
       settled.abort();
     }
@@ -354,34 +364,14 @@ class Endpoint {
   }
 
   /**
-   * The error for an answer that is not 2xx. A 403 or 429 is a rate limit when the requests are
-   * used up, or when GitHub's secondary rate limit, which applies while requests remain, asks the
-   * client to wait with `retry-after`. With a token, any other 403 that says "Resource not
-   * accessible by integration" is a permission the App's installation lacks. Without one, a 404
-   * may be a private repository, which an anonymous request cannot see.
+   * The error for an answer that is not 2xx and not a rate limit's refusal (`send` makes those).
+   * With a token, a 403 that says "Resource not accessible by integration" is a permission the
+   * App's installation lacks. Without one, a 404 may be a private repository, which an anonymous
+   * request cannot see.
    */
   async #statusFailure(response: Response): Promise<GitHubReadError> {
     const { status } = response;
     const anonymous = this.#anonymous;
-    const remaining = response.headers.get('x-ratelimit-remaining');
-    const retryAfter = response.headers.get('retry-after');
-    if ((status === 403 || status === 429) && retryAfter !== null && remaining !== '0') {
-      const wait = /^\d+$/u.test(retryAfter) ? `, retry after ${retryAfter} s` : '';
-      return this.fail(
-        anonymous
-          ? `GitHub's secondary rate limit refused Hugi's anonymous request (status ${status}${wait}) at ${this.#name}; try again later.`
-          : `GitHub's secondary rate limit refused Hugi's GitHub installation token (status ${status}${wait}) at ${this.#name}; the repository is read again at a later poll.`,
-        status,
-      );
-    }
-    if (status === 429 || (status === 403 && remaining === '0')) {
-      return this.fail(
-        anonymous
-          ? `GitHub's anonymous rate limit of 60 requests an hour is used up (status ${status}) at ${this.#name}; try again later.`
-          : `The rate limit of Hugi's GitHub installation token is used up (status ${status}) at ${this.#name}; the repository is read again at a later poll.`,
-        status,
-      );
-    }
     if (anonymous && status === 404) {
       return this.fail(
         `GitHub's API answered 404 for ${this.#name}: it does not exist, or the repository is not public.`,
@@ -421,9 +411,8 @@ class Endpoint {
   }
 
   /**
-   * Send one request, after `beforeRequest`, and report its rate limit. The answer is returned
-   * with the time limit's signal, which also bounds reading the body; `null` is an answer whose
-   * status is in `absent`, and any other non-2xx answer fails (a redirect, when `manual`).
+   * Send one request through `send`, after `beforeRequest`, and report its rate limit. `null` is
+   * an answer whose status is in `absent`.
    */
   async #send(url: string, request: Request & { readonly absent?: undefined }): Promise<Sent>;
   async #send(url: string, request: Request): Promise<Sent | null>;
@@ -439,44 +428,25 @@ class Endpoint {
             : { Authorization: `Bearer ${await this.#token(provider)}` }),
         }
       : { Accept: request.accept, 'User-Agent': API_HEADERS['User-Agent'] };
-    const timeoutMs = this.#timeoutMs;
-    const signal = AbortSignal.timeout(timeoutMs);
-    const timedOut = () =>
-      this.fail(`GitHub's API did not answer within ${timeoutMs / 1000} s for ${this.#name}.`);
-    let response: Response;
-    try {
-      response = await this.#options.fetch(url, {
-        headers,
-        signal,
-        ...(request.manual ? { redirect: 'manual' as const } : {}),
-      });
-    } catch (error) {
-      throw signal.aborted
-        ? timedOut()
-        : this.fail(`Cannot reach GitHub's API for ${this.#name}: ${messageOf(error)}`);
-    }
-    // Only the installation token's limit is reported; an anonymous request spends another.
-    if (provider !== undefined) {
-      this.#reportRateLimit(response);
-    }
-    if (request.absent?.includes(response.status)) {
-      void this.#discard(response);
-      return null;
-    }
-    const redirected = request.manual && response.status >= 300 && response.status < 400;
-    if (!response.ok && !redirected) {
-      throw await this.#statusFailure(response);
-    }
-    return { response, timedOut: () => (signal.aborted ? timedOut() : undefined) };
-  }
-
-  /** Release a body that is not read; a failure to cancel it changes nothing. */
-  async #discard(response: Response): Promise<void> {
-    try {
-      await response.body?.cancel();
-    } catch {
-      // The body is not wanted either way.
-    }
+    const { now, onRateLimited } = this.#options;
+    return send<GitHubReadError>({
+      credential: this.#anonymous ? 'anonymous' : 'installation',
+      endpoint: this.#name,
+      fail: (message, detail) => this.fail(message, detail?.status, detail?.rateLimit),
+      fetch: this.#options.fetch,
+      headers,
+      refused: (response) => this.#statusFailure(response),
+      timeoutMs: this.#timeoutMs,
+      url,
+      ...(request.absent === undefined ? {} : { absent: request.absent }),
+      ...(request.manual === undefined ? {} : { manual: request.manual }),
+      ...(now === undefined ? {} : { now }),
+      ...(onRateLimited === undefined ? {} : { onRateLimited }),
+      // Only the installation token's limit is reported; an anonymous request spends another.
+      ...(provider === undefined
+        ? {}
+        : { onResponse: (response: Response) => this.#reportRateLimit(response) }),
+    });
   }
 
   /** Read one page at `url`; a timeout covers the answer and its body. */
@@ -506,7 +476,7 @@ class Endpoint {
     const tooLarge = () =>
       this.fail(`The answer for ${this.#name} is larger than 64 MiB; Hugi reads no further.`);
     if (!prefix && Number(response.headers.get('content-length')) > MAX_LOG_BYTES) {
-      void this.#discard(response);
+      void discardBody(response);
       throw tooLarge();
     }
     const chunks: Uint8Array[] = [];
@@ -585,7 +555,7 @@ class Endpoint {
     if (status < 300) {
       return this.#boundedText(sent, true);
     }
-    void this.#discard(sent.response);
+    void discardBody(sent.response);
     const target = this.#redirectTarget(url, headers.get('location'));
     const stored = await this.#send(target, {
       absent: [404, 410],

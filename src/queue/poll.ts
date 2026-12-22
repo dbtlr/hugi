@@ -12,6 +12,7 @@ import { GitHubReadError } from '../github/client';
 import type { BranchHead, GitHubReader, OpenPullRequest } from '../github/client';
 import { pullRequestEvent, pullRequestRef } from '../github/pull-request';
 import type { PullRequestFacts } from '../github/pull-request';
+import { rateLimitOf } from '../github/request';
 import { loadWorkflow } from '../lane/parse';
 import { jobSelects } from '../lane/reader';
 import type { EventContext } from '../lane/step-plan';
@@ -235,7 +236,11 @@ function failureOf(error: unknown): ReadFailure {
   } catch {
     // A value whose class cannot be checked, such as a hostile proxy, is unexpected.
   }
-  return expected ? { cause: messageOf(error) } : { cause: messageOf(error), unexpected: true };
+  if (!expected) {
+    return { cause: messageOf(error), unexpected: true };
+  }
+  const rateLimit = rateLimitOf(error);
+  return { cause: messageOf(error), ...(rateLimit === undefined ? {} : { rateLimit }) };
 }
 
 /**

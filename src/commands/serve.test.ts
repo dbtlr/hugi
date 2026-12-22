@@ -238,7 +238,7 @@ async function until(condition: () => boolean): Promise<void> {
 }
 
 /** The coordinator as `hugi serve` binds it, started on the fake host; git answers from `git`. */
-async function startCoordinator(git: FakeCommand) {
+async function startCoordinator(git: FakeCommand, github: ServePorts['fetch'] = fakeGitHub) {
   const stop = new AbortController();
   const warnings: string[] = [];
   const events: unknown[] = [];
@@ -248,7 +248,7 @@ async function startCoordinator(git: FakeCommand) {
     warn: (message: string) => warnings.push(message),
   };
   const { clock, ports, started } = portsOf((command) => (command.endsWith('git') ? git : {}), {
-    fetch: fakeGitHub,
+    fetch: github,
     log,
     signal: stop.signal,
   });
@@ -296,6 +296,23 @@ describe('the coordinator', () => {
     }
     await run.ended;
   });
+
+  test.each(['/access_tokens', '/repos/dbtlr/hugi'])(
+    'holds polling when GitHub refuses %s for a rate limit',
+    async (path) => {
+      const limited: ServePorts['fetch'] = async (url, init) =>
+        new URL(url).pathname.endsWith(path)
+          ? new Response('{}', { headers: { 'retry-after': '600' }, status: 403 })
+          : fakeGitHub(url, init);
+      const run = await startCoordinator({ exitCode: 128 }, limited);
+      await until(() => run.events.length > 1);
+      // The fake wall clock reads 08:00:00.
+      expect(run.events[0]).toEqual({ kind: 'polls-held', until: '2026-11-20T08:10:00.000Z' });
+      expect(run.warnings).toHaveLength(1);
+      run.stop.abort();
+      await advanceUntilSettled(run.clock, run.ended);
+    },
+  );
 
   test('ends when the service is asked to stop', async () => {
     const run = await startCoordinator({ exitCode: 128 });
