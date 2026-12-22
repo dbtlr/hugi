@@ -53,7 +53,7 @@ export type StepResult = {
   readonly outcome: StepOutcome;
   readonly exitCode?: number;
   readonly seconds: number;
-  /** Host path of the step's combined stdout and stderr; absent for a skipped step and a step the VM was lost under. */
+  /** Host path of the step's combined stdout and stderr; absent for a skipped step, a step the VM was lost under, and one Hugi could not start. */
   readonly logFile?: string;
   /** Why the step failed when its exit code does not say: an invalid `GITHUB_ENV`, a lost VM. */
   readonly error?: string;
@@ -67,9 +67,9 @@ export type StepResult = {
  * `passed` and `step-failed` are verdicts on the code, and so is `timeout`, the
  * job timeout. A failed tool install counts as a failing step: the lane's own
  * pins chose the tools; as after any failed step, the plan's `success` steps
- * are skipped while its `always` and `failure` steps still run. A job timeout
- * skips every remaining step, `always` steps included (unlike GitHub, which
- * still runs them). `infrastructure` (the VM failed to clone or boot, exited or
+ * are skipped while its `always` and `failure` steps still run. After a job
+ * timeout only `always` steps still run, for a few minutes, and nothing they do
+ * changes the reason (see `./step-executor`). `infrastructure` (the VM failed to clone or boot, exited or
  * stopped answering mid-run, the source could not be fetched before the job
  * deadline, or the checkout step could not materialize the workspace) and `interrupted` (Hugi was stopped) yield no verdict, because
  * the failure lies outside the lane's steps.

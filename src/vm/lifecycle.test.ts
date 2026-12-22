@@ -528,15 +528,15 @@ test('a step timeout kills that step, fails the run, and still runs always steps
   expect(deleted(h)).toBe(true);
 });
 
-test('the job timeout spans all steps: it kills the running step and skips the rest', async () => {
+test('the job timeout spans all steps: it kills the running step and runs only the always steps after it', async () => {
   const h = harness({ steps: { 1: { takesMs: 40_000 }, 2: { hangs: true } } });
   const result = await run(
     h,
     requestOf([runStep(1), runStep(2), runStep(3, { when: 'always' })], {}, { timeoutMinutes: 1 }),
   );
   expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
-  expect(result.steps.map((step) => step.outcome)).toEqual(['success', 'timeout', 'skipped']);
-  expect(result.detail).toContain('step 2');
+  expect(result.steps.map((step) => step.outcome)).toEqual(['success', 'timeout', 'success']);
+  expect(result.detail).toBe('job timed out after 1 minutes during step 2 "Step 2"');
   expect(cancelledGroups(h)).toEqual([stepFiles(2).processGroup]);
   expect(killedGroups(h)).toEqual([]);
   expect(stopped(h) && deleted(h)).toBe(true);
@@ -556,6 +556,293 @@ test('a job timeout that passes while a timed-out step is being stopped still fa
   );
   expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
   expect(result.steps.map((step) => step.outcome)).toEqual(['timeout']);
+});
+
+const outcomesOf = (result: Awaited<ReturnType<typeof run>>) =>
+  result.steps.map((step) => step.outcome);
+/** A request whose job times out after one minute. */
+const oneMinuteJob = (...steps: PlanStep[]) => requestOf(steps, {}, { timeoutMinutes: 1 });
+
+test('a job timeout that passes while a step is being finished is said to pass during that step', async () => {
+  // Step 1 exits at 57 s, and copying its log takes Hugi past the job's 60 s. The always step
+  // that then fails ran only because of the timeout, so it must not be what explains the run.
+  const h = harness({ steps: { 1: { takesMs: 57_000 }, 3: { exitCode: 3 } } });
+  const exec = h.tart.exec.bind(h.tart);
+  h.tart.exec = async (vm, argv, options) => {
+    if (argv[4] === stepFiles(1).log) {
+      await h.clock.sleep(5000, options?.signal);
+    }
+    return exec(vm, argv, options);
+  };
+  const result = await run(h, oneMinuteJob(runStep(1), runStep(2), runStep(3, { when: 'always' })));
+  expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
+  expect(result.steps.map((step) => step.outcome)).toEqual(['success', 'skipped', 'failure']);
+  expect(result.detail).toBe('job timed out after 1 minutes during step 1 "Step 1"');
+});
+
+test('an always step whose launch fails across the job timeout leaves the run a timeout', async () => {
+  // The launch starts at 55 s and fails at 65 s, past the job's 60 s.
+  const h = harness({ steps: { 1: { takesMs: 55_000 } } });
+  const exec = h.tart.exec.bind(h.tart);
+  h.tart.exec = async (vm, argv, options) => {
+    if (options?.stdin?.startsWith('# hugi-step 2\n')) {
+      await h.clock.sleep(10_000, options.signal);
+      return { exitCode: 1 };
+    }
+    return exec(vm, argv, options);
+  };
+  const always = { when: 'always' } as const;
+  const result = await run(h, oneMinuteJob(runStep(1), runStep(2, always), runStep(3, always)));
+  expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
+  expect(result.steps.map((step) => step.outcome)).toEqual(['success', 'failure', 'skipped']);
+});
+/** Advance the clock until the guest has seen `event`, and no further. */
+const advanceUntilEvent = async (h: Harness, event: string) => {
+  for (let seconds = 0; seconds < 600 && !h.tart.events.includes(event); seconds += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- sequential by design
+    await settle();
+    h.clock.advance(1000);
+  }
+  expect(h.tart.events).toContain(event);
+};
+
+describe('after the job timeout, as on GitHub', () => {
+  const always = { when: 'always' } as const;
+  const MINUTE_MS = 60_000;
+  const timedOut = { reason: 'timeout', verdict: 'fail' };
+
+  test('an always step runs, and its outcome and log are in the record', async () => {
+    const h = harness({
+      steps: { 1: { hangs: true }, 2: { output: 'cleaned\n', takesMs: 30_000 } },
+    });
+    const result = await run(h, oneMinuteJob(runStep(1), runStep(2, always)));
+    expect(result).toMatchObject(timedOut);
+    expect(result.detail).toBe('job timed out after 1 minutes during step 1 "Step 1"');
+    expect(result.steps[1]).toMatchObject({ exitCode: 0, outcome: 'success', seconds: 30 });
+    expect(readFileSync(result.steps[1]!.logFile!, 'utf8')).toBe('cleaned\n');
+    expect(killedGroups(h)).toEqual([]);
+    expect(stopped(h) && deleted(h)).toBe(true);
+  });
+
+  test('every other condition stays skipped, before and after an always step', async () => {
+    const h = harness({ steps: { 1: { hangs: true } } });
+    const result = await run(
+      h,
+      oneMinuteJob(
+        runStep(1),
+        runStep(2),
+        runStep(3, { when: 'failure' }),
+        runStep(4, { when: 'not-cancelled' }),
+        runStep(5, always),
+        runStep(6),
+        runStep(7, { when: 'failure' }),
+        runStep(8, { when: 'not-cancelled' }),
+      ),
+    );
+    expect(result).toMatchObject(timedOut);
+    expect(result.steps.map((step) => [step.index, step.outcome])).toEqual([
+      [1, 'timeout'],
+      [2, 'skipped'],
+      [3, 'skipped'],
+      [4, 'skipped'],
+      [5, 'success'],
+      [6, 'skipped'],
+      [7, 'skipped'],
+      [8, 'skipped'],
+    ]);
+  });
+
+  test('always steps share 5 minutes: the one that outlasts them is killed with its group, and the rest are skipped', async () => {
+    const h = harness({
+      steps: { 1: { hangs: true }, 2: { takesMs: 2 * MINUTE_MS }, 3: { hangs: true } },
+    });
+    const pending = runInVm(
+      oneMinuteJob(runStep(1), runStep(2, always), runStep(3, always), runStep(4, always)),
+      h.deps,
+    );
+    let killedAt: number | undefined;
+    const exec = h.tart.exec.bind(h.tart);
+    h.tart.exec = (vm, argv, options) => {
+      if (argv[3] === KILL_GROUP_MARKER) {
+        killedAt ??= h.clock.now();
+      }
+      return exec(vm, argv, options);
+    };
+    const result = await advanceUntilSettled(h.clock, pending);
+    expect(result).toMatchObject(timedOut);
+    expect(outcomesOf(result)).toEqual(['timeout', 'success', 'timeout', 'skipped']);
+    expect(result.steps[2]!.logFile).toBeDefined();
+    expect(killedGroups(h)).toEqual([stepFiles(3).processGroup]);
+    expect(cancelledGroups(h)).toEqual([stepFiles(1).processGroup]);
+    expect(killedAt).toBeGreaterThanOrEqual(6 * MINUTE_MS);
+    expect(killedAt).toBeLessThan(6 * MINUTE_MS + 5000);
+    expect(stopped(h) && deleted(h)).toBe(true);
+  });
+
+  test("an always step's own timeout stops it as the runner does, and the next always step runs", async () => {
+    const h = harness({ steps: { 1: { hangs: true }, 2: { hangs: true } } });
+    const result = await run(
+      h,
+      oneMinuteJob(
+        runStep(1),
+        runStep(2, { ...always, continueOnError: true, timeoutMinutes: 1 }),
+        runStep(3, always),
+      ),
+    );
+    expect(result).toMatchObject(timedOut);
+    expect(outcomesOf(result)).toEqual(['timeout', 'timeout', 'success']);
+    expect(result.steps[1]!.continuedOnError).toBe(true);
+    expect(result.steps[1]!.seconds).toBe(60);
+    expect(cancelledGroups(h)).toEqual([1, 2].map((index) => stepFiles(index).processGroup));
+    expect(killedGroups(h)).toEqual([]);
+  });
+
+  test.each(['success', 'always'] as const)(
+    'a job timeout that passes while a continue-on-error step is being stopped leaves the later always steps to run (when %p)',
+    async (when) => {
+      // The step's own timeout is at 60 s, and the wedged stop takes 30 s, past the job's 75 s.
+      const h = harness({ steps: { 1: { hangs: true } }, wedged: { cancel: true } });
+      const result = await run(
+        h,
+        requestOf(
+          [
+            runStep(1, { continueOnError: true, timeoutMinutes: 1, when }),
+            runStep(2, always),
+            runStep(3),
+          ],
+          {},
+          { timeoutMinutes: 1.25 },
+        ),
+      );
+      expect(result).toMatchObject(timedOut);
+      expect(result.detail).toContain('during step 1');
+      expect(outcomesOf(result)).toEqual(['timeout', 'success', 'skipped']);
+      expect(result.steps[0]!.continuedOnError).toBeUndefined();
+    },
+  );
+
+  test("the 5 minutes end while an always step's own timeout is stopping it: the shorter kill takes over", async () => {
+    const h = harness({ steps: { 1: { takesMs: 59_000 }, 2: { hangs: true } } });
+    const pending = runInVm(
+      oneMinuteJob(runStep(1), runStep(2, { ...always, timeoutMinutes: 5 }), runStep(3, always)),
+      h.deps,
+    );
+    await advanceUntilEvent(h, 'step 2');
+    h.tart.guest.wedged = { cancel: true };
+    const result = await advanceUntilSettled(h.clock, pending);
+    expect(result).toMatchObject(timedOut);
+    expect(outcomesOf(result)).toEqual(['success', 'timeout', 'skipped']);
+    expect(cancelledGroups(h)).toEqual([stepFiles(2).processGroup]);
+    expect(killedGroups(h)).toEqual([stepFiles(2).processGroup]);
+    expect(h.warnings).toEqual([]);
+  });
+
+  test("an always step reads what the timed-out step's trap wrote to GITHUB_ENV and GITHUB_PATH", async () => {
+    const h = harness({
+      steps: { 1: { appendsEnv: 'FROM_TRAP=written\n', appendsPath: '/trap\n', hangs: true } },
+    });
+    const result = await run(h, oneMinuteJob(runStep(1), runStep(2, always)));
+    expect(result).toMatchObject(timedOut);
+    expect(h.tart.launcherFor(2)).toContain("'FROM_TRAP=written'");
+    expect(h.tart.launcherFor(2)).toContain('export PATH="/trap:');
+  });
+
+  test.each([false, true])(
+    'an always step that fails leaves the run a timeout, and the next one runs (continue-on-error %p)',
+    async (continueOnError) => {
+      const h = harness({ steps: { 1: { hangs: true }, 2: { exitCode: 3 } } });
+      const result = await run(
+        h,
+        oneMinuteJob(runStep(1), runStep(2, { ...always, continueOnError }), runStep(3, always)),
+      );
+      expect(result).toMatchObject(timedOut);
+      expect(result.detail).toContain('during step 1');
+      expect(outcomesOf(result)).toEqual(['timeout', 'failure', 'success']);
+      expect(result.steps[1]).toMatchObject({ exitCode: 3 });
+    },
+  );
+
+  test('a VM lost under an always step leaves the run a timeout, and no further step runs', async () => {
+    const h = harness({ steps: { 1: { hangs: true }, 2: { hangs: true, vmExits: true } } });
+    const result = await run(h, oneMinuteJob(runStep(1), runStep(2, always), runStep(3, always)));
+    expect(result).toMatchObject(timedOut);
+    expect(outcomesOf(result)).toEqual(['timeout', 'failure', 'skipped']);
+    expect(result.steps[1]!.error).toContain('the VM exited');
+    expect(h.warnings.join('\n')).toContain('the VM exited while the step ran');
+    expect(deleted(h)).toBe(true);
+  });
+
+  test('an always step that cannot be started leaves the run a timeout, is recorded, and ends the steps', async () => {
+    const h = harness({ steps: { 1: { hangs: true }, 2: { throws: 'tart exploded' } } });
+    const result = await run(h, oneMinuteJob(runStep(1), runStep(2, always), runStep(3, always)));
+    expect(result).toMatchObject(timedOut);
+    expect(outcomesOf(result)).toEqual(['timeout', 'failure', 'skipped']);
+    expect(result.steps[1]!.error).toContain('tart exploded');
+    expect(deleted(h)).toBe(true);
+  });
+
+  test('an always step running at the job timeout runs on, and the run is a timeout though it passes', async () => {
+    const h = harness({ steps: { 2: { takesMs: 3 * MINUTE_MS } } });
+    const result = await run(
+      h,
+      oneMinuteJob(runStep(1), runStep(2, always), runStep(3), runStep(4, always)),
+    );
+    expect(result).toMatchObject(timedOut);
+    expect(result.detail).toBe('job timed out after 1 minutes during step 2 "Step 2"');
+    expect(outcomesOf(result)).toEqual(['success', 'success', 'skipped', 'success']);
+    expect(result.steps[1]!.seconds).toBe(180);
+    expect(cancelledGroups(h)).toEqual([]);
+  });
+
+  test('a last always step that passes after the job timeout still leaves the run a timeout', async () => {
+    const h = harness({ steps: { 1: { takesMs: 2 * MINUTE_MS } } });
+    expect(await run(h, oneMinuteJob(runStep(1, always)))).toMatchObject(timedOut);
+  });
+
+  test('the job timeout during "Install tools" still runs the always steps, with the base PATH', async () => {
+    const h = harness({ steps: { 0: { hangs: true } } });
+    const result = await run(
+      h,
+      requestOf([runStep(1), runStep(2, always)], { tools: ['bun@1.4.4'] }, { timeoutMinutes: 1 }),
+    );
+    expect(result).toMatchObject(timedOut);
+    expect(outcomesOf(result)).toEqual(['timeout', 'skipped', 'success']);
+    expect(h.tart.events).not.toContain('tool environment');
+  });
+
+  test('an interrupt while the end of the 5 minutes is stopping a step ends the run as interrupted', async () => {
+    const h = harness({ steps: { 1: { hangs: true }, 2: { hangs: true } } });
+    const exec = h.tart.exec.bind(h.tart);
+    h.tart.exec = (vm, argv, options) => {
+      if (argv[3] === KILL_GROUP_MARKER) {
+        h.interrupt.abort();
+      }
+      return exec(vm, argv, options);
+    };
+    const result = await run(h, oneMinuteJob(runStep(1), runStep(2, always), runStep(3, always)));
+    expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+    expect(outcomesOf(result)).toEqual(['timeout', 'timeout', 'skipped']);
+    expect(killedGroups(h)).toEqual([stepFiles(2).processGroup]);
+  });
+
+  test('an interrupt while an always step runs ends the run as interrupted and runs no further step', async () => {
+    const h = harness({ steps: { 1: { hangs: true }, 2: { hangs: true } } });
+    const pending = runInVm(
+      oneMinuteJob(runStep(1), runStep(2, always), runStep(3, always)),
+      h.deps,
+    );
+    await advanceUntilEvent(h, 'step 2');
+    await settle();
+    const interruptedAt = h.clock.now();
+    h.interrupt.abort();
+    const result = await advanceUntilSettled(h.clock, pending);
+    expect(h.clock.now() - interruptedAt).toBeLessThanOrEqual(SHUTDOWN_BUDGET_MS);
+    expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+    expect(outcomesOf(result)).toEqual(['timeout', 'failure', 'skipped']);
+    expect(killedGroups(h)).toEqual([stepFiles(2).processGroup]);
+    expect(h.tart.events).not.toContain('step 3');
+    expect(stopped(h) && deleted(h)).toBe(true);
+  });
 });
 
 describe('a step cut short by a timeout still has its command files applied, as on GitHub', () => {
@@ -582,9 +869,9 @@ describe('a step cut short by a timeout still has its command files applied, as 
       h,
       requestOf([runStep(1), runStep(2, { when: 'always' })], {}, { timeoutMinutes: 1 }),
     );
-    // No step runs after the job timeout, so the log is where the applied files show.
     expect(result).toMatchObject({ reason: 'timeout', verdict: 'fail' });
-    expect(result.steps.map((step) => step.outcome)).toEqual(['timeout', 'skipped']);
+    expect(result.steps.map((step) => step.outcome)).toEqual(['timeout', 'success']);
+    expect(h.tart.launcherFor(2)).toContain("'GOOD=1'");
     expect(readFileSync(result.steps[0]!.logFile!, 'utf8')).toContain(
       "Error: Unable to process file command 'env' successfully. Invalid format 'broken line'",
     );
@@ -735,13 +1022,16 @@ test('a step finishes when its exit status appears, and its guest log is copied 
 
 test('a checkout that outlasts the job deadline is infrastructure, and the VM is deleted', async () => {
   const h = harness({ checkoutHangs: true, steps: {} });
-  const result = await run(h, requestOf([runStep(1)], {}, { timeoutMinutes: 1 }));
+  const result = await run(
+    h,
+    requestOf([runStep(1), runStep(2, { when: 'always' })], {}, { timeoutMinutes: 1 }),
+  );
   expect(result).toMatchObject({
     detail: 'fetching the source timed out',
     reason: 'infrastructure',
     verdict: 'none',
   });
-  expect(h.tart.events).not.toContain('step 1');
+  expect(h.tart.events.filter((event) => event.startsWith('step '))).toEqual([]);
   expect(stopped(h) && deleted(h)).toBe(true);
 });
 

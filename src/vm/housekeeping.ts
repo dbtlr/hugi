@@ -64,14 +64,14 @@ export function cancelStepArgv(files: Pick<StepFiles, 'processGroup' | 'shellPid
   return ['sh', '-c', script, CANCEL_STEP_MARKER, files.processGroup, files.shellPid];
 }
 
-/** Grace a step gets between SIGTERM and SIGKILL when the whole run stops. */
+/** Grace a step gets between SIGTERM and SIGKILL when no step runs after it. */
 const KILL_GRACE_MS = 5000;
 
 /**
  * Signals the process group named in the file: SIGTERM, then SIGKILL once a
  * short grace passes with any member still alive. Exits 0 when there is no
  * group to kill. For a stop of the whole run, which has less time than
- * `cancelStepArgv` takes.
+ * `cancelStepArgv` takes, and for the end of the time after a job timeout.
  */
 export function killGroupArgv(processGroupFile: string): string[] {
   const script = [
@@ -159,21 +159,26 @@ async function runKill(
   );
 }
 
+/** Stop a step after which no other runs, with the shorter kill of its whole process group. */
+export function killStepGroup(call: GuestCall, files: StepFiles): Promise<Deadlined<void>> {
+  return runKill(call, killGroupArgv(files.processGroup));
+}
+
 /**
- * Stop a step that was cut short: as GitHub's runner does after a timeout, or with the shorter kill
- * of its process group once `interrupt` says the whole run stops, even when that comes while the
- * runner's sequence is under way. `ok: false` when the guest did not confirm it in time.
+ * Stop a step that was cut short: as GitHub's runner does after a timeout, or with `killStepGroup`
+ * once `lastStep` says no step runs after it, even when that comes while the runner's sequence is
+ * under way. `ok: false` when the guest did not confirm it in time.
  */
 export async function stopStep(
   call: GuestCall,
   files: StepFiles,
-  interrupt: AbortSignal,
+  lastStep: AbortSignal,
 ): Promise<Deadlined<void>> {
-  if (!interrupt.aborted) {
-    const cancelled = await runKill(call, cancelStepArgv(files), interrupt);
-    if (cancelled.ok || !interrupt.aborted) {
+  if (!lastStep.aborted) {
+    const cancelled = await runKill(call, cancelStepArgv(files), lastStep);
+    if (cancelled.ok || !lastStep.aborted) {
       return cancelled;
     }
   }
-  return runKill(call, killGroupArgv(files.processGroup));
+  return killStepGroup(call, files);
 }

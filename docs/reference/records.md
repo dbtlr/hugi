@@ -42,6 +42,12 @@ interrupted during step 5 "Test"
 the guest agent stopped answering while the step ran (during step 5 "Test")
 ```
 
+[Steps with `always()`](workflows.md#after-the-job-timeout) can fail after a
+job timeout. If `detail` says that the job timed out during a step, Hugi
+ignores later failures. If no step up to that one failed, that step explains
+the run, even if it exited successfully. A job timeout that passes while Hugi
+reads a finished step's command files or copies its log names that step.
+
 **Install tools** and **Tool environment** both use step 0, in that order.
 Hugi records **Tool environment** even when it succeeds.
 **Install tools from mise config** runs after checkout but takes the number

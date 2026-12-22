@@ -97,6 +97,35 @@ test("a failing step's detail gives the documented status description without re
   ).toBe(`Failed at Test: job timed out after 30 minutes [run ${RUN_ID}] (merge cccccccccccc)`);
 });
 
+/** The record of a run whose job timed out during step 2, "Report". */
+const timedOut = (steps: FinishedRecord['steps']) =>
+  sampleRecord({
+    detail: 'job timed out after 30 minutes during step 2 "Report"',
+    reason: 'timeout',
+    steps,
+  });
+
+describe('a run whose job timed out while always steps still had to run', () => {
+  const report = { index: 2, log: '02-report.log', name: 'Report', outcome: 'success' };
+  const cleanup = { index: 3, log: '03-cleanup.log', name: 'Cleanup', outcome: 'failure' };
+
+  test('is explained by the step the timeout hit, not by a later failure, even if that step passed', () => {
+    const passed = timedOut([report, cleanup]);
+    expect(explainingStep(passed)?.name).toBe('Report');
+    expect(descriptionOf(passed)).toBe(
+      `Failed at Report: job timed out after 30 minutes [run ${RUN_ID}]`,
+    );
+    expect(explainingStep(timedOut([{ ...report, outcome: 'timeout' }, cleanup]))?.name).toBe(
+      'Report',
+    );
+  });
+
+  test('is explained by a failure before the timeout', () => {
+    const build = { index: 1, log: '01-build.log', name: 'Build', outcome: 'failure' };
+    expect(explainingStep(timedOut([build, report, cleanup]))?.name).toBe('Build');
+  });
+});
+
 describe('a run interrupted during a step', () => {
   const steps = [
     { index: 0, log: '00-install-tools.log', name: 'Install tools', outcome: 'success' },

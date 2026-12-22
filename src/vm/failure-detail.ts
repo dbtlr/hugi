@@ -21,6 +21,13 @@ export function describeJobTimeout(minutes: number, step?: StepRef): string {
   return step ? `${base} during ${namingStep(step).trimEnd()}` : base;
 }
 
+/** The `job timed out after N minutes` of a detail `describeJobTimeout` wrote for `step`, if it is one. */
+export function jobTimeoutDuring(detail: string, step: StepRef): string | undefined {
+  const during = ` during ${namingStep(step).trimEnd()}`;
+  const head = detail.endsWith(during) ? detail.slice(0, -during.length) : '';
+  return /^job timed out after \d+ minutes$/u.test(head) ? head : undefined;
+}
+
 /** The infrastructure failure of a step that never finished: `<error> (during step 2 "Test")`. */
 export const describeVmLoss = (step: StepRef, error: string | undefined): string =>
   `${error ?? 'the VM was lost'} (during ${namingStep(step).trimEnd()})`;
@@ -53,12 +60,9 @@ export function describeFailure(result: FailedStep): string {
  * stands.
  */
 export function failureCause(detail: string, step: StepRef): string {
-  const during = ` during ${namingStep(step).trimEnd()}`;
-  if (detail.endsWith(during)) {
-    const head = detail.slice(0, -during.length);
-    if (/^job timed out after \d+ minutes$/u.test(head)) {
-      return head;
-    }
+  const jobTimeout = jobTimeoutDuring(detail, step);
+  if (jobTimeout !== undefined) {
+    return jobTimeout;
   }
   const prefix = namingStep(step);
   if (!detail.startsWith(prefix)) {
