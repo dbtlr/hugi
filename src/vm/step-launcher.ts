@@ -9,8 +9,9 @@
  * the step's shell with output going to a guest log file, and writes the
  * shell's exit status to a file when the shell's process exits. The host polls
  * for that status, so a step ends when its script exits, as on GitHub, even
- * while a background child it started still holds the output open. The host
- * kills a timed-out step by signalling the whole process group.
+ * while a background child it started still holds the output open. The shell's
+ * own process id is recorded too: the host stops a timed-out step by signalling
+ * the shell, as GitHub's runner does, and an interrupted one by its group.
  *
  * The rest of the step's environment reaches only the step's shell: the
  * supervisor starts it through `/usr/bin/env` with each variable as an
@@ -102,10 +103,15 @@ const START_SESSION = `/usr/bin/perl -e 'use POSIX (); POSIX::setsid() or die "s
 /** The variables Hugi sets for every step, which the workflow's environment does not replace. */
 const HUGI_OWNED = ['PATH', 'GITHUB_ENV', 'GITHUB_PATH', 'GITHUB_OUTPUT'];
 
+/** Records its own process id in the file `$0` names, then becomes the command in its arguments. */
+const RECORD_PID_AND_EXEC = `/bin/bash -c 'echo $$ > "$0"; exec "$@"'`;
+
 /**
  * The supervisor: runs the step shell in the working directory with the step's environment, then
- * records its exit status. `env` execs the shell, so the shell stays in the supervisor's process
- * group and its exit status is the step's.
+ * records its exit status. The recording bash execs `env`, which execs the shell, so the recorded
+ * process id is the shell's, the shell stays in the supervisor's process group, and its exit status
+ * is the step's. The supervisor's own stderr is discarded meanwhile: bash reports there a child
+ * that a signal ends, and would put its whole command line in the step's log.
  */
 function supervisorScript(step: RunStep, env: Environment, files: StepFiles): string {
   const workingDirectory = step.workingDirectory
@@ -122,8 +128,11 @@ function supervisorScript(step: RunStep, env: Environment, files: StepFiles): st
     `exec >> ${shellQuote(files.log)} 2>&1 < /dev/null`,
     `echo $$ > ${shellQuote(files.processGroup)}`,
     `if cd ${shellQuote(workingDirectory)}; then`,
-    `  ${shell}`,
+    '  {',
+    `  ${RECORD_PID_AND_EXEC} ${shellQuote(files.shellPid)} \\`,
+    `  ${shell} 2>&3 3>&-`,
     '  code=$?',
+    '  } 3>&2 2> /dev/null',
     'else',
     '  code=1',
     'fi',

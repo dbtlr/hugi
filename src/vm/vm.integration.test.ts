@@ -19,13 +19,18 @@ import type { ActionStep, PlanStep, RunStep, StepPlan } from '../lane/step-plan'
 import { openHostSource } from '../source/host-source';
 import type { GuestSource } from '../source/host-source';
 import { systemClock } from './clock';
+import { withoutToolEnvironment } from './fake-tart';
 import { stepFiles } from './guest-paths';
 import { readFileArgv } from './housekeeping';
-import { runInVm, SERVICE_VM_PREFIX, VM_NAME_PREFIX } from './lifecycle';
+import { runInVm as runInVmAsIs, SERVICE_VM_PREFIX, VM_NAME_PREFIX } from './lifecycle';
 import type { RunRequest } from './run-request';
 import { sweepVms } from './sweep';
 import { createTartCli } from './tart-cli';
 import { assertVmPrefix } from './vm-prefix';
+
+/** The run as these tests read it: its steps without the passing "Tool environment" step. */
+const runInVm = async (...args: Parameters<typeof runInVmAsIs>) =>
+  withoutToolEnvironment(await runInVmAsIs(...args));
 
 const DEFAULT_IMAGE =
   'ghcr.io/cirruslabs/macos-sequoia-base@sha256:4947ac5ab1b2fdc46ab856132d2ba958f8e45b5f85192c66370dafc028c514dd';
@@ -198,12 +203,6 @@ const pgrepScript = (pattern: string, onMatch: string, onNone: string): string =
     `elif [ "$status" -eq 1 ]; then ${onNone}`,
     'else echo "pgrep scan failed with status $status: $found"; exit 2; fi',
   ].join('\n');
-
-/** An `always` step that fails when any process from the marked command survives. */
-const noSurvivor = (index: number, marker: string): RunStep =>
-  step(index, pgrepScript(marker, 'echo "SURVIVOR: $found"; exit 1', 'echo no survivor'), {
-    when: 'always',
-  });
 
 describe.skipIf(!enabled)('runInVm in a real VM', () => {
   let scratch: string;
@@ -380,18 +379,69 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
   );
 
   test(
-    'a step that ignores SIGTERM is killed with its whole process group at its timeout',
+    "a timed-out step's INT trap writes GITHUB_ENV for a later always step",
     async () => {
       await waitForFreeSlot();
-      const req = request('step-timeout', [
-        step(1, "trap '' TERM\nsleep 6002 &\nsleep 6003", { timeoutMinutes: 0.25 }),
-        noSurvivor(2, 'sleep 600[23]'),
+      const req = request('step-timeout-trap', [
+        step(
+          1,
+          'trap \'echo "FROM_TRAP=written" >> "$GITHUB_ENV"; exit 1\' INT\necho waiting\nsleep 6010 &\nwait',
+          { timeoutMinutes: 0.25 },
+        ),
+        step(2, 'echo "trap=$FROM_TRAP"', { when: 'always' }),
       ]);
       const deps = realDeps();
       const result = await runInVm(req, deps);
       expect(result).toMatchObject({ reason: 'step-failed', verdict: 'fail' });
       expect(result.steps.map((s) => s.outcome)).toEqual(['timeout', 'success']);
-      expect(logOf(req, '02-step-2.log')).toContain('no survivor');
+      expect(logOf(req, '01-step-1.log')).toBe('waiting\n');
+      expect(logOf(req, '02-step-2.log')).toContain('trap=written');
+      expect(await vmRemains(deps.vm)).toBe(false);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // GitHub's runner signals the step's shell alone at every stage, SIGKILL included, so the shell's
+  // children outlive it and run beside later steps until the job ends. Hugi's go with the VM.
+  test(
+    'a step shell that ignores SIGINT and SIGTERM is killed at its timeout, and its children run on beside the next step',
+    async () => {
+      await waitForFreeSlot();
+      const req = request('step-timeout', [
+        step(
+          1,
+          'echo "KEPT=yes" >> "$GITHUB_ENV"\necho working\ntrap \'\' INT TERM\nsleep 6002 &\nsleep 6003',
+          { timeoutMinutes: 0.25 },
+        ),
+        step(
+          2,
+          [
+            'echo "kept=$KEPT"',
+            pgrepScript(
+              'step-01/script[.]sh',
+              'echo "SHELL ALIVE: $found"; exit 1',
+              'echo shell gone',
+            ),
+            ...['6002', '6003'].map((marker) =>
+              pgrepScript(
+                `sleep ${marker}`,
+                `echo "${marker} runs on"`,
+                `echo "${marker} gone"; exit 1`,
+              ),
+            ),
+          ].join('\n'),
+          { when: 'always' },
+        ),
+      ]);
+      const deps = realDeps();
+      const result = await runInVm(req, deps);
+      expect(result).toMatchObject({ reason: 'step-failed', verdict: 'fail' });
+      expect(result.steps.map((s) => s.outcome)).toEqual(['timeout', 'success']);
+      // The children hold the step's log open, and Hugi collects it and the command files anyway.
+      expect(logOf(req, '01-step-1.log')).toBe('working\n');
+      expect(logOf(req, '02-step-2.log')).toBe(
+        'kept=yes\nshell gone\n6002 runs on\n6003 runs on\n',
+      );
       expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,

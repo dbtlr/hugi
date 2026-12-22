@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 
 import type { RunStep } from '../lane/step-plan';
 import { GUEST_RUNNER_PATHS, stepFiles } from './guest-paths';
+import { cancelStepArgv } from './housekeeping';
 import { stepLogName } from './logs';
 import { shellQuote } from './shell';
 import { buildStepLauncher, guestPath, shellCommand } from './step-launcher';
@@ -156,17 +157,37 @@ describe("the step's environment", () => {
   });
 });
 
+/** Text that names guest paths, with the guest's directories moved under the scratch directory. */
+const localTo =
+  (dir: string) =>
+  (text: string): string =>
+    text.replaceAll(dirname(GUEST_RUNNER_PATHS.workspace), dir);
+
+/** Stop the step the launcher started under `dir`, as a timeout does. */
+function cancelStep(dir: string): void {
+  const [shell = '', ...args] = cancelStepArgv(stepFiles(7)).map(localTo(dir));
+  execFileSync(shell, args);
+}
+
+/** Wait up to ten seconds for a file to exist. */
+function waitForFile(path: string): void {
+  for (let waited = 0; !existsSync(path) && waited < 10_000; waited += 50) {
+    Bun.sleepSync(50);
+  }
+}
+
 /**
  * Run the generated launcher under the host's `/bin/bash` (3.2, as the guest's), with the guest's
  * directories moved under a scratch directory, then wait up to ten seconds for the step's status.
+ * `whileRunning` runs once the launcher has returned, before that wait.
  */
 function runLauncher(
   dir: string,
   env: Record<string, string>,
   script: string,
+  whileRunning: () => void = () => undefined,
 ): { readonly log: string; readonly status: string | undefined } {
-  const guestRoot = dirname(GUEST_RUNNER_PATHS.workspace);
-  const local = (text: string): string => text.replaceAll(guestRoot, dir);
+  const local = localTo(dir);
   const files = stepFiles(7);
   mkdirSync(local(GUEST_RUNNER_PATHS.workspace), { recursive: true });
   mkdirSync(local(GUEST_RUNNER_PATHS.temp), { recursive: true });
@@ -175,10 +196,9 @@ function runLauncher(
     env: { PATH: '/usr/bin:/bin' },
     input: local(launch({ env, step: { ...step, script } })),
   });
+  whileRunning();
   const status = local(files.status);
-  for (let waited = 0; !existsSync(status) && waited < 10_000; waited += 50) {
-    Bun.sleepSync(50);
-  }
+  waitForFile(status);
   return {
     log: readFileSync(local(files.log), 'utf8'),
     status: existsSync(status) ? readFileSync(status, 'utf8').trim() : undefined,
@@ -250,6 +270,70 @@ describe('the generated launcher, run by a real bash', () => {
     expect(ran.status, ran.log).toBe('0');
     expect(ran.log).toContain('+ echo traced');
     expect(ran.log).not.toContain('code=');
+  });
+
+  test("records the pid of the step's own shell, not the supervisor's", () => {
+    const seen = join(dir, 'seen');
+    const ran = runLauncher(dir, {}, `echo $$ > ${shellQuote(seen)}`);
+    expect(ran.status, ran.log).toBe('0');
+    const pid = readFileSync(seen, 'utf8').trim();
+    const files = stepFiles(7);
+    expect(readFileSync(localTo(dir)(files.shellPid), 'utf8').trim()).toBe(pid);
+    expect(readFileSync(localTo(dir)(files.processGroup), 'utf8').trim()).not.toBe(pid);
+  });
+
+  // The count is that of the guest's bash 3.2, which macOS also ships as /bin/bash. Hosted CI's
+  // Linux bash reports 2 for the same launcher.
+  test.skipIf(process.platform !== 'darwin')(
+    "recording the pid leaves the step shell's SHLVL as it was",
+    () => {
+      const seen = join(dir, 'seen');
+      const ran = runLauncher(dir, {}, `echo "$SHLVL" > ${shellQuote(seen)}`);
+      expect(ran.status, ran.log).toBe('0');
+      // The launcher's bash, the supervisor, and the step's shell; recording the pid adds none.
+      expect(readFileSync(seen, 'utf8').trim()).toBe('3');
+    },
+  );
+
+  test("a cut-short step's INT trap writes GITHUB_ENV, and its log holds only its own output", () => {
+    const ready = join(dir, 'ready');
+    const ran = runLauncher(
+      dir,
+      { MARKED: 'value' },
+      `trap 'echo TRAPPED=yes >> "$GITHUB_ENV"; trap - INT; kill -INT $$' INT\nsleep 30 &\nchild=$!\ntrap 'kill $child' EXIT\necho working\n: > ${shellQuote(ready)}\nwait`,
+      () => {
+        waitForFile(ready);
+        cancelStep(dir);
+      },
+    );
+    expect(ran.status).not.toBe('0');
+    expect(readFileSync(localTo(dir)(stepFiles(7).env), 'utf8')).toBe('TRAPPED=yes\n');
+    expect(ran.log).toBe('working\n');
+  });
+
+  test('a cut-short step ends with its shell, while a child it left still holds its log open', () => {
+    const child = join(dir, 'child');
+    const ran = runLauncher(
+      dir,
+      {},
+      `echo LEFT=yes >> "$GITHUB_ENV"\ntrap 'exit 3' INT\nsleep 30 &\necho $! > ${shellQuote(child)}.tmp\necho working\n/bin/mv ${shellQuote(child)}.tmp ${shellQuote(child)}\nwait`,
+      () => {
+        waitForFile(child);
+        cancelStep(dir);
+      },
+    );
+    const pid = Number(readFileSync(child, 'utf8'));
+    // Signal 0 throws when the process is gone.
+    expect(process.kill(pid, 0)).toBe(true);
+    process.kill(pid, 'SIGKILL');
+    expect(ran).toEqual({ log: 'working\n', status: '3' });
+    expect(readFileSync(localTo(dir)(stepFiles(7).env), 'utf8')).toBe('LEFT=yes\n');
+  });
+
+  test("a shell a signal ends leaves no line of Hugi's own in the step's log", () => {
+    const ran = runLauncher(dir, { MARKED: 'value' }, 'echo working\nkill -TERM $$');
+    expect(ran.status).toBe('143');
+    expect(ran.log).toBe('working\n');
   });
 
   test('a BASH_ENV is sourced by the step shell alone', () => {

@@ -6,7 +6,8 @@
  * Each step starts detached in its own session (see `step-launcher.ts`); the
  * host polls for the exit status the step's supervisor writes, then copies the
  * step's log from the guest. A step that outlives its timeout, or runs when the
- * job times out or Hugi is interrupted, is killed with its whole process group.
+ * job times out, is stopped as GitHub's runner stops it; one that runs when Hugi is
+ * interrupted is killed with its whole process group (`stopStep` in `./housekeeping`).
  * As on GitHub's runner, a step that timed out still has its command files applied,
  * after the kill. Hugi's own interrupt skips them, since no later step runs after it.
  * A VM that exits, or a guest agent that stops answering, ends the run as
@@ -48,7 +49,7 @@ import { stepFiles } from './guest-paths';
 import type { StepFiles } from './guest-paths';
 import { runHostStep } from './host-step';
 import type { HostStepContext, HostStepRun, HostStepVerdict } from './host-step';
-import { copyGuestFile, killProcessGroup, readGuestFile } from './housekeeping';
+import { copyGuestFile, readGuestFile, stopStep } from './housekeeping';
 import type { GuestCall } from './housekeeping';
 import { openLogFile, stepLogName } from './logs';
 import { runMiseActionStep } from './mise-action-step';
@@ -427,11 +428,13 @@ async function runOneStep(
     return { carried, end: 'vm-lost', result: { ...base, error, outcome: 'failure' } };
   }
   if (waited.kind === 'cut-short') {
-    const end = cutShortBy(timedOut, jobLimited);
-    const killed = await killProcessGroup(guestCall(ctx), files.processGroup);
+    const killed = await stopStep(guestCall(ctx), files, ctx.interrupt);
     if (!killed.ok) {
       ctx.warn(`could not kill step ${step.index} in ${ctx.vm}: ${killed.why}`);
     }
+    // Stopping a step takes up to ten seconds, and the job deadline can pass meanwhile. GitHub
+    // cancels the job then, whatever the step's own timeout or continue-on-error would have given.
+    const end = cutShortBy(timedOut, jobLimited || ctx.clock.now() >= ctx.jobDeadline);
     if (end === 'interrupted') {
       const logFile = await copyLog(ctx, step, files);
       return { carried, end, result: { ...base, logFile, outcome: 'failure' } };

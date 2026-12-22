@@ -64,14 +64,36 @@ Valid entries before an error still apply.
 - Each attempt to set `NODE_OPTIONS` through `GITHUB_ENV` produces a logged refusal, regardless of case.
 - Path lines end at `\r\n`, `\r`, or `\n`. Hugi skips empty lines and preserves whitespace. New directories precede the existing `PATH`.
 
+## Timeouts
+
+When its own timeout or the job timeout cuts a `run` step short, Hugi stops the
+step's shell with the signals and waits of GitHub's runner.
+
+1. Hugi sends SIGINT to the shell and waits up to 7.5 seconds.
+2. If the shell is still running, Hugi sends SIGTERM to the shell and waits up to 2.5 seconds.
+3. If the shell is still running, Hugi sends SIGKILL to the shell.
+
+The sequence ends as soon as the shell exits. Every signal goes to the shell
+alone. The step's other processes keep running, beside any later steps, until
+Hugi deletes the VM. After the shell exits, Hugi reads the command files,
+including what a trap in the shell wrote.
+
+An interrupt of `hugi run` or a stop of the service uses a shorter sequence.
+Hugi sends SIGTERM to the process group, then SIGKILL after 5 seconds.
+It does not apply the step's command files.
+
 ## Differences from GitHub
 
 GitHub compares path entries using the current culture. It can treat two
 paths as equal when they differ by a soft hyphen. Hugi keeps both.
 
-On step timeout, GitHub sends SIGINT to the shell and waits. Hugi sends
-SIGTERM to the process group. A shell's INT trap can therefore write a
-command file on GitHub alone.
-
 After a job timeout, GitHub still runs steps with `always()`. Hugi skips
 all remaining steps. Both fail the run.
+
+When a step's other processes still hold its output open after the shell
+exits, GitHub waits up to 5 seconds before it reads the command files. Hugi
+reads them at once, so a later write counts on GitHub alone.
+
+GitHub stops a timed-out `jdx/mise-action` step with the same signals as a
+`run` step, so a tool install it started can run on. Hugi ends the step's
+guest command, and the install with it.

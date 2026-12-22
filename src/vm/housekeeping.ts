@@ -6,31 +6,79 @@
  */
 import { withDeadline } from './deadline';
 import type { Deadlined } from './deadline';
+import type { StepFiles } from './guest-paths';
 import type { Clock, Tart } from './tart';
 
 /** The marker argument that names each guest command, for `ps` and for the test fake. */
 export const READ_FILE_MARKER = 'hugi-read';
 export const KILL_GROUP_MARKER = 'hugi-kill';
+export const CANCEL_STEP_MARKER = 'hugi-cancel';
 
 /** Prints the file, or nothing when it does not exist; exits 0 either way while the agent works. */
 export function readFileArgv(path: string): string[] {
   return ['sh', '-c', 'test ! -e "$1" || exec cat "$1"', READ_FILE_MARKER, path];
 }
 
-/** Grace a timed-out step gets between SIGTERM and SIGKILL, in half-second polls. */
-const KILL_GRACE_POLLS = 10;
+/** How often, in milliseconds, a kill script asks whether its target has exited. */
+const KILL_POLL_MS = 500;
+const pollsIn = (milliseconds: number): number => milliseconds / KILL_POLL_MS;
+const SLEEP_ONE_POLL = `sleep ${KILL_POLL_MS / 1000}`;
+
+/** How long a step's shell gets after SIGINT, then after SIGTERM: the waits of GitHub's runner. */
+const CANCEL_INT_WAIT_MS = 7500;
+const CANCEL_TERM_WAIT_MS = 2500;
+
+/** The longest `cancelStepArgv` waits; the housekeeping deadline must outlast it. */
+export const CANCEL_SEQUENCE_MS = CANCEL_INT_WAIT_MS + CANCEL_TERM_WAIT_MS;
+
+/**
+ * Stops a step a timeout cut short as GitHub's runner does (actions/runner v2.338.2,
+ * `ProcessInvoker.CancelAndKillProcessTree`): SIGINT to the step's shell, SIGTERM once the first
+ * wait passes, and SIGKILL once the second does. The shell's exit ends the sequence. Every signal
+ * goes to the shell alone, SIGKILL too: on macOS the runner's "process tree" kill is .NET's
+ * `Process.Kill()`, which signals one process. The step's other processes run on until the VM is
+ * deleted, which stands in for the runner's orphan cleanup at the end of the job. A step whose
+ * shell has recorded no pid is killed by its group, so it cannot start late and run beside the next
+ * step. Exits 0 when there is nothing to stop, which includes a step whose supervisor has not yet
+ * recorded its group: that step still starts.
+ */
+export function cancelStepArgv(files: Pick<StepFiles, 'processGroup' | 'shellPid'>): string[] {
+  const script = [
+    'pg=$(cat "$1" 2>/dev/null) || exit 0',
+    'shell=$(cat "$2" 2>/dev/null)',
+    // Returns once the polls run out with the shell still alive; its exit ends the script.
+    'outlives() {',
+    '  i=0',
+    '  while kill -0 "$shell" 2>/dev/null || exit 0; do',
+    `    [ $i -lt "$1" ] || return 0; ${SLEEP_ONE_POLL}; i=$((i+1))`,
+    '  done',
+    '}',
+    'if [ -z "$shell" ]; then kill -KILL -- "-$pg" 2>/dev/null; exit 0; fi',
+    'kill -INT "$shell" 2>/dev/null || exit 0',
+    `outlives ${pollsIn(CANCEL_INT_WAIT_MS)}`,
+    'kill -TERM "$shell" 2>/dev/null || exit 0',
+    `outlives ${pollsIn(CANCEL_TERM_WAIT_MS)}`,
+    'kill -KILL "$shell" 2>/dev/null',
+    'exit 0',
+  ].join('\n');
+  return ['sh', '-c', script, CANCEL_STEP_MARKER, files.processGroup, files.shellPid];
+}
+
+/** Grace a step gets between SIGTERM and SIGKILL when the whole run stops. */
+const KILL_GRACE_MS = 5000;
 
 /**
  * Signals the process group named in the file: SIGTERM, then SIGKILL once a
  * short grace passes with any member still alive. Exits 0 when there is no
- * group to kill.
+ * group to kill. For a stop of the whole run, which has less time than
+ * `cancelStepArgv` takes.
  */
 export function killGroupArgv(processGroupFile: string): string[] {
   const script = [
     'pg=$(cat "$1" 2>/dev/null) || exit 0',
     'kill -TERM -- "-$pg" 2>/dev/null || exit 0',
     'i=0',
-    `while [ $i -lt ${KILL_GRACE_POLLS} ]; do kill -0 -- "-$pg" 2>/dev/null || exit 0; sleep 0.5; i=$((i+1)); done`,
+    `while [ $i -lt ${pollsIn(KILL_GRACE_MS)} ]; do kill -0 -- "-$pg" 2>/dev/null || exit 0; ${SLEEP_ONE_POLL}; i=$((i+1)); done`,
     'kill -KILL -- "-$pg" 2>/dev/null',
     'exit 0',
   ].join('\n');
@@ -92,22 +140,40 @@ export async function readGuestFile(
   return copied.ok ? { ...copied, value: text } : copied;
 }
 
-/** Kill the process group a step recorded; `ok: false` when the guest did not confirm it in time. */
-export async function killProcessGroup(
+/** Run a kill script in the guest; `ok: false` when the guest did not confirm it in time. */
+async function runKill(
   call: GuestCall,
-  processGroupFile: string,
+  argv: string[],
+  parent?: AbortSignal,
 ): Promise<Deadlined<void>> {
   return withDeadline(
     call.clock,
     call.deadlineMs,
     async (signal) => {
-      const { exitCode } = await call.tart.exec(call.vm, killGroupArgv(processGroupFile), {
-        signal,
-      });
+      const { exitCode } = await call.tart.exec(call.vm, argv, { signal });
       if (exitCode !== 0) {
         throw new Error(`the kill exited ${exitCode}`);
       }
     },
-    { waitForWork: false },
+    { parent, waitForWork: false },
   );
+}
+
+/**
+ * Stop a step that was cut short: as GitHub's runner does after a timeout, or with the shorter kill
+ * of its process group once `interrupt` says the whole run stops, even when that comes while the
+ * runner's sequence is under way. `ok: false` when the guest did not confirm it in time.
+ */
+export async function stopStep(
+  call: GuestCall,
+  files: StepFiles,
+  interrupt: AbortSignal,
+): Promise<Deadlined<void>> {
+  if (!interrupt.aborted) {
+    const cancelled = await runKill(call, cancelStepArgv(files), interrupt);
+    if (cancelled.ok || !interrupt.aborted) {
+      return cancelled;
+    }
+  }
+  return runKill(call, killGroupArgv(files.processGroup));
 }

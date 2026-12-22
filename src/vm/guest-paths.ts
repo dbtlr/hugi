@@ -40,6 +40,8 @@ export type StepFiles = {
   readonly status: string;
   /** The id of the step's process group, which is also its session. */
   readonly processGroup: string;
+  /** The process id of the step's own shell, which GitHub's runner signals when a step times out. */
+  readonly shellPid: string;
   /** The step's fresh `GITHUB_ENV`, `GITHUB_PATH`, and `GITHUB_OUTPUT` files. */
   readonly env: string;
   readonly path: string;
@@ -60,6 +62,7 @@ export function stepFiles(index: number): StepFiles {
     path: `${directory}/github_path`,
     processGroup: `${directory}/pgid`,
     script: `${directory}/script.sh`,
+    shellPid: `${directory}/shell-pid`,
     status: `${directory}/status`,
   };
 }

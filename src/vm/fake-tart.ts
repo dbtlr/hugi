@@ -3,7 +3,7 @@
 import type { Child, ChildExit, Host } from '@loomcli/core';
 
 import { GUEST_RUNNER_PATHS, GUEST_TOOL_FILES, miseActionFiles, stepFiles } from './guest-paths';
-import { KILL_GROUP_MARKER, READ_FILE_MARKER } from './housekeeping';
+import { CANCEL_STEP_MARKER, KILL_GROUP_MARKER, READ_FILE_MARKER } from './housekeeping';
 import type { RunResult } from './run-request';
 import { TartCallError } from './tart';
 import type {
@@ -139,7 +139,8 @@ export type StepBehavior = {
  * escalation time use `createTartCli(new FakeSpawn(...))` instead.
  */
 export type Wedged = {
-  kill?: boolean;
+  /** The stop of a step a timeout cut short. */
+  cancel?: boolean;
   logCopy?: boolean;
   statusPoll?: boolean;
   stop?: boolean;
@@ -381,6 +382,9 @@ export class FakeTart implements Tart {
     if (argv[3] === READ_FILE_MARKER) {
       return this.read(argv[4]!, options);
     }
+    if (argv[3] === CANCEL_STEP_MARKER) {
+      return this.kill(argv[4]!, options, this.guest.wedged?.cancel);
+    }
     if (argv[3] === KILL_GROUP_MARKER) {
       return this.kill(argv[4]!, options);
     }
@@ -520,9 +524,13 @@ export class FakeTart implements Tart {
     return { exitCode: 0 };
   }
 
-  private async kill(processGroupFile: string, options: ExecOptions): Promise<ExecResult> {
+  private async kill(
+    processGroupFile: string,
+    options: ExecOptions,
+    wedged = false,
+  ): Promise<ExecResult> {
     this.events.push('kill step');
-    if (this.guest.wedged?.kill) {
+    if (wedged) {
       await untilAborted(options.signal);
       return { exitCode: ABORTED_EXIT_CODE };
     }
@@ -555,6 +563,7 @@ export class FakeTart implements Tart {
     this.files.set(files.path, behavior.appendsPath ?? '');
     this.files.set(files.output, behavior.appendsOutput ?? '');
     this.files.set(files.processGroup, `${1000 + index}\n`);
+    this.files.set(files.shellPid, `${2000 + index}\n`);
     if (behavior.hangs) {
       return;
     }
