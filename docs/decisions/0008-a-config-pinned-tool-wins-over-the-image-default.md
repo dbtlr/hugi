@@ -4,7 +4,7 @@ title: ADR-0008 - A tool the mise config pins wins over the image's default
 description: Under tools mise, the later steps take each variable from the config's tool environment, except a variable that a workflow tool sets, which keeps the first tool environment's value. An environment of the workflow tools alone, computed with every mise config kept out, names those variables. A Rust version the config pins then sets RUSTUP_TOOLCHAIN instead of the image's.
 status: accepted
 created: 2026-11-25
-modified: 2026-11-25
+modified: 2026-12-22
 ---
 # ADR-0008 - A tool the mise config pins wins over the image's default
 
@@ -24,7 +24,7 @@ The workflow tools' variables have to keep winning. The config environment is co
 
 ## Decision
 
-For a `tools: mise` lane, the "Tool environment" step computes two more things after the first tool environment, from the same environment and before the checkout: the workflow tools' bin directories (`mise bin-paths`, in the same directory as the first), and an environment of the workflow tools alone. That environment is `mise env --json` run with the workflow tools' per-tool version variables and `MISE_NO_ENV=1`, and with every mise config kept from loading, by the isolation that ADR-0007 gives a `jdx/mise-action` step's own commands: an empty `MISE_CONFIG_DIR`, a `MISE_GLOBAL_CONFIG_FILE` inside it, and `MISE_CEILING_PATHS` above the workspace. It runs in that empty config directory, which is Hugi's own, under the ceiling and outside the workspace. With no config, mise sets only the variables of the tools that the version variables name, so this environment's variables, other than `PATH`, are the ones the workflow tools set. Only their names are used; the values come from the other two environments. A non-zero exit of either fails the "Tool environment" step, as a failure of `mise env --json` does. Their output is read by "Install tools from mise config", and output it cannot read fails that step.
+For a `tools: mise` lane, the "Tool environment" step computes two more things after the first tool environment, from the same environment and before the checkout: the workflow tools' bin directories (`mise bin-paths`, in the same directory as the first), and an environment of the workflow tools alone. That environment is `mise env --json` run with the workflow tools' per-tool version variables and `MISE_NO_ENV=1`, and with every mise config kept from loading, by the isolation that ADR-0007 gives a `jdx/mise-action` step's own commands: an empty `MISE_CONFIG_DIR`, a `MISE_GLOBAL_CONFIG_FILE` inside it, and `MISE_CEILING_PATHS` above the workspace. [ADR-0009](0009-the-mise-isolation-keeps-out-the-system-config.md) amends this list: the isolation also sets `MISE_SYSTEM_CONFIG_DIR` and `MISE_SYSTEM_CONFIG_FILE`. It runs in that empty config directory, which is Hugi's own, under the ceiling and outside the workspace. With no config, mise sets only the variables of the tools that the version variables name, so this environment's variables, other than `PATH`, are the ones the workflow tools set. Only their names are used; the values come from the other two environments. A non-zero exit of either fails the "Tool environment" step, as a failure of `mise env --json` does. Their output is read by "Install tools from mise config", and output it cannot read fails that step.
 
 Both are computed before the checkout puts the repository's files in the workspace, and from the same inputs as the first tool environment, the plan's `env` not among them. So a `[plugins]` entry in the config named after a workflow tool, which `mise install` would put in mise's data directory in place of that tool, cannot change them, and a variable in the plan's `env` cannot make a tool the workflow tools'.
 
@@ -34,7 +34,7 @@ So a tool that the config pins and the workflow does not sets its variables, suc
 
 A tool that the config pins can set a variable that no workflow tool sets, such as `RUSTC_WRAPPER` or `NODE_OPTIONS` from a plugin's environment, and then the steps run with it. That can change how a workflow tool behaves. It held under ADR-0006 too, and it is accepted: the config is the source that the lane declared.
 
-The isolation keeps out the user's and the projects' config files, not mise's system config. The golden image has none; an image that added one pinning a tool would make that tool look like a workflow tool, and a config pin of it would lose to the image's again.
+The isolation keeps out the user's and the projects' config files, not mise's system config. The golden image has none; an image that added one pinning a tool would make that tool look like a workflow tool, and a config pin of it would lose to the image's again. [ADR-0009](0009-the-mise-isolation-keeps-out-the-system-config.md) amends this: the isolation keeps out the system config too.
 
 ## Considered options
 

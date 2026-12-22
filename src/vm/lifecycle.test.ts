@@ -1758,7 +1758,7 @@ describe('tools from the mise config (ADR-0006)', () => {
     expect(script).toContain(`mkdir -p '${dir}'`);
     expect(script).toContain(`cd '${dir}'`);
     expect(script).toContain(
-      `MISE_CEILING_PATHS='/Users/admin/hugi' MISE_CONFIG_DIR='${dir}' MISE_GLOBAL_CONFIG_FILE='${dir}/config.toml' MISE_NO_ENV=1 mise env --json > '/Users/admin/hugi/control/mise-workflow-environment.json'`,
+      `MISE_CEILING_PATHS='/Users/admin/hugi' MISE_CONFIG_DIR='${dir}' MISE_GLOBAL_CONFIG_FILE='${dir}/config.toml' MISE_SYSTEM_CONFIG_DIR='${dir}' MISE_SYSTEM_CONFIG_FILE='${dir}/system.toml' MISE_NO_ENV=1 mise env --json > '/Users/admin/hugi/control/mise-workflow-environment.json'`,
     );
   });
 

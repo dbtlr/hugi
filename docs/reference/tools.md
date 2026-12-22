@@ -51,6 +51,8 @@ configuration after checkout. It disables the mise lockfile. Later steps
 search workflow tool directories first, then the configuration's path,
 then the rest. Workflow tool variables override configuration variables.
 Configuration variables override image defaults.
+Image defaults come from the image's global and system mise configuration.
+A tool from either file does not become a workflow tool.
 
 For this install, Hugi excludes `BASH_ENV`, `ENV`, `SHELLOPTS`, `IFS`,
 `POSIXLY_CORRECT`, `POSIX_PEDANTIC`, `TMOUT`, and `BASH_FUNC_*` from

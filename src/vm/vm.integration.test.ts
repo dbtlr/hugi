@@ -798,6 +798,62 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
   );
 
   test.skipIf(!goldenEnabled)(
+    "tools: mise keeps the image's system mise config out of the workflow tools alone (ADR-0009)",
+    async () => {
+      await waitForFreeSlot();
+      const config = await miseConfigSource(
+        'config-system-rust',
+        '[tools]\nrust = { version = "1.95.0", profile = "minimal" }\n',
+      );
+      try {
+        const req = request('golden-system-config', [checkout(1), rustReport(2)], {
+          event: {
+            event: 'push',
+            refName: 'main',
+            refType: 'branch',
+            repository: 'dbtlr/hugi',
+            sha: config.sha,
+          },
+          image: GOLDEN_IMAGE,
+          source: config.snapshot.location,
+          toolSource: 'mise',
+        });
+        const deps = realDeps();
+        // The golden image has no system config, so write one into the run's clone before mise reads any.
+        let written = false;
+        const tart = {
+          ...deps.tart,
+          exec: async (...args: Parameters<typeof deps.tart.exec>) => {
+            if (args[2]?.stdin?.startsWith('# hugi-tool-env\n')) {
+              const write = await deps.tart.exec(deps.vm, ['bash', '-s'], {
+                stdin: [
+                  'set -e',
+                  'sudo -n mkdir -p /etc/mise',
+                  `printf '[tools]\\nrust = "1.97.1"\\n' | sudo -n tee /etc/mise/config.toml`,
+                ].join('\n'),
+              });
+              written = write.exitCode === 0;
+            }
+            return deps.tart.exec(...args);
+          },
+        };
+        const result = await runInVm(req, { ...deps, tart });
+        expect(written).toBe(true);
+        expect(result).toMatchObject({ reason: 'passed', verdict: 'pass' });
+        const report = logOf(req, '02-step-2.log');
+        // The report ends with the environment of the workflow tools alone, which holds no Rust.
+        expect(report).not.toContain('RUSTUP_TOOLCHAIN');
+        expect(report).toContain('toolchain=1.95.0');
+        expect(report).toContain('rustc 1.95.0');
+        expect(await vmRemains(deps.vm)).toBe(false);
+      } finally {
+        await config.snapshot.release();
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.skipIf(!goldenEnabled)(
     'pinned tools resolve from the tool environment, with no shims on PATH',
     async () => {
       await waitForFreeSlot();

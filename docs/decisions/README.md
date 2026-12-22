@@ -28,3 +28,4 @@ To change an accepted decision, supersede it or amend it in a new record.
 | [ADR-0006](0006-a-lane-chooses-where-its-tools-come-from.md) | accepted | The workflow supplies tools. A lane can also use the repository’s mise configuration. |
 | [ADR-0007](0007-a-workflow-installs-tools-from-its-mise-config.md) | accepted | The mise action runs at its own step in the guest. This amends ADR-0006. |
 | [ADR-0008](0008-a-config-pinned-tool-wins-over-the-image-default.md) | accepted | Workflow tool variables take precedence over configuration variables, which override image defaults. This amends ADR-0006 and ADR-0007. |
+| [ADR-0009](0009-the-mise-isolation-keeps-out-the-system-config.md) | accepted | Hugi's mise isolation also keeps out the system config. This amends ADR-0007 and ADR-0008. |

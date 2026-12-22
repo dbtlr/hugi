@@ -59,6 +59,7 @@ Hugi validates even unused inputs. Unknown inputs fail.
 - GitHub can download a newer eligible mise release. Pin `version` to detect a mismatch.
 - With caching enabled, an invalid Handlebars `cache_key` can fail on GitHub alone.
 - A guest without a token can hit GitHub's anonymous rate limit.
+- Hugi refuses `MISE_CEILING_PATHS`, `MISE_CONFIG_DIR`, `MISE_GLOBAL_CONFIG_FILE`, `MISE_SYSTEM_CONFIG_DIR`, `MISE_SYSTEM_CONFIG_FILE`, and `MISE_SYSTEM_DIR` in the step's environment before the action's first command. Hugi sets or overrides them to keep the image's mise config out of the step. Even `continue-on-error` cannot suppress this failure.
 - Hugi refuses `SHELLOPTS`, `IFS`, `POSIXLY_CORRECT`, `POSIX_PEDANTIC`, `TMOUT`, and `BASH_FUNC_*` before the action's first command. Even `continue-on-error` cannot suppress this failure. Set them only on command steps that need them. `BASH_ENV` and `ENV` still reach mise.
 
 ## Exported variables
