@@ -15,7 +15,7 @@ import type { HugiConfig } from '../config/schema';
 import { checkAppKey, createInstallationTokens, requireGitHubApp } from '../github/app-auth';
 import type { InstallationTokens } from '../github/app-auth';
 import { createGitHubReader, GitHubReadError } from '../github/client';
-import type { GitHubReader } from '../github/client';
+import type { GitHubReader, GitHubReaderOptions } from '../github/client';
 import type { Fetch, PullRequestFacts } from '../github/pull-request';
 import { createStatusReporter, withDetailsLinks } from '../github/statuses';
 import { pollRepositories } from '../queue/poll';
@@ -24,6 +24,7 @@ import { acquireServeLock, serveLockHolder } from '../service/lock';
 import { runCoordinator } from '../service/loop';
 import type { CoordinatorLog } from '../service/loop';
 import type { ProbeDeps } from '../service/probe';
+import { createRateLimitWait } from '../service/rate-limit-wait';
 import { createRunCandidate } from '../service/run-candidate';
 import type { RunCandidateDeps } from '../service/run-candidate';
 import { startService } from '../service/start';
@@ -197,12 +198,16 @@ export function serviceRunInVm(
  * GitHub answers 401 drops that repository's cached token, so the next read mints a fresh one
  * instead of failing until the cached token's refresh time (after an App reinstall, up to an hour).
  */
-export function perRepositoryReader(fetch: Fetch, tokens: InstallationTokens): GitHubReader {
+export function perRepositoryReader(
+  fetch: Fetch,
+  tokens: InstallationTokens,
+  github: Pick<GitHubReaderOptions, 'now' | 'onRateLimited'> = {},
+): GitHubReader {
   const readers = new Map<string, GitHubReader>();
   const readerOf = (repository: string): GitHubReader => {
     let reader = readers.get(repository);
     if (reader === undefined) {
-      reader = createGitHubReader({ fetch, token: tokens(repository) });
+      reader = createGitHubReader({ ...github, fetch, token: tokens(repository) });
       readers.set(repository, reader);
     }
     return reader;
@@ -240,17 +245,29 @@ async function coordinate(
   detailsOrigin: string | undefined,
 ): Promise<void> {
   const { fetch, host, log } = ports;
+  // One wait for every repository: any refusal holds them all, although GitHub counts the hourly
+  // limit per installation.
+  const rateLimit = createRateLimitWait({
+    clock: ports.clock,
+    log,
+    now: ports.now,
+    pollIntervalMs: config.pollIntervalSeconds * 1000,
+  });
+  const listening = { now: ports.now, onRateLimited: rateLimit.refused };
   const tokens = createInstallationTokens({
     app: requireGitHubApp(config),
     fetch,
     home: host.home,
+    now: () => ports.now().getTime(),
+    onRateLimited: rateLimit.refused,
     platform: host.platform,
     spawn: setup.spawn,
     uid: host.uid,
   });
-  const github = perRepositoryReader(fetch, tokens);
+  const github = perRepositoryReader(fetch, tokens, listening);
   const reporterFor = (origin: string | undefined) => {
     const reporter = createStatusReporter({
+      ...listening,
       fetch,
       invalidate: (repository) => tokens.invalidate(repository),
       token: tokens,
@@ -274,6 +291,7 @@ async function coordinate(
           openPullRequest(githubRepositorySpec(repository), facts),
         openPush: (repository, sha) => openSource(githubRepositorySpec(repository), sha),
       }),
+    rateLimit,
     report,
     reporter: reporterFor(detailsOrigin),
     runCandidate: createRunCandidate({

@@ -45,3 +45,14 @@ or an ID over 80 characters causes an error.
 If the [run page](run-page.md) is available, **Details** opens
 `<web.url>/runs/<run id>` on pending and final statuses with IDs.
 Statuses without an ID have no link.
+
+## Rate limits
+
+GitHub can refuse a status post, or the token request before it, for a rate limit.
+Hugi then starts a [rate-limit wait](coordinator.md#rate-limit-waits).
+
+| Refused status | What Hugi does |
+| --- | --- |
+| `pending` | Logs it and continues the run. Hugi does not send it again. |
+| `success` or `failure` | Keeps the verdict in memory. Posts it again after the wait, without running the lane, unless a poll finds a reason to [drop it](coordinator.md#retry-rules). |
+| Refused declaration (`hugi`) | Posts it again at a later poll, if the declaration is still refused. |

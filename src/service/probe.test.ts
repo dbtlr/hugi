@@ -191,3 +191,22 @@ test('a run being prepared shows its lane as preparing, and leaves no VM out of 
   );
   expect(rows['leftover VMs']).toBe('hugi-svc-run1, hugi-svc-old');
 });
+
+test('the last poll row shows a rate-limit wait and its end, until it has passed', async () => {
+  const until = '2026-11-19T10:40:00.000Z';
+  expect((await byName({ state: { ...state, pollsHeldUntil: until } }))['last poll']).toBe(
+    `2026-11-19T10:07:00.000Z (3m ago), ok; polling waits on a GitHub rate limit until ${until}`,
+  );
+  const past = { ...state, pollsHeldUntil: '2026-11-19T10:09:00.000Z' };
+  expect((await byName({ state: past }))['last poll']).toBe(
+    '2026-11-19T10:07:00.000Z (3m ago), ok',
+  );
+});
+
+test('a wait met before the first poll ended still shows', async () => {
+  const { lastPoll: _poll, ...first } = state;
+  const until = '2026-11-19T10:40:00.000Z';
+  expect((await byName({ state: { ...first, pollsHeldUntil: until } }))['last poll']).toBe(
+    `no poll yet; polling waits on a GitHub rate limit until ${until}`,
+  );
+});

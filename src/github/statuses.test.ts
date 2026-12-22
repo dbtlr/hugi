@@ -449,3 +449,33 @@ describe('Details links', () => {
     expect(posts[0]!.body).not.toHaveProperty('target_url');
   });
 });
+
+describe('a status GitHub refuses for a rate limit', () => {
+  const target = { repository: REPO, sha: SHA };
+
+  test('carries the named time, and promises no other post', async () => {
+    const { reporter } = recorder(
+      () => new Response('{}', { headers: { 'retry-after': '60' }, status: 403 }),
+    );
+    const error = await failureOf(reporter.reportLane(target, BUILD, { state: 'success' }));
+    expect(error.message).toBe(
+      `GitHub's secondary rate limit refused Hugi's GitHub installation token (status 403, retry after 60 s) at POST /repos/${REPO}/statuses/${SHA}.`,
+    );
+    expect(error.rateLimit?.retryAt).toBeInstanceOf(Date);
+    expect(error.status).toBe(403);
+  });
+
+  test('keeps the named time of a refused token', async () => {
+    const reporter = createStatusReporter({
+      fetch: async () => Response.json({}),
+      invalidate: () => {},
+      token: () => async () => {
+        throw new GitHubAppError(REPO, 'GET /x', 'limited', {
+          rateLimit: { retryAt: new Date(60_000) },
+        });
+      },
+    });
+    const error = await failureOf(reporter.reportLane(target, BUILD, { state: 'success' }));
+    expect(error.rateLimit).toEqual({ retryAt: new Date(60_000) });
+  });
+});

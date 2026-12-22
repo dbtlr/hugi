@@ -21,14 +21,14 @@ import { isMapping } from '../yaml/strict';
 import type { TokenProvider } from './client';
 import type { Fetch } from './pull-request';
 import { requestJson } from './request';
-import type { FailureDetail } from './request';
+import type { RateLimitListener, RateLimitRefusal, FailureDetail } from './request';
 
 /**
  * Hugi could not authenticate as the App for a repository: the key is unusable or GitHub refused
  * to mint a token. It names the repository and the call that needed the credential. A caller
  * decides on a retry from `status`: absent means GitHub gave no answer (the key, the network or a
- * timeout, so retrying later may help); 5xx and 429 may pass; 401, 403 and 404 will not until the
- * App's installation or permissions change. `cause` is the error underneath.
+ * timeout, so retrying later may help); 5xx, 429 and any failure with `rateLimit` may pass; 401,
+ * 403 and 404 otherwise will not until the App's installation or permissions change. `cause` is the error underneath.
  */
 export class GitHubAppError extends Error {
   override readonly name = 'GitHubAppError';
@@ -38,12 +38,15 @@ export class GitHubAppError extends Error {
   readonly endpoint: string;
   /** GitHub's HTTP status, when GitHub answered. */
   readonly status: number | undefined;
+  /** Set when GitHub refused the lookup or the mint for a rate limit. */
+  readonly rateLimit: RateLimitRefusal | undefined;
 
   constructor(repository: string, endpoint: string, message: string, detail: FailureDetail = {}) {
     super(message, 'cause' in detail ? { cause: detail.cause } : undefined);
     this.repository = repository;
     this.endpoint = endpoint;
     this.status = detail.status;
+    this.rateLimit = detail.rateLimit;
   }
 }
 
@@ -198,6 +201,8 @@ export type InstallationTokenOptions = {
   readonly now?: () => number;
   /** How long each GitHub request may take. */
   readonly timeoutMs?: number;
+  /** Hears each lookup or mint GitHub refuses for a rate limit. */
+  readonly onRateLimited?: RateLimitListener;
 };
 
 type Provider = {
@@ -290,7 +295,10 @@ export function createInstallationTokens(
     }
     const common = {
       bearer: jwt,
+      credential: 'app' as const,
       fetch: options.fetch,
+      now: () => new Date(now()),
+      ...(options.onRateLimited === undefined ? {} : { onRateLimited: options.onRateLimited }),
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     };
     const installationPath = `/repos/${repository}/installation`;

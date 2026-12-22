@@ -63,6 +63,9 @@ export function applyEvent(state: ServiceState, event: CoordinatorEvent, now: Da
         queue: { candidates: event.queued, waiting: event.waiting },
       };
     }
+    case 'polls-held': {
+      return { ...state, pollsHeldUntil: event.until };
+    }
     case 'run-started': {
       const { commit, repository, statusName, vmId } = event;
       return {

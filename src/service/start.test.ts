@@ -400,3 +400,9 @@ test('a service stopped before the run page opens never opens it', async () => {
   await startService(deps);
   expect(seen.steps).not.toContain('open page');
 });
+
+test('applyEvent records until when a rate limit holds polling', () => {
+  const base: ServiceState = { pid: 1, start: { kind: 'running' }, startedAt: NOW.toISOString() };
+  const until = '2026-11-19T11:00:00.000Z';
+  expect(applyEvent(base, { kind: 'polls-held', until }, NOW).pollsHeldUntil).toBe(until);
+});

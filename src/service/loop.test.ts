@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
+import { createGitHubReader } from '../github/client';
 import type { CommitStatusState } from '../github/client';
-import { StatusPostError } from '../github/statuses';
+import { createStatusReporter, StatusPostError } from '../github/statuses';
 import type { LaneStatus, StatusReporter, StatusTarget } from '../github/statuses';
 import type { LaneRef } from '../lane/step-plan';
+import { pollRepositories } from '../queue/poll';
 import type {
   Candidate,
   CommitRead,
@@ -26,6 +28,8 @@ import {
   runCoordinator,
 } from './loop';
 import type { CoordinatorEvent } from './loop';
+import { createRateLimitWait, LONGEST_RATE_LIMIT_WAIT_MS } from './rate-limit-wait';
+import type { RateLimitWait } from './rate-limit-wait';
 import type { CandidateHooks, CandidateOutcome } from './run-candidate';
 
 const REPOSITORY = 'example/project';
@@ -99,16 +103,44 @@ type Run = (candidate: Candidate, hooks: CandidateHooks) => Promise<CandidateOut
 
 type Setup = {
   /** The polls in order; once they are used up the loop is stopped. */
-  readonly polls: (Snapshot | (() => Snapshot))[];
+  readonly polls: (Snapshot | ((github: LimitedGitHub) => Snapshot | Promise<Snapshot>))[];
   /** How each candidate's run ends, by job; a passing run with a run id by default. */
   readonly runs?: Record<string, Run>;
   /** How long a run takes on the fake clock. */
   readonly runMs?: number;
   /** How long a poll takes on the fake clock. */
   readonly pollMs?: number;
+  /** The poll interval; `INTERVAL_MS` by default. */
+  readonly intervalMs?: number;
   /** Whether a post fails, by attempt. */
   readonly failPost?: (post: Post, attempt: number) => Error | undefined;
+  /** GitHub's answer to a post, sent through the real reporter; `undefined` accepts it. */
+  readonly answerPost?: (attempt: number) => Response | undefined;
 };
+
+const refusal = (headers: Record<string, string>, status = 403) =>
+  new Response('{}', { headers, status });
+
+/** What a poll needs to send real requests whose refusals the loop's wait hears. */
+type LimitedGitHub = { readonly wait: RateLimitWait; readonly wallNow: () => Date };
+
+const noSource = () => Promise.reject(new Error('no source is opened'));
+
+/** A poll of the real reader against a GitHub that answers every read with `answer`. */
+const limitedPoll =
+  (answer: () => Response) =>
+  ({ wait, wallNow }: LimitedGitHub): Promise<Snapshot> => {
+    const github = createGitHubReader({
+      fetch: async () => answer(),
+      now: wallNow,
+      onRateLimited: wait.refused,
+      token: async () => 'token',
+    });
+    return pollRepositories(
+      { allowlist: [], repositories: [REPOSITORY] },
+      { github, openPullRequest: noSource, openPush: noSource },
+    );
+  };
 
 const passing =
   (job: string): Run =>
@@ -167,26 +199,43 @@ async function coordinate(setup: Setup) {
       throw error;
     }
   };
+  const log = {
+    error: (message: string) => void logs.push({ level: 'error', message }),
+    info: (message: string) => void logs.push({ level: 'info', message }),
+    warn: (message: string) => void logs.push({ level: 'warn', message }),
+  };
+  const clock = {
+    now: () => now,
+    sleep: async (milliseconds: number) => {
+      now += milliseconds;
+      return true;
+    },
+  };
+  const wallNow = () => new Date(WALL_ORIGIN + now);
+  const intervalMs = setup.intervalMs ?? INTERVAL_MS;
+  const wait = createRateLimitWait({ clock, log, now: wallNow, pollIntervalMs: intervalMs });
+  const posted: { at: number; state: string }[] = [];
+  const real = createStatusReporter({
+    fetch: async () => setup.answerPost?.(attempt) ?? Response.json({}, { status: 201 }),
+    invalidate: () => {},
+    now: wallNow,
+    onRateLimited: wait.refused,
+    token: () => async () => 'token',
+  });
   const reporter: StatusReporter = {
-    reportLane: async (target, lane, status) => record({ kind: 'lane', lane, status, target }),
+    reportLane: async (target, lane, status) => {
+      posted.push({ at: now, state: status.state });
+      record({ kind: 'lane', lane, status, target });
+      await real.reportLane(target, lane, status);
+    },
     reportRefusal: async (target, cause) => record({ cause, kind: 'refusal', target }),
   };
   await runCoordinator(
-    { pollIntervalSeconds: INTERVAL_MS / 1000 },
+    { pollIntervalSeconds: intervalMs / 1000 },
     {
-      clock: {
-        now: () => now,
-        sleep: async (milliseconds) => {
-          now += milliseconds;
-          return true;
-        },
-      },
-      log: {
-        error: (message) => logs.push({ level: 'error', message }),
-        info: (message) => logs.push({ level: 'info', message }),
-        warn: (message) => logs.push({ level: 'warn', message }),
-      },
-      now: () => new Date(WALL_ORIGIN + now),
+      clock,
+      log,
+      now: wallNow,
       poll: async () => {
         pollStarts.push(now);
         timeline.push('poll');
@@ -197,8 +246,9 @@ async function coordinate(setup: Setup) {
           controller.abort();
           return [];
         }
-        return typeof next === 'function' ? next() : next;
+        return typeof next === 'function' ? next({ wait, wallNow }) : next;
       },
+      rateLimit: wait,
       report: (event) => {
         events.push(event);
       },
@@ -216,7 +266,7 @@ async function coordinate(setup: Setup) {
   );
   const logged = (level: 'info' | 'warn' | 'error') =>
     logs.filter((each) => each.level === level).map((each) => each.message);
-  return { events, logged, pollStarts, posts, runs, timeline };
+  return { events, logged, pollStarts, posted, posts, runs, timeline };
 }
 
 const finalPostsOf = (posts: Post[]) =>
@@ -229,6 +279,15 @@ const candidateOf = (job: string): Candidate => ({
   repository: REPOSITORY,
   statusName: nameOf(job),
 });
+
+/** A wait no request tells of a refusal, for the loops built by hand below. */
+const quietWait = () =>
+  createRateLimitWait({
+    clock: systemClock,
+    log: { info: () => {}, warn: () => {} },
+    now: () => new Date(),
+    pollIntervalMs: INTERVAL_MS,
+  });
 
 describe('cadence', () => {
   test('polls start poll_interval apart', async () => {
@@ -266,6 +325,21 @@ describe('cadence', () => {
       'poll',
       'run test',
       'poll',
+    ]);
+  });
+
+  test('a lane whose retry delay ends before the next poll runs again only after that poll', async () => {
+    const { runs } = await coordinate({
+      intervalMs: 30 * MINUTE,
+      polls: [pushPoll(['lint', 'build', 'test']), pushPoll(['lint'])],
+      runMs: 6 * MINUTE,
+      runs: { lint: noVerdict },
+    });
+    expect(runs.map((each) => [each.job, each.at / MINUTE])).toEqual([
+      ['lint', 0],
+      ['build', 6],
+      ['test', 12],
+      ['lint', 30],
     ]);
   });
 
@@ -681,6 +755,7 @@ test('stopping takes no more work and ends once the run in flight has ended', as
         log: { error: () => {}, info: () => {}, warn: () => {} },
         now: () => new Date(),
         poll: async () => pushPoll(['build', 'test']),
+        rateLimit: quietWait(),
         report: () => {},
         reporter,
         runCandidate: async (each) => {
@@ -732,6 +807,7 @@ test('a backward step of the wall clock does not change the poll cadence', async
         }
         return [];
       },
+      rateLimit: quietWait(),
       report: () => {},
       reporter,
       runCandidate: async (candidate) => noVerdict(candidate, { started: async () => {} }),
@@ -842,6 +918,7 @@ describe('stopping while idle', () => {
         log: { error: () => {}, info: () => {}, warn: () => {} },
         now: () => new Date(),
         poll: async () => [],
+        rateLimit: quietWait(),
         report: () => {},
         reporter,
         runCandidate: async (candidate) => noVerdict(candidate, { started: async () => {} }),
@@ -881,5 +958,174 @@ describe('a refusal settles the lanes of its own commit only', () => {
     });
     expect(posts.some((post) => post.kind === 'refusal')).toBe(true);
     expect(finalPostsOf(posts).filter((post) => post.target.repository === fork)).toHaveLength(1);
+  });
+});
+
+/** No verdict at the first run, and a pass at the next. */
+const passesAtSecondRun = (job: string): Run => {
+  let ran = false;
+  return (candidate, hooks) => {
+    const run = ran ? passing(job) : noVerdict;
+    ran = true;
+    return run(candidate, hooks);
+  };
+};
+
+/** An hour's wait, met by the first final post. */
+const anHourAtFirstFinalPost = (attempt: number) =>
+  attempt === 2 ? refusal({ 'retry-after': '3600' }) : undefined;
+
+const clearedLines = (lines: string[]) => lines.filter((line) => line.startsWith('cleared: '));
+
+describe('a rate limit', () => {
+  const resetAt = (ms: number) => ({
+    'x-ratelimit-remaining': '0',
+    'x-ratelimit-reset': String((WALL_ORIGIN + ms) / 1000),
+  });
+  const cases: [string, Record<string, string>, number][] = [
+    ['Retry-After in seconds', { 'retry-after': '600' }, 10 * MINUTE],
+    [
+      'Retry-After as an HTTP date',
+      { 'retry-after': new Date(WALL_ORIGIN + 10 * MINUTE).toUTCString() },
+      10 * MINUTE,
+    ],
+    ["the hourly limit's reset", resetAt(20 * MINUTE), 20 * MINUTE],
+    ['a time over an hour away', { 'retry-after': '86400' }, LONGEST_RATE_LIMIT_WAIT_MS],
+    ['no time', {}, INTERVAL_MS],
+  ];
+
+  test.each(cases)('with %s holds the next poll', async (_name, headers, held) => {
+    const { pollStarts } = await coordinate({
+      polls: [limitedPoll(() => refusal(headers, 429)), []],
+    });
+    expect(pollStarts).toEqual([0, held, held + INTERVAL_MS]);
+  });
+
+  test.each([
+    ['a minute after the refusal, when the poll interval is shorter', 15_000, MINUTE],
+    ['one poll interval after the refusal, when that is longer', 3 * MINUTE, 3 * MINUTE],
+  ])('with no time holds the next poll until %s', async (_name, intervalMs, held) => {
+    const { pollStarts } = await coordinate({
+      intervalMs,
+      pollMs: 10_000,
+      polls: [limitedPoll(() => refusal({}, 429))],
+    });
+    expect(pollStarts).toEqual([0, 10_000 + held]);
+  });
+
+  test('is warned about at each wait, and the last wait is logged as cleared once', async () => {
+    const first = limitedPoll(() => refusal({ 'retry-after': '600' }));
+    const second = limitedPoll(() => refusal({ 'retry-after': '3000' }));
+    const { events, logged, pollStarts } = await coordinate({
+      polls: [first, second, pushPoll([]), pushPoll([])],
+    });
+    expect(pollStarts.slice(0, 4)).toEqual([0, 10 * MINUTE, 60 * MINUTE, 61 * MINUTE]);
+    expect(logged('warn')).toEqual([
+      expect.stringMatching(/retry after 600 s.* No poll starts before 2026-11-20T10:10:00.000Z/u),
+      expect.stringMatching(/retry after 3000 s.* No poll starts before 2026-11-20T11:00:00.000Z/u),
+    ]);
+    expect(clearedLines(logged('info'))).toEqual([expect.stringContaining('retry after 3000 s')]);
+    expect(events.filter((event) => event.kind === 'polls-held')).toEqual([
+      { kind: 'polls-held', until: '2026-11-20T10:10:00.000Z' },
+      { kind: 'polls-held', until: '2026-11-20T11:00:00.000Z' },
+    ]);
+  });
+
+  test('that a later refusal extends logs the new end time, and is cleared as that refusal', async () => {
+    const { logged, pollStarts } = await coordinate({
+      answerPost: (attempt) => refusal({ 'retry-after': attempt === 1 ? '60' : '3000' }),
+      polls: [pushPoll(['build']), pushPoll([])],
+    });
+    expect(pollStarts[1]).toBe(50 * MINUTE);
+    expect(logged('warn')).toEqual([
+      expect.stringContaining('No poll starts before 2026-11-20T10:01:00.000Z'),
+    ]);
+    const extended = logged('info').filter((line) => line.includes('No poll starts before'));
+    expect(extended).toEqual([
+      expect.stringMatching(/retry after 3000 s.* No poll starts before 2026-11-20T10:50:00.000Z/u),
+    ]);
+    expect(clearedLines(logged('info'))).toEqual([expect.stringContaining('retry after 3000 s')]);
+  });
+
+  test('does not report an earlier failed read as cleared while it hides the read', async () => {
+    const { logged } = await coordinate({
+      polls: [failedPoll(), limitedPoll(() => refusal({ 'retry-after': '600' })), failedPoll()],
+    });
+    // Cleared only by the run's last, empty poll, and so warned about once: the refused poll kept it.
+    expect(logged('info').filter((line) => line.includes('502'))).toHaveLength(1);
+    expect(logged('warn').filter((line) => line.includes('502'))).toHaveLength(1);
+  });
+
+  test('on a final status retries it after the wait and not before', async () => {
+    const { posted, posts, runs, logged } = await coordinate({
+      answerPost: (attempt) => (attempt === 2 ? refusal({ 'retry-after': '600' }) : undefined),
+      polls: [
+        pushPoll(['build']),
+        pushPoll(['build']),
+        pushPoll(['build'], { 'hugi / build': 'success' }),
+      ],
+    });
+    expect(posted).toEqual([
+      { at: 0, state: 'pending' },
+      { at: 0, state: 'success' },
+      { at: 10 * MINUTE, state: 'success' },
+    ]);
+    expect(posts).toHaveLength(3);
+    expect(runs).toHaveLength(1);
+    expect(logged('warn')).toHaveLength(1);
+  });
+
+  test('met by a kept verdict posts no other until the wait ends', async () => {
+    const { posted } = await coordinate({
+      answerPost: (attempt) => (attempt === 5 ? refusal({ 'retry-after': '600' }) : undefined),
+      failPost: (post, attempt) =>
+        post.kind === 'lane' && post.status.state === 'success' && attempt <= 4
+          ? postError()
+          : undefined,
+      polls: [
+        pushPoll(['build', 'test']),
+        pushPoll(['build', 'test']),
+        pushPoll(['build', 'test']),
+      ],
+    });
+    const finals = posted.filter((post) => post.state === 'success').map((post) => post.at);
+    expect(finals).toEqual([0, 0, INTERVAL_MS, 11 * MINUTE, 11 * MINUTE]);
+  });
+
+  test("lets the last poll's candidates run during the wait", async () => {
+    const { pollStarts, runs } = await coordinate({
+      answerPost: (attempt) => (attempt === 1 ? refusal({ 'retry-after': '600' }) : undefined),
+      polls: [pushPoll(['build', 'test', 'lint'])],
+      runMs: 2 * MINUTE,
+    });
+    expect(runs.map((each) => each.job)).toEqual(['build', 'test', 'lint']);
+    expect(pollStarts[1]).toBe(10 * MINUTE);
+  });
+
+  test('runs a lane again when its retry delay ends during the wait', async () => {
+    const { pollStarts, runs } = await coordinate({
+      answerPost: anHourAtFirstFinalPost,
+      polls: [pushPoll(['lint', 'build'])],
+      runs: { lint: passesAtSecondRun('lint') },
+    });
+    expect(runs).toEqual([
+      { at: 0, job: 'lint' },
+      { at: 0, job: 'build' },
+      { at: FIRST_WAIT_MS, job: 'lint' },
+    ]);
+    expect(pollStarts).toEqual([0, 60 * MINUTE]);
+  });
+
+  test('runs a lane an earlier poll delayed when its delay ends during the wait', async () => {
+    const { runs } = await coordinate({
+      answerPost: anHourAtFirstFinalPost,
+      polls: [pushPoll(['lint']), pushPoll(['lint', 'build'])],
+      runs: { lint: passesAtSecondRun('lint') },
+    });
+    expect(runs).toEqual([
+      { at: 0, job: 'lint' },
+      { at: INTERVAL_MS, job: 'build' },
+      { at: FIRST_WAIT_MS, job: 'lint' },
+    ]);
   });
 });

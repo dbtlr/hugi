@@ -11,8 +11,8 @@ import { GitHubAppError } from './app-auth';
 import type { TokenProvider } from './client';
 import { FULL_SHA } from './pull-request';
 import type { Fetch } from './pull-request';
-import { requestJson } from './request';
-import type { FailureDetail } from './request';
+import { rateLimitOf, requestJson } from './request';
+import type { FailureDetail, RateLimitListener, RateLimitRefusal } from './request';
 import { DECLARATION_STATUS, laneStatusName, wellFormedBmp } from './status-name';
 
 /**
@@ -21,7 +21,8 @@ import { DECLARATION_STATUS, laneStatusName, wellFormedBmp } from './status-name
  * be had) and `cause`: no status, 5xx and 429 may pass on a later try; 401 from the status post
  * means the cached token was revoked, and the reporter has already dropped it, so one more try
  * mints a fresh one, while a 401 from minting the token (GitHub refused the App's JWT, a `cause`
- * that is a `GitHubAppError`) will fail the same way again; 403,
+ * that is a `GitHubAppError`) will fail the same way again; a failure with `rateLimit`, whatever
+ * its status, may pass after the wait; otherwise 403,
  * 404 and 422 will not pass until the App's permissions, the installation or the data change; a 2xx
  * means GitHub took the status but its answer could not be read, so the status was posted.
  */
@@ -33,12 +34,15 @@ export class StatusPostError extends Error {
   readonly endpoint: string;
   /** GitHub's HTTP status, when GitHub answered. */
   readonly status: number | undefined;
+  /** Set when the post, or the token it needed, was refused for a rate limit. */
+  readonly rateLimit: RateLimitRefusal | undefined;
 
   constructor(repository: string, endpoint: string, message: string, detail: FailureDetail = {}) {
     super(message, 'cause' in detail ? { cause: detail.cause } : undefined);
     this.repository = repository;
     this.endpoint = endpoint;
     this.status = detail.status;
+    this.rateLimit = detail.rateLimit;
   }
 }
 
@@ -173,6 +177,10 @@ export type StatusReporterOptions = {
   readonly invalidate: (repository: string) => void;
   /** How long each request may take. */
   readonly timeoutMs?: number;
+  /** Hears each post GitHub refuses for a rate limit. */
+  readonly onRateLimited?: RateLimitListener;
+  /** The wall clock, which a refusal's `retry-after` seconds count from. */
+  readonly now?: () => Date;
 };
 
 /** A status as GitHub's API takes it. */
@@ -197,8 +205,10 @@ export function createStatusReporter(options: StatusReporterOptions): StatusRepo
     try {
       bearer = await options.token(repository)();
     } catch (error) {
+      const rateLimit = rateLimitOf(error);
       throw fail(`Cannot get a GitHub token for ${endpoint}: ${messageOf(error)}`, {
         cause: error,
+        ...(rateLimit === undefined ? {} : { rateLimit }),
         ...(error instanceof GitHubAppError && error.status !== undefined
           ? { status: error.status }
           : {}),
@@ -212,6 +222,8 @@ export function createStatusReporter(options: StatusReporterOptions): StatusRepo
         fetch: options.fetch,
         method: 'POST',
         path,
+        ...(options.now === undefined ? {} : { now: options.now }),
+        ...(options.onRateLimited === undefined ? {} : { onRateLimited: options.onRateLimited }),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
       });
     } catch (error) {

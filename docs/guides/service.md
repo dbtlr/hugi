@@ -21,7 +21,7 @@ An installed agent adds these rows in order.
 | --- | --- |
 | `run` | Lane status name, repository, commit, and elapsed time since selection, or `idle`. The label `(preparing)` lasts until the VM is about to boot. |
 | `queue` | Candidates from the last poll and the number waiting. |
-| `last poll` | Time the poll ended and `ok` or the number of failed reads. A whole poll failure counts as one. |
+| `last poll` | Time the poll ended and `ok` or the number of failed reads. A whole poll failure counts as one. During a [rate-limit wait](../reference/coordinator.md#rate-limit-waits), the row also shows when the wait ends. |
 | `start` | Start time or the reason Hugi refused the last start. |
 | `leftover VMs` | Service VMs from Tart and its store, except the active VM. Shows `none` or a listing error when applicable. |
 

@@ -72,13 +72,16 @@ function queueRow(state: ServiceState): string {
     : `${state.queue.candidates} candidates, ${state.queue.waiting} waiting`;
 }
 
+/** The last poll's result, then the rate limit's wait while it lasts. */
 function pollRow(state: ServiceState, now: Date): string {
-  const poll = state.lastPoll;
-  if (poll === undefined) {
-    return 'no poll yet';
-  }
-  const result = poll.failures === 0 ? 'ok' : `${poll.failures} reads failed`;
-  return `${ago(poll.endedAt, now)}, ${result}`;
+  const { lastPoll: poll, pollsHeldUntil: until } = state;
+  const last =
+    poll === undefined
+      ? 'no poll yet'
+      : `${ago(poll.endedAt, now)}, ${poll.failures === 0 ? 'ok' : `${poll.failures} reads failed`}`;
+  return until !== undefined && Date.parse(until) > now.getTime()
+    ? `${last}; polling waits on a GitHub rate limit until ${until}`
+    : last;
 }
 
 function startRow(state: ServiceState, now: Date): string {
