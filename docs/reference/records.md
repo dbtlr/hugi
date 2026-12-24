@@ -20,9 +20,9 @@ workflow, or tool resolution error before this stage leaves no record.
 
 | Stage | Information |
 | --- | --- |
-| Running | ID, repository, lane, status name, full matrix row, event, head SHA, tested merge for pull requests, start time, and [tool source](tools.md). |
-| Finished | End time, verdict, reason, step numbers, names, outcomes, and log file names. A run without a verdict records the cause. |
-| Optional | `leakedVm` names a VM that cleanup left behind. `host` describes load. `hostWait` describes a [wait for a quiet host](#host-wait). Older records can omit these fields and `tools`. |
+| Running | ID, repository, lane, status name, full matrix row, event, head SHA, tested merge and [pull request](#pull-request) for pull requests, start time, [tool source](tools.md), and `hugiVersion`, the version of Hugi that ran the lane. |
+| Finished | End time, verdict, reason, [image](#image), step numbers, names, outcomes, [times](#step-times), and log file names. A run without a verdict records the cause. |
+| Optional | `leakedVm` names a VM that cleanup left behind. `host` describes load. `hostWait` describes a [wait for a quiet host](#host-wait). Older records can omit these fields, `tools`, `hugiVersion`, `pullRequest`, `image`, and step times. |
 
 Times use ISO 8601 UTC in the form from `Date.prototype.toISOString`.
 Step logs use `NN-<slug>.log`. A reader refuses invalid times or names,
@@ -52,6 +52,46 @@ reads a finished step's command files or copies its log names that step.
 Hugi records **Tool environment** even when it succeeds.
 **Install tools from mise config** runs after checkout but takes the number
 after the highest planned step. Workflow steps keep their numbers.
+
+## Step times
+
+A step that ran has `startedAt` and `endedAt`. A step that was skipped, or
+resolved before the run, has neither.
+
+Hugi reads the wall clock once, when the VM run begins, and measures every step
+from there on a clock that never steps back. A change to the Mac's clock during
+a run cannot make a step end before it starts. `endedAt` is when the step's own
+work ended. It leaves out the time Hugi then takes to copy the log.
+
+The time before the first step covers the clone, the boot, and the source fetch.
+
+## Pull request
+
+A pull request run has `pullRequest`. A run of the default branch does not.
+
+| Field | Meaning |
+| --- | --- |
+| `number` | The pull request's number. |
+| `headRef`, `baseRef` | The names of its head and base branches. |
+| `title` | Its title when the run started. |
+| `author` | The GitHub login that opened it. |
+
+The values come from the answer that names the tested merge, so they cost no
+extra request. Hugi omits `title` or `author` when GitHub's answer lacks it.
+
+## Image
+
+`image` names the [golden image](../guides/image.md) that the run cloned.
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The Tart image, such as `hugi-golden`. |
+| `builtAt` | UTC time of the last write to the image's disk. A build ends with that write. |
+
+Hugi reads `builtAt` from the clone, before it boots. A clone or a rename keeps
+the time, and a rebuild changes it. Booting the image itself changes it too.
+If Hugi cannot read the time, it warns and omits `builtAt`. A run that ends
+before the clone finishes has no `image`.
 
 ## Host load
 
