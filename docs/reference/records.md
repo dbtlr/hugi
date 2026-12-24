@@ -60,8 +60,11 @@ resolved before the run, has neither.
 
 Hugi reads the wall clock once, when the VM run begins, and measures every step
 from there on a clock that never steps back. A change to the Mac's clock during
-a run cannot make a step end before it starts. `endedAt` is when the step's own
-work ended. It leaves out the time Hugi then takes to copy the log.
+a run cannot make a step end before it starts. `endedAt` is when Hugi saw that
+the step's own work had ended. Hugi checks a workflow step about once a second,
+so the work can end up to about a second earlier. If Hugi cannot confirm that it
+stopped a step, `endedAt` is when it gave up, and the work can continue after
+it. `endedAt` leaves out the time Hugi then takes to copy the log.
 
 Between the run's `startedAt` and its first step, Hugi reads the lane, resolves
 its tools, and samples the host. It then clones and boots the VM and fetches
