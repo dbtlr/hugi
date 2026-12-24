@@ -12,7 +12,7 @@ For the design behind a run, see [How Hugi works](how-it-works.md).
 | Maintain a Mac | [Build the golden image](guides/image.md) | [Image files](../image/README.md) · [Install or update Hugi](guides/install.md) · [Check for a leftover VM](guides/run-cleanup.md) |
 | Automate pull requests | [Set up the coordinator](guides/coordinator.md) | [Lane declaration](reference/lanes.md) · [Host configuration](reference/configuration.md) |
 | Investigate a run | [Find the logs](guides/logs.md) | [Run records](reference/records.md) · [Run page](reference/run-page.md) · [GitHub statuses](reference/statuses.md) |
-| Open run pages in a browser | [Pair a browser](guides/pair.md) | [Browser pairing](reference/pairing.md) · [Run page](reference/run-page.md) |
+| Open the dashboard in a browser | [Pair a browser](guides/pair.md) | [Dashboard](reference/dashboard.md) · [Browser pairing](reference/pairing.md) · [Run page](reference/run-page.md) |
 | Diagnose a delay | [Check the service](guides/service.md) | [Polling and retries](reference/coordinator.md) |
 | Compare Hugi with GitHub | [Read a comparison](guides/compare.md) | [Pairing and classification](reference/compare.md) |
 | Require a lane | [Promote a repository](guides/promotion.md) | [Rehearse or use the fallback](guides/fallback.md) |

@@ -27,7 +27,8 @@ It uses digits and capital letters without `I`, `L`, `O`, and `U`. The page
 ignores case, spaces, and hyphens. It reads `I` and `L` as `1`, and `O` as `0`.
 
 A code works once and expires after 10 minutes. A new code does not cancel an
-earlier one.
+earlier one. The page's script sends the form only once, so a double-click does
+not use up a right code.
 
 Ten wrong codes within 10 minutes stop all pairing for 10 minutes. A used or
 expired code counts as wrong. During the stop, Hugi refuses every code, even a

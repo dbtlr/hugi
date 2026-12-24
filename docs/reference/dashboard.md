@@ -1,0 +1,100 @@
+# Dashboard
+
+With [web settings](configuration.md#web-origin), the coordinator serves pages
+that show what the Mac is doing and every run it keeps. The pages are read-only.
+Only a [paired browser](pairing.md) can see them.
+
+| Address | Page |
+| --- | --- |
+| `/` | [Home](#home): the active run, today's runs, the queue, and the last runs. |
+| `/runs` | [Run list](#run-list), with search and filters. |
+| `/runs/<run id>` | [One run](run-page.md). |
+
+Times use the Mac's time zone. The [run page reference](run-page.md) covers the
+listener and every HTTP response.
+
+## Usual pace
+
+The usual pace of a lane is the median duration of its last 30 passes. A lane
+is a repository and a status name, so moving its workflow file keeps its pace.
+Status names compare as GitHub compares them.
+
+- A run is compared only with passes that ended before it started.
+- With fewer than five such passes, the pages show no pace and no comparison.
+- A step's usual time follows the same rule. It uses only passes that recorded [step times](records.md#step-times) for a step with that name.
+- A run that failed or has no verdict is not compared. It stopped early.
+
+## Home
+
+The heading gives the first state that applies.
+
+| State | What home shows |
+| --- | --- |
+| A lane runs | The lane, its commit or pull request, and when it should finish. The runner's place on the track is the elapsed time as a share of the usual pace. Past the usual pace, the heading says by how much, and the runner waits before the flag. |
+| The host holds a lane | The lane that is next, the reading that holds it, and the time it starts [at the latest](coordinator.md#quiet-host-waits). |
+| Nothing runs | The last run and its result. |
+
+Without a usual pace, home shows no finish time and leaves the runner at the start.
+Hugi does not know which step is active, so home does not name one.
+
+**Today on the Mac** covers the runs that started since midnight. It has one
+row per repository. It counts manual runs too. A run that crosses midnight
+belongs to the day it started.
+
+**Up next** lists the [queue](coordinator.md#queue-order) in order, with the reason
+each lane waits. Hugi does not poll during a run, so the list can miss newer
+commits. It shows when Hugi last read GitHub.
+
+**Just finished** lists the last six finished runs.
+
+The header says whether the Mac is quiet or busy, by the same rule as a
+[quiet-host wait](coordinator.md#quiet-host-waits). Hugi reads the load for the
+pages at most once every 10 seconds, and only while someone looks.
+
+## Run list
+
+The list shows runs from newest to oldest, 100 to a page. Adjacent runs of one
+pull request form a group. A run without a [recorded pull request](records.md#pull-request)
+is grouped by commit. A run with an unusable record is not listed, but its
+address still explains why.
+
+| Query | Meaning |
+| --- | --- |
+| `show=failed` | Runs that failed. |
+| `show=none` | Finished runs without a verdict. |
+| `q=<text>` | Runs that match a [search](#search). |
+| `before=<run id>` | Runs older than that run. |
+
+Hugi ignores an unknown or invalid value. The filters are links and the search is
+a form, so both work in a browser that runs no script.
+
+## Search
+
+A search finds text in any case. It does not support patterns. Hugi uses the
+first 200 characters and ignores space at either end.
+
+Hugi first checks each run's record: ID, repository, lane, commits, pull request,
+step names, and cause. It then reads the step logs of the other runs, from newest
+to oldest. It reads the last 1 MiB of each log.
+
+- A search stops after 100 matching runs or five seconds. The page then says how far back it looked.
+- One search reads logs at a time. Up to four more wait their turn. Hugi answers a further one with 503.
+- A search stops when its browser leaves.
+
+A search never holds up a poll, a run, or a status. It gives way to the
+coordinator between files.
+
+## Updates
+
+The pages load one script, `/hugi.js`. Every 10 seconds, while the page is
+visible, it asks for the page again and shows what changed. Home, the run list
+without a search, and an active run's page update this way.
+
+If two requests in a row fail, the page says that it lost contact, and since
+when. It keeps what it last showed, stops counting time, and keeps trying.
+A browser that is no longer paired gets the pairing page.
+
+In a browser that runs no script, home and an active run's page reload every
+30 seconds.
+
+[Pair a browser](../guides/pair.md) · [Run page](run-page.md) · [Run records](records.md)

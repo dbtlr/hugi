@@ -30,7 +30,7 @@ For a link that Tart lists, Tart removes only the link.
 A read or deletion error goes to the log and startup continues.
 
 Manual runs use `hugi-run-*` and can use the second guest slot.
-Hugi starts the optional [run page](run-page.md) before the first poll.
+Hugi starts the optional [dashboard](dashboard.md) before the first poll.
 
 ## Poll and run
 
@@ -162,6 +162,43 @@ quiet check, at a check that can read neither value, or at a lane's cap.
 [`hugi service status`](../guides/service.md) shows the waiting lane.
 The wait lives in memory. A restart starts with no wait.
 `hugi run` never waits.
+
+## Service state
+
+Hugi writes what it is doing to `~/.local/state/hugi/service.json`, or to
+`$XDG_STATE_HOME/hugi/service.json`. Each write is atomic. The file describes the
+last write, so it is current only while the [service runs](../guides/service.md#check-the-service).
+A later version can add fields. A reader must ignore a field it does not know.
+
+| Field | Content |
+| --- | --- |
+| `pid`, `startedAt` | The process, and when it started. |
+| `start` | `kind` is `running`, or `refused` with `at` and `reason`. |
+| `lastPoll` | `endedAt`, and `failures`, the number of failed reads. |
+| `queue` | `candidates` counts the lanes that the last poll queued. `waiting` counts those of them in a retry delay or with an unposted verdict. `lanes` is the [queue in order](#queue-order). |
+| `run` | The active run: `statusName`, `repository`, `commit`, and `startedAt`. `vm` and `runId` appear once the run has a record. |
+| `hostWait` | The first lane that the host holds: `statusName`, `repository`, `commit`, `since`, and `reading`. |
+| `pollsHeldUntil` | When a rate-limit wait ends. It can be in the past. |
+
+### Queue order
+
+`queue.lanes` lists the lanes in the order Hugi takes them. Hugi writes it after
+each poll, when a lane starts or ends, and when the host holds a lane. The active
+lane is not in it. The counts beside it change only at a poll.
+
+Each entry has `repository`, `commit`, and `statusName`. A pull request's entry
+has `pullRequest`, with `number` and, when GitHub gave one, `title`. Any other
+entry has `branch`. `wait` says why the lane has not started.
+
+| `wait.kind` | Meaning |
+| --- | --- |
+| `turn` | It can start when the lanes ahead of it have ended. |
+| `quiet-host` | The [host holds it](#quiet-host-waits). It starts at `until` at the latest, unless another lane runs then. |
+| `retry` | An earlier try gave no verdict. It can start after `until`. |
+| `post` | It has a verdict that Hugi could not post. It does not run again. |
+
+Lanes that can start or that the host holds come first. Lanes with `retry` follow,
+by `until`. Lanes with `post` come last.
 
 ## Shutdown
 
