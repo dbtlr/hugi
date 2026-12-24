@@ -56,8 +56,12 @@ The cookie depends on the address the browser used to pair.
 | Starts with `http` | `hugi`. Anyone who can read the traffic can copy it. |
 
 A browser sends a cookie for `127.0.0.1` or `localhost` to every port on that
-host, so another local web server can receive it. Each address needs its own
+host, so another local web server can receive it. Each host needs its own
 pairing.
+
+If you change `web.url` from `http` to `https` on the same host, a browser
+paired before stays paired with the `hugi` cookie. Remove that browser and pair
+it again to give it the cookie for HTTPS.
 
 ## Stored files
 
