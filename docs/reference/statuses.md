@@ -67,5 +67,5 @@ Hugi then starts a [rate-limit wait](coordinator.md#rate-limit-waits).
 | Refused status | What Hugi does |
 | --- | --- |
 | `pending` | Logs it and continues: the run goes ahead, or the lane keeps waiting for a quiet host. Hugi does not send it again. |
-| `success` or `failure` | Keeps the verdict in memory. Posts it again after the wait, without running the lane, even if the commit is no longer a head. Drops it if a poll finds that [no event selects the lane](coordinator.md#retry-rules). |
+| `success` or `failure` | Keeps the verdict in memory. Posts it again after the wait, without running the lane, even if the commit is no longer a head. The [retry rules](coordinator.md#retry-rules) say when Hugi drops it instead. |
 | Refused declaration (`hugi`) | Posts it again at a later poll, if the declaration is still refused. |

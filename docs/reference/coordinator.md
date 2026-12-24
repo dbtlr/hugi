@@ -81,7 +81,7 @@ unexpected errors. Each service Git call has a
 Waits and unposted verdicts live in memory. A restart clears them.
 A poll also clears a wait when either condition holds.
 
-- All events at that commit were read successfully, no pull request read in that repository failed, and no event selects the lane.
+- All events at that commit were read successfully, no pull request read in that repository failed, and the queue no longer includes the lane. No event selects it, it already has a verdict, or a refused declaration settles the commit.
 - The entire repository was read successfully and the commit is no longer the head of any pull request or the default branch.
 
 An incomplete read keeps the wait. Only the lane's own repository counts,
@@ -89,7 +89,7 @@ even if a fork and its upstream share the commit.
 
 The same conditions decide when Hugi gives up on an unposted verdict.
 
-- When no event selects the lane, Hugi drops the verdict without another post.
+- When the queue no longer includes the lane, Hugi drops the verdict without another post.
 - When the commit is no longer a head, Hugi tries the post once more. During a rate-limit wait, the try comes at the first poll after the wait. If GitHub refuses the try for a rate limit, Hugi keeps the verdict and tries again after that wait. After any other failure, Hugi drops the verdict and logs a warning with the reason. The commit then keeps its last status.
 
 ## Rate-limit waits
