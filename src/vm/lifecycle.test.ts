@@ -2000,6 +2000,17 @@ describe('the host snapshots of a run', () => {
 
 const at = (iso: string | undefined) => Date.parse(iso ?? '');
 
+/** The stop of a cut-short step takes `ms`, as when its shell has a trap that cleans up. */
+const stopsSlowly = (h: Harness, ms: number) => {
+  const exec = h.tart.exec.bind(h.tart);
+  h.tart.exec = async (vm, argv, options) => {
+    if (argv.includes(CANCEL_STEP_MARKER) || argv.includes(KILL_GROUP_MARKER)) {
+      await h.clock.sleep(ms, options?.signal);
+    }
+    return exec(vm, argv, options);
+  };
+};
+
 describe('when each step ran', () => {
   test('steps carry the wall time they started and ended, in order, as long as they took', async () => {
     const h = harness({ steps: { 1: { takesMs: 4000 }, 2: { takesMs: 9000 } } });
@@ -2041,17 +2052,6 @@ describe('when each step ran', () => {
     expect(steps[1]).not.toHaveProperty('startedAt');
     expect(steps[1]).not.toHaveProperty('endedAt');
   });
-
-  /** The stop of a cut-short step takes `ms`, as when its shell has a trap that cleans up. */
-  const stopsSlowly = (h: Harness, ms: number) => {
-    const exec = h.tart.exec.bind(h.tart);
-    h.tart.exec = async (vm, argv, options) => {
-      if (argv.includes(CANCEL_STEP_MARKER) || argv.includes(KILL_GROUP_MARKER)) {
-        await h.clock.sleep(ms, options?.signal);
-      }
-      return exec(vm, argv, options);
-    };
-  };
 
   test('a step cut short by its timeout ends when its shell has stopped, not when the limit passed', async () => {
     const h = harness({ steps: { 1: { hangs: true } } });
