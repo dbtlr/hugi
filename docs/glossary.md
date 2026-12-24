@@ -26,6 +26,8 @@ for Hugi's decision. A GitHub status carries that decision.
 
 **Run page** — The read-only page for a run's verdict, details, and step logs.
 
+**Paired browser** — A browser that Hugi shows its pages to, after someone enters a [code](reference/pairing.md) from the Mac.
+
 **Workflow tools** — The tools Hugi resolves from setup actions and Rust toolchain files before the job runs.
 
 **Tool environment** — The search path and variables that make the [selected tools](reference/tools.md) available to a step.

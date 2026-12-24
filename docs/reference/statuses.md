@@ -44,7 +44,7 @@ or an ID over 80 characters causes an error.
 
 If the [run page](run-page.md) is available, **Details** opens
 `<web.url>/runs/<run id>` on pending and final statuses with IDs.
-Statuses without an ID have no link.
+Statuses without an ID have no link. Only a [paired browser](pairing.md) can see the run.
 
 ## Waiting for a quiet host
 

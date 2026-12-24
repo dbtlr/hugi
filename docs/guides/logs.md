@@ -1,6 +1,7 @@
 # Find the logs for a run
 
 On GitHub, open **Details** on the lane status if it has a [run page](../reference/run-page.md).
+[Pair the browser](pair.md) first.
 Otherwise, copy the run ID from the status description. A manual run prints
 the log directory. Its final path component is the ID for a default location.
 

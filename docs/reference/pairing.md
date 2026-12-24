@@ -1,0 +1,76 @@
+# Browser pairing
+
+A browser must be paired before Hugi shows it anything. You run a command on
+the Mac that runs Hugi, and enter the code it prints in the browser.
+To do it, see [Pair a browser](../guides/pair.md).
+
+## Command
+
+Run `hugi pair` as the user who runs the service. The browsers and codes are
+in that user's [state directory](#stored-files).
+
+| Command | Result |
+| --- | --- |
+| `hugi pair` | Creates a code. Prints the code, the address to open, and when the code expires. |
+| `hugi pair --list` | Lists the paired browsers: ID, name, when each was paired, and when it was last used. |
+| `hugi pair --remove <id>` | Ends one pairing. The browser's next request gets the pairing page. |
+
+`hugi pair` needs [web settings](configuration.md#web-origin), which give the
+address. The other two forms need no configuration. `--list` and `--remove`
+cannot be used together. An ID that no paired browser has gives exit code 1.
+Add `--format json` for structured output.
+
+## Codes
+
+A code is eight characters, shown as `K7QM-D2XP`. It holds 40 random bits.
+It uses digits and capital letters without `I`, `L`, `O`, and `U`. The page
+ignores case, spaces, and hyphens. It reads `I` and `L` as `1`, and `O` as `0`.
+
+A code works once and expires after 10 minutes. A new code does not cancel an
+earlier one.
+
+Ten wrong codes within 10 minutes stop all pairing for 10 minutes. A used or
+expired code counts as wrong. During the stop, Hugi refuses every code, even a
+right one. Hugi cannot tell visitors apart behind a proxy, so the limit is one
+count for all of them. Paired browsers keep working. A restart of the service
+clears the count.
+
+## Paired browsers
+
+A browser stays paired until you remove it or it goes unused for 90 days.
+Hugi records its last use to within an hour.
+
+The name comes from the browser's own description of itself, for example
+`Safari on iPhone`. It is a label only. If Hugi does not recognize the
+browser or the device, the name says `Unknown browser` or `unknown device`.
+
+Hugi keeps the pairing in a cookie. Scripts cannot read it. A link from
+another site, such as **Details** on GitHub, sends it, but a form on another
+site does not. The cookie lasts 90 days from the last recorded use.
+
+| Address | Cookie |
+| --- | --- |
+| `web.url` with `https` | `__Host-hugi`, sent over HTTPS only. |
+| `web.url` with `http`, `127.0.0.1`, or `localhost` | `hugi`. Anyone who can read the traffic can copy it. |
+
+A browser sends a cookie for `127.0.0.1` to every port on that address, so
+another local web server can receive it. Each address needs its own pairing.
+
+## Stored files
+
+Hugi keeps pairings in `pairing` in the service's state directory, by default
+`~/.local/state/hugi/pairing`. Only the user can read it.
+
+```text
+pairing/
+|-- codes/<hash>.json      One unused code, and when it expires
+`-- browsers/<hash>.json   One paired browser, its name, and when it was paired
+```
+
+A file name is the SHA-256 hash of the code or of the cookie's value. Hugi
+stores neither value. A browser file's modification time is its last use.
+Deleting a browser file ends that pairing.
+
+Hugi refuses a file it cannot read or that has invalid contents. A code in
+such a file does not work, and a browser in one is not paired. `--list` shows
+a warning for it.
