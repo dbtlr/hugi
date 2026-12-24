@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { writeRunRecord } from '../runs/record';
 import { sampleRecord, sampleRunningRecord } from '../runs/testing';
 import { LOG_LIMIT_BYTES } from './log-text';
-import { loadRunPage } from './run-data';
+import { loadRunPage, readLogText } from './run-data';
 
 const ID = '2026-11-19T100000Z-aaaaaaaaa-abc123';
 
@@ -138,4 +138,17 @@ test('a log longer than 1 MiB is cut to its last 1 MiB, from the first whole lin
   const page = await loadRunPage(runsDir, ID);
   const [log] = page.kind === 'finished' ? page.logs : [];
   expect(log).toEqual({ cut: true, kind: 'text', text: tail.slice(tail.indexOf('\n') + 1) });
+});
+
+test('a search reads a log as the page shows it, so terminal colors split no text', async () => {
+  const esc = String.fromCodePoint(27);
+  await writeFile(join(runDir, '01-build.log'), `${esc}[31merror${esc}[0m: no such file\n`);
+  expect(await readLogText(runsDir, ID, '01-build.log')).toBe('error: no such file\n');
+});
+
+test('a search skips a log that is missing or a link', async () => {
+  await writeFile(join(root, 'secret'), 'needle');
+  await symlink(join(root, 'secret'), join(runDir, '02-link.log'));
+  expect(await readLogText(runsDir, ID, '01-gone.log')).toBeUndefined();
+  expect(await readLogText(runsDir, ID, '02-link.log')).toBeUndefined();
 });

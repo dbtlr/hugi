@@ -85,15 +85,16 @@ export async function inspectRunDirectory(dir: string, id: string): Promise<RunC
 
 /** The names under `runsDir` that look like run directories and are real directories; none when it is missing. */
 export async function runDirectoryNames(runsDir: string): Promise<string[]> {
-  let entries: string[];
+  let entries;
   try {
-    entries = await readdir(runsDir);
+    entries = await readdir(runsDir, { withFileTypes: true });
   } catch {
     return [];
   }
-  const names = entries.filter((name) => RUN_DIRECTORY_NAME.test(name));
-  const real = await Promise.all(names.map((name) => isRealDirectory(join(runsDir, name))));
-  return names.filter((_, index) => real[index]).toSorted();
+  return entries
+    .filter((entry) => entry.isDirectory() && RUN_DIRECTORY_NAME.test(entry.name))
+    .map((entry) => entry.name)
+    .toSorted();
 }
 
 /**
