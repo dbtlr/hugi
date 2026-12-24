@@ -52,11 +52,16 @@ describe('codes', () => {
     expect((await store.list()).map(({ name }) => name)).toEqual(['Safari on iPhone']);
   });
 
-  test('two uses of one code at the same time pair one browser', async () => {
-    const { code } = await store.createCode();
-    const tokens = await Promise.all(Array.from({ length: 8 }, () => store.redeem(code, 'x')));
-    expect(tokens.filter((token) => token !== undefined)).toHaveLength(1);
-    expect(await store.list()).toHaveLength(1);
+  test('many uses of one code at the same time pair one browser', async () => {
+    const rounds = await Promise.all(
+      Array.from({ length: 50 }, async () => {
+        const { code } = await store.createCode();
+        const uses = await Promise.all(Array.from({ length: 8 }, () => store.redeem(code, 'x')));
+        return uses.filter((use) => use !== undefined).length;
+      }),
+    );
+    expect(rounds).toEqual(Array.from({ length: 50 }, () => 1));
+    expect(await store.list()).toHaveLength(50);
   });
 
   test('a code works until ten minutes have passed, and not after', async () => {

@@ -1,13 +1,20 @@
 /**
- * How the run page answers a request (docs/reference/run-page.md): the Host check, the one path it
- * serves, the methods, and the headers every answer carries. A request is checked in that order,
- * so a wrong host, a wrong path and a wrong method are all answered before the run is looked up,
- * and a path that is not a run's is answered before anything on disk is read.
+ * How Hugi's pages answer a request (docs/reference/run-page.md). The Host check comes first, then
+ * the pairing: a browser that is not paired gets the pairing page at every path, so what it gets
+ * says nothing about a run. Only a paired browser's request reaches the path, the method, and
+ * last the run, so a path that is not a run's is answered before anything on disk is read.
  */
 import { messageOf } from '../errors';
+import { browserNameOf } from '../pairing/browser-name';
+import { readCode } from '../pairing/code';
+import type { GuessLimit } from '../pairing/guess-limit';
+import { BROWSER_IDLE_MS } from '../pairing/store';
+import type { PairingStore } from '../pairing/store';
 import { RUN_DIRECTORY_NAME } from '../runs/store';
+import { renderPairingPage } from './pairing-page';
 import {
   renderNotFound,
+  renderPaired,
   renderRunPage,
   renderUnexpectedError,
   renderWrongHost,
@@ -16,11 +23,33 @@ import {
 import type { RenderedPage } from './render';
 import type { RunPageData } from './run-data';
 
-/** The page runs no script and loads nothing from elsewhere; its one stylesheet is inline. */
+/** A page runs no script and loads nothing from elsewhere; its one stylesheet is inline. */
 export const CONTENT_SECURITY_POLICY =
   "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+/** The pairing page also carries its fonts and sends its form to the address it is at. */
+const PAIRING_HEADERS = {
+  'Content-Security-Policy':
+    "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  // Under `no-referrer` a browser sends the form with `Origin: null`, which is refused.
+  'Referrer-Policy': 'same-origin',
+};
+
 const ALLOWED_METHODS = 'GET, HEAD';
+const ALLOWED_UNPAIRED_METHODS = 'GET, HEAD, POST';
+
+/** Where `hugi pair` sends a person, and where a paired browser is told that it is one. */
+export const PAIRING_PATH = '/pair';
+
+/**
+ * The names of the cookie that holds a browser's token. A browser takes a `__Host-` cookie only
+ * over HTTPS and only from this host, so that is the one an HTTPS address gets.
+ */
+const SECURE_COOKIE = '__Host-hugi';
+const PLAIN_COOKIE = 'hugi';
+
+/** Who may see the pages, and how many wrong codes were tried. */
+export type PairingGate = { readonly store: PairingStore; readonly limit: GuessLimit };
 
 /** What answering a request needs. */
 export type RunPageContext = {
@@ -28,10 +57,11 @@ export type RunPageContext = {
   readonly port: number;
   /** `web.url`, whose host (with its port, if any) a `Host` may also name. */
   readonly origin: string;
+  readonly pairing: PairingGate;
   /** Read a run whose id has a run directory's form. */
   readonly loadRun: (runId: string) => Promise<RunPageData>;
   readonly now: () => Date;
-  readonly log: { readonly error: (message: string) => void };
+  readonly log: Readonly<Record<'error' | 'info' | 'warn', (message: string) => void>>;
 };
 
 /** The `Host` values the page answers: the loopback names with its port, and the url's host. */
@@ -64,6 +94,111 @@ function pathnameOf(request: Request): string {
   return URL.parse(request.url)?.pathname ?? '';
 }
 
+/** The origins the pairing form is accepted from: the addresses the page itself is served at. */
+function ownOrigins({ origin, port }: RunPageContext): readonly string[] {
+  return [origin, `http://127.0.0.1:${port}`, `http://localhost:${port}`];
+}
+
+type SessionCookie = { readonly name: string; readonly token: string };
+
+function sessionCookies(request: Request): SessionCookie[] {
+  return (request.headers.get('cookie') ?? '').split(';').flatMap((pair) => {
+    const [name = '', token = ''] = pair.trim().split('=', 2);
+    return name === SECURE_COOKIE || name === PLAIN_COOKIE ? [{ name, token }] : [];
+  });
+}
+
+/** `SameSite=Lax`, not `Strict`: a Details link on github.com must arrive with the cookie. */
+function setCookie({ name, token }: SessionCookie): Record<string, string> {
+  const secure = name === SECURE_COOKIE ? '; Secure' : '';
+  return {
+    'Set-Cookie': `${name}=${token}; Path=/; Max-Age=${BROWSER_IDLE_MS / 1000}; HttpOnly; SameSite=Lax${secure}`,
+  };
+}
+
+/** The headers a paired browser's answer adds, or undefined when the request has no paired browser. */
+async function pairedHeaders(
+  request: Request,
+  { pairing }: RunPageContext,
+): Promise<Record<string, string> | undefined> {
+  for (const cookie of sessionCookies(request)) {
+    // oxlint-disable-next-line no-await-in-loop -- there are two at most, and the first decides
+    const browser = await pairing.store.browserOf(cookie.token);
+    if (browser !== undefined) {
+      return browser.renewed ? setCookie(cookie) : {};
+    }
+  }
+  return undefined;
+}
+
+function redirect(location: string, extra: Record<string, string>): Response {
+  return new Response(null, {
+    headers: { 'Cache-Control': 'no-store', Location: location, ...extra },
+    status: 303,
+  });
+}
+
+/** The pairing page while codes are stopped. */
+async function answerStopped(method: string, context: RunPageContext): Promise<Response> {
+  const seconds = Math.max(1, Math.ceil(context.pairing.limit.stoppedForMs() / 1000));
+  return respond(await renderPairingPage(429, { kind: 'stopped' }), method, {
+    ...PAIRING_HEADERS,
+    'Retry-After': String(seconds),
+  });
+}
+
+/** Try the code a form sent, and send a browser it pairs back to the address the form was at. */
+async function answerCode(request: Request, context: RunPageContext): Promise<Response> {
+  const { limit, store } = context.pairing;
+  const origin = ownOrigins(context).find((own) => own === request.headers.get('origin'));
+  if (origin === undefined) {
+    return respond(await renderPairingPage(403), request.method, PAIRING_HEADERS);
+  }
+  const typed = new URLSearchParams(await request.text()).get('code') ?? '';
+  const settle = limit.begin();
+  if (settle === undefined) {
+    return answerStopped(request.method, context);
+  }
+  const code = readCode(typed);
+  const name = browserNameOf(request.headers.get('user-agent') ?? '');
+  let paired;
+  try {
+    paired = code === undefined ? undefined : await store.redeem(code, name);
+  } finally {
+    settle(paired !== undefined);
+  }
+  if (paired === undefined) {
+    if (limit.stoppedForMs() > 0) {
+      context.log.warn('Stopped pairing for 10 minutes after 10 wrong codes.');
+      return answerStopped(request.method, context);
+    }
+    const page = await renderPairingPage(403, { kind: 'wrong', typed });
+    return respond(page, request.method, PAIRING_HEADERS);
+  }
+  context.log.info(`Paired ${name} (${paired.id}).`);
+  const { pathname, search } = new URL(request.url);
+  const cookie = origin.startsWith('https:') ? SECURE_COOKIE : PLAIN_COOKIE;
+  // The origin is spelled out, because a path such as `//host/` alone would name another site.
+  return redirect(
+    `${origin}${pathname}${search}`,
+    setCookie({ name: cookie, token: paired.token }),
+  );
+}
+
+/** What a browser that is not paired gets. Nothing here may depend on the path. */
+async function answerUnpaired(request: Request, context: RunPageContext): Promise<Response> {
+  const { method } = request;
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') {
+    return respond(renderWrongMethod(), method, { Allow: ALLOWED_UNPAIRED_METHODS });
+  }
+  if (context.pairing.limit.stoppedForMs() > 0) {
+    return answerStopped(method, context);
+  }
+  return method === 'POST'
+    ? answerCode(request, context)
+    : respond(await renderPairingPage(403), method, PAIRING_HEADERS);
+}
+
 async function answer(request: Request, context: RunPageContext): Promise<Response> {
   const { method } = request;
   // The Host is checked before the url is parsed: a missing or malformed Host is simply not allowed.
@@ -71,14 +206,27 @@ async function answer(request: Request, context: RunPageContext): Promise<Respon
   if (!allowedHosts(context.port, context.origin).has(host)) {
     return respond(renderWrongHost(), method);
   }
-  const runId = runIdOfPath(pathnameOf(request));
-  if (runId === undefined) {
-    return respond(renderNotFound(), method);
+  const paired = await pairedHeaders(request, context);
+  if (paired === undefined) {
+    return answerUnpaired(request, context);
+  }
+  const pathname = pathnameOf(request);
+  const runId = runIdOfPath(pathname);
+  if (runId === undefined && pathname !== PAIRING_PATH) {
+    return respond(renderNotFound(), method, paired);
+  }
+  if (method === 'POST') {
+    // A second tab that still showed the pairing page. Its code stays unused.
+    return redirect(pathname, paired);
   }
   if (method !== 'GET' && method !== 'HEAD') {
-    return respond(renderWrongMethod(), method, { Allow: ALLOWED_METHODS });
+    return respond(renderWrongMethod(), method, { Allow: ALLOWED_METHODS, ...paired });
   }
-  return respond(renderRunPage(await context.loadRun(runId), context.now()), method);
+  const page =
+    runId === undefined
+      ? renderPaired()
+      : renderRunPage(await context.loadRun(runId), context.now());
+  return respond(page, method, paired);
 }
 
 /**

@@ -411,6 +411,16 @@ export function renderNotFound(): RenderedPage {
   );
 }
 
+/** The pairing address, for a browser that is already paired. */
+export function renderPaired(): RenderedPage {
+  return messagePage(
+    200,
+    'Browser paired',
+    'This browser is paired.',
+    html`<p class="lede">Open a run from its Details link on GitHub.</p>`,
+  );
+}
+
 /** A method other than GET or HEAD. */
 export function renderWrongMethod(): RenderedPage {
   return messagePage(

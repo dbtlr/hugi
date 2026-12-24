@@ -1,0 +1,39 @@
+<svg class="bg" viewBox="0 0 680 310" preserveAspectRatio="xMaxYMax slice" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1">
+  <stop stop-color="#251d32"/>
+  <stop offset=".55" stop-color="#573371"/>
+  <stop offset=".83" stop-color="#fb8954"/>
+  <stop offset="1" stop-color="#251d32"/>
+ </linearGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0h680v310H0z"/>
+<path stroke="#ffedca" opacity=".72" stroke-width="1.7" d="M495 46h.1M545 92h.1M622 19h.1M657 109h.1M558 124h.1M542 152h.1M412 126h.1M408 126h.1M584 131h.1M581 69h.1M425 120h.1M640 179h.1M483 82h.1M469 38h.1M555 136h.1M543 34h.1M593 125h.1M580 25h.1M411 85h.1M517 25h.1M632 101h.1M525 82h.1M489 27h.1M487 135h.1M507 136h.1M410 67h.1M658 41h.1M546 25h.1M467 182h.1M468 67h.1M499 24h.1M613 165h.1M487 71h.1M488 73h.1M649 187h.1M483 144h.1M618 69h.1M572 108h.1M614 52h.1M663 187h.1"/>
+
+<path transform="translate(604 47) scale(0.85)" fill="#79f4d4" d="M0-11 Q1-1 9 0 Q1 1 0 11 Q-1 1-9 0 Q-1-1 0-11Z"/>
+<path transform="translate(646 118) scale(0.55)" fill="#fff1bd" d="M0-11 Q1-1 9 0 Q1 1 0 11 Q-1 1-9 0 Q-1-1 0-11Z"/>
+<circle fill="#ffd079" cx="526" cy="148" r="80"/>
+<path fill="#ff9162" d="M439 128h169v5H439zm0 14h169v9H439zm0 17h169v13H439z"/>
+<path d="M0 199l90-11 75 18 100-19 60 15 130-37 35 17 52-16 52 10 86-51v168H0Z" fill="#763d76"/>
+<path d="M0 201q96-21 202 22t192-11q163-60 286-40v138H0Z" fill="#251d32"/>
+<path stroke="#f9cf94" stroke-width="5" d="M575 68l-34 144"/>
+<path fill="#faf0d7" d="M575 68q25-10 51 5t50 1l-13 55q-26 13-50-1t-51-5z"/>
+<g fill="#251d32">
+<path d="M575.0 68.0L592.0 65.0L588.75 78.75L571.75 81.75Z"/>
+<path d="M568.5 95.5L585.5 92.5L582.25 106.25L565.25 109.25Z"/>
+<path d="M588.75 78.75L605.75 80.75L602.5 94.5L585.5 92.5Z"/>
+<path d="M582.25 106.25L599.25 108.25L596.0 122.0L579.0 120.0Z"/>
+<path d="M609.0 67.0L626.0 73.0L622.75 86.75L605.75 80.75Z"/>
+<path d="M602.5 94.5L619.5 100.5L616.25 114.25L599.25 108.25Z"/>
+<path d="M622.75 86.75L639.75 91.75L636.5 105.5L619.5 100.5Z"/>
+<path d="M616.25 114.25L633.25 119.25L630.0 133.0L613.0 128.0Z"/>
+<path d="M643.0 78.0L660.0 79.0L656.75 92.75L639.75 91.75Z"/>
+<path d="M636.5 105.5L653.5 106.5L650.25 120.25L633.25 119.25Z"/>
+<path d="M656.75 92.75L673.75 87.75L670.5 101.5L653.5 106.5Z"/>
+<path d="M650.25 120.25L667.25 115.25L664.0 129.0L647.0 134.0Z"/>
+</g>
+<path fill="none" stroke="#f66444" stroke-width="14" d="M-20 208C200 193 320 330 520 227 Q610 180 710 205"/>
+<path fill="none" stroke="#ffbf45" stroke-width="12" d="M-20 233C200 228 320 345 520 233 Q610 185 710 209"/>
+<path fill="none" stroke="#35bfb2" stroke-width="10" d="M-20 258C200 263 320 360 520 239 Q610 190 710 213"/>
+
+</svg>

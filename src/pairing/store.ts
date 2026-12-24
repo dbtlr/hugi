@@ -1,14 +1,14 @@
 /**
  * Who may see Hugi's pages: one file per unused code and one per paired browser
- * (docs/reference/pairing.md). `hugi pair` and the service share them with no lock. Each fact is one
- * file, and taking a code is deleting its file, which succeeds for one caller only. A file's name
- * is the hash of the secret it stands for, so neither secret is on disk.
+ * (docs/reference/pairing.md). `hugi pair` and the service share them with no lock: each fact is one
+ * file, and a code belongs to whoever renames its file. A file's name is the hash of the secret it
+ * stands for, so neither secret is on disk.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readdir, readFile, stat, unlink, utimes } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, stat, unlink, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { writeFileAtomically } from '../atomic-write';
+import { temporaryPathFor, writeFileAtomically } from '../atomic-write';
 import { errnoCode } from '../errno';
 import { messageOf } from '../errors';
 import { isIsoTimestamp } from '../runs/record';
@@ -75,6 +75,24 @@ async function deleteFile(path: string): Promise<boolean> {
     }
     throw error;
   }
+}
+
+/**
+ * Take the file at `path` away; true for one caller only. It is renamed first, because APFS can
+ * tell several callers that delete a file at the same moment that each of them did.
+ */
+async function takeFile(path: string): Promise<boolean> {
+  const taken = temporaryPathFor(path);
+  try {
+    await rename(path, taken);
+  } catch (error) {
+    if (errnoCode(error) === 'ENOENT') {
+      return false;
+    }
+    throw error;
+  }
+  await deleteFile(taken);
+  return true;
 }
 
 /** The hashes a directory's files are named by; none when it does not exist. */
@@ -195,7 +213,7 @@ export function createPairingStore(dir: string, { now, warn }: PairingStorePorts
     redeem: async (code, name) => {
       const path = join(codes, `${hashOf(code)}.json`);
       const expiry = await expiryOf(path);
-      if (expiry === undefined || !(await deleteFile(path)) || expiry <= now().getTime()) {
+      if (expiry === undefined || !(await takeFile(path)) || expiry <= now().getTime()) {
         return undefined;
       }
       const token = randomBytes(TOKEN_BYTES).toString('base64url');
