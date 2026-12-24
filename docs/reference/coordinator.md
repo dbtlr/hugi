@@ -185,7 +185,8 @@ A reader must ignore a field it does not know.
 
 `queue.lanes` lists the lanes in the order Hugi takes them. Hugi writes it after
 each poll, when a lane starts or ends, and when the host holds a lane. The active
-lane is not in it. The counts beside it change only at a poll.
+lane is not in it, nor is a verdict that Hugi keeps for a commit that is no longer
+a head. The counts beside it change only at a poll.
 
 Each entry has `repository`, `commit`, and `statusName`. A pull request's entry
 has `pullRequest`, with `number` and, when GitHub gave one, `title`. Any other
