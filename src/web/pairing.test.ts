@@ -9,7 +9,7 @@ import { sampleRecord } from '../runs/testing';
 import { answerRunPageRequest } from './http';
 import type { RunPageContext } from './http';
 import { loadRunPage } from './run-data';
-import { pageRequest, TEST_ORIGIN, TEST_PORT, testPairing } from './testing';
+import { pageRequest, TEST_ORIGIN, TEST_PORT, testPairing, testReads } from './testing';
 import type { TestPairing } from './testing';
 
 const ID = '2026-11-19T100000Z-aaaaaaaaa-abc123';
@@ -33,6 +33,7 @@ beforeEach(async () => {
   logged = [];
   const log = (message: string) => void logged.push(message);
   context = {
+    ...testReads(runsDir),
     loadRun: async (runId) => {
       loads.push(runId);
       return loadRunPage(runsDir, runId);
@@ -84,15 +85,44 @@ async function enterWrong(times: number): Promise<Response[]> {
 describe('an unpaired browser', () => {
   test('gets one and the same answer for a run, a missing run, and any other path', async () => {
     const answers = await Promise.all(
-      [`/runs/${ID}`, `/runs/${MISSING}`, '/', '/pair', '/nope?x=1'].map(async (path) => {
-        const response = await visit(path);
-        return [response.status, [...response.headers], await response.text()];
-      }),
+      [`/runs/${ID}`, `/runs/${MISSING}`, '/', '/runs?q=x', '/hugi.css', '/pair', '/nope?x=1'].map(
+        async (path) => {
+          const response = await visit(path);
+          return [response.status, [...response.headers], await response.text()];
+        },
+      ),
     );
     expect(answers[0]?.[0]).toBe(403);
     expect(answers[0]?.[2]).toContain('Pair this browser');
     expect(new Set(answers.map((answer) => JSON.stringify(answer))).size).toBe(1);
     expect(loads).toEqual([]);
+  });
+
+  test('can load the script, which is the same for everyone', async () => {
+    const page = await (await visit('/')).text();
+    const path = /<script src="(?<path>[^"]+)"/u.exec(page)?.groups?.path ?? '';
+    const answers = await Promise.all(
+      [undefined, pairing.cookie].map(async (cookie) => {
+        const response = await visit(path, cookie);
+        return [response.status, [...response.headers], await response.text()];
+      }),
+    );
+    expect(answers[0]?.[0]).toBe(200);
+    expect(answers[1]).toEqual(answers[0]);
+    expect((await visit('/hugi.js', undefined, 'DELETE')).status).toBe(405);
+    expect(loads).toEqual([]);
+  });
+
+  test('can load the script while pairing is stopped', async () => {
+    await enterWrong(10);
+    expect((await visit('/hugi.js')).status).toBe(200);
+  });
+
+  test('gets a form that works without the script', async () => {
+    const page = await (await visit('/')).text();
+    expect(page).toMatch(/<form[^>]* method="post"[^>]*>/u);
+    expect(page).not.toMatch(/<form[^>]* action=/u);
+    expect(page).toMatch(/<button\s*>Pair browser<\/button>/u);
   });
 
   test('HEAD gets the same headers and no body', async () => {
@@ -110,10 +140,10 @@ describe('an unpaired browser', () => {
     }
   });
 
-  test('the page may send its form to Hugi only, and load only its own fonts', async () => {
+  test('the page may send its form to Hugi only, and load only its own fonts and script', async () => {
     const { headers } = await visit('/');
     expect(headers.get('content-security-policy')).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     );
     expect(headers.get('referrer-policy')).toBe('same-origin');
     expect(headers.get('cache-control')).toBe('no-store');
@@ -298,12 +328,6 @@ describe('a paired browser', () => {
     );
     pairing.pass(90 * DAY);
     expect((await visit(`/runs/${ID}`, pairing.cookie)).status).toBe(403);
-  });
-
-  test('sees at the pairing address that it is paired', async () => {
-    const response = await visit('/pair', pairing.cookie);
-    expect(response.status).toBe(200);
-    expect(await response.text()).toContain('This browser is paired.');
   });
 
   test('that sends a second code goes on, and the code stays unused', async () => {

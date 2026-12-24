@@ -9,7 +9,7 @@ import {
   SERVICE_STATE_FILE,
   writeServiceState,
 } from './state';
-import type { ServiceState } from './state';
+import type { QueuedLane, ServiceState } from './state';
 
 let scratch: string;
 let dir: string;
@@ -35,6 +35,50 @@ const full: ServiceState = {
   start: { kind: 'running' },
   startedAt: '2026-11-19T10:00:00.000Z',
 };
+
+const queued: QueuedLane = {
+  commit: 'b'.repeat(40),
+  pullRequest: { number: 7, title: 'Add a flag' },
+  repository: 'dbtlr/hugi',
+  statusName: 'hugi / test',
+  wait: { kind: 'quiet-host', until: '2026-11-19T10:30:00.000Z' },
+};
+
+test('the queue in order and the active run’s id round-trip', async () => {
+  const state: ServiceState = {
+    ...full,
+    queue: {
+      candidates: 2,
+      lanes: [
+        queued,
+        {
+          branch: 'main',
+          commit: 'c'.repeat(40),
+          repository: 'dbtlr/hugi',
+          statusName: 'hugi / test',
+          wait: { kind: 'post' },
+        },
+      ],
+      waiting: 1,
+    },
+    run: {
+      commit: 'a'.repeat(40),
+      repository: 'dbtlr/hugi',
+      runId: '2026-11-19T100040Z-aaaaaaaaa-Abc123',
+      startedAt: '2026-11-19T10:00:40.000Z',
+      statusName: 'hugi / test',
+      vm: 'hugi-svc-abc',
+    },
+  };
+  await writeServiceState(dir, state);
+  expect(await readServiceState(dir)).toEqual(state);
+});
+
+test('a state written before Hugi kept the queue in order still reads', async () => {
+  await writeServiceState(dir, full);
+  const read = await readServiceState(dir);
+  expect(isServiceStateError(read)).toBe(false);
+});
 
 test('a state written is read back, and the directory is private to the user', async () => {
   await writeServiceState(dir, full);
@@ -99,6 +143,18 @@ test.each([
     JSON.stringify({ ...full, queue: { candidates: '3', waiting: 0 } }),
   ],
   ['a run with an empty vm', JSON.stringify({ ...full, run: { ...full.run, vm: '' } })],
+  [
+    'a queue whose lanes are not a list',
+    JSON.stringify({ ...full, queue: { candidates: 1, lanes: {}, waiting: 0 } }),
+  ],
+  [
+    'a queued lane that waits until no time',
+    JSON.stringify({
+      ...full,
+      queue: { candidates: 1, lanes: [{ ...queued, wait: { kind: 'retry' } }], waiting: 0 },
+    }),
+  ],
+  ['a run with an empty run id', JSON.stringify({ ...full, run: { ...full.run, runId: '' } })],
   ['a run whose vm is not text', JSON.stringify({ ...full, run: { ...full.run, vm: 7 } })],
 ])('%s is reported as unreadable, with a message', async (_name, text) => {
   await writeServiceState(dir, full);

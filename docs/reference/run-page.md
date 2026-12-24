@@ -1,11 +1,14 @@
 # Run page
 
 With [web settings](configuration.md#web-origin), the coordinator can link
-a GitHub status to its run. The page is read-only.
+a GitHub status to its run. The page is read-only. It is part of the
+[dashboard](dashboard.md), and shows the run list beside the run on a wide screen.
 It can show every run in the runs directory, including manual runs.
 
 Only a [paired browser](pairing.md) can see a run. Every other browser gets the
-pairing page at every address. That page does not show whether a run exists.
+pairing page at every address except `/hugi.js`, the pages' script. The script
+is the same for everyone and holds nothing about runs. The pairing page does not
+show whether a run exists.
 Pairing does not replace a private network. Keep access restricted to operators.
 
 ## Listener
@@ -25,24 +28,41 @@ It does not interrupt a run.
 ## What the page shows
 
 A finished run shows its lane, repository, head, tested merge when applicable,
-start time, duration, and tool choice when available. A pass reads `Passed.`
-A failure shows `detail` or, if absent, `reason`. A run without a verdict
-prefixes the cause with `No verdict:`. The page capitalizes the first letter
-of the cause and adds a final period if needed.
+pull request, start time, and duration. It compares a pass with the lane's
+[usual pace](dashboard.md#usual-pace).
 
-Steps appear in record order. Each shows its number, name, and outcome.
-Possible labels include `passed`, `failed`, `timed out`, `did not run`,
-and `resolved before the run`. An allowed failure or timeout adds `, continued`.
-Unknown outcomes keep the recorded text. The page groups adjacent skipped steps.
+| Result | Heading |
+| --- | --- |
+| Pass | `Passed` and the duration. |
+| Fail, with a step that explains it | The step's name and `failed` or `timed out`. |
+| Fail, without one | `detail` or, if absent, `reason`. |
+| No verdict | `No verdict:` and the cause. |
 
-The [step that explains the run](records.md#which-step-explains-a-run)
-opens at its last log line. If that step has no log, the page says so.
-If no step explains the run, all steps start closed.
+Below the heading, a failure that a step explains shows its full cause. In the last
+two rows, the heading is the full cause.
 
-A running record has no steps yet. It shows the lane, commit, start time,
-and tool choice when present. For the first six hours, the `Refresh` header
-requests a reload every 30 seconds. A killed process can leave an unfinished
-record, so the page alone cannot prove that a run is active.
+**What it printed** shows the last 40 lines of the [step that explains the run](records.md#which-step-explains-a-run).
+A control opens the rest. If that step has no log, the page says so.
+
+**Where the time went** lists the steps in record order. Each shows its name, its
+outcome, and its log. With [step times](records.md#step-times), it also shows the
+step's duration and its place in the run. Possible labels include `passed`,
+`failed`, `timed out`, `did not run`, and `resolved before the run`. An allowed
+failure or timeout adds `, continued`. Unknown outcomes keep the recorded text. Two
+or more steps that passed in under five seconds are together in one group at the
+end. Skipped steps that are then adjacent form a group too.
+
+**What the Mac was doing** shows the [load](records.md#host-load) at the start
+and any [wait for a quiet host](records.md#host-wait). **How it ran** shows the
+tool choice, the [image](records.md#image), and the version of Hugi. The page
+leaves out each fact that an older record lacks.
+
+A running record has no steps yet. The page shows the lane, commit, and start time.
+For the coordinator's [active run](coordinator.md#service-state), it adds the
+elapsed time and, with a usual pace, the expected finish. For the first six hours it
+[updates itself](dashboard.md#updates). A killed process can leave an unfinished
+record. If the run is not the active one, the page says that the run is a manual one
+or did not finish. It cannot tell which.
 
 ## Log text
 
@@ -66,11 +86,12 @@ For `127.0.0.1` and `localhost`, the `Host` header must include the listener por
 For the host in `web.url`, include a port only if the configured origin specifies one.
 
 A request with a wrong host gets 421, paired or not. An unpaired request then
-gets the first answer that applies. None depends on the path. The 429 and 403
-answers are the pairing page.
+gets the first answer that applies. Only the first depends on the path. The 429
+and 403 answers are the pairing page.
 
 | Status | Condition |
 | --- | --- |
+| 200 | GET or HEAD on `/hugi.js`. |
 | 405 | The method is not GET, HEAD, or POST. The response includes `Allow: GET, HEAD, POST`. |
 | 429 | Pairing is [stopped after wrong codes](pairing.md#codes). `Retry-After` gives the seconds that remain. The tenth wrong code gets this answer too. |
 | 403 | GET or HEAD. |
@@ -86,10 +107,13 @@ A paired request gets the first answer that applies.
 
 | Status | Condition |
 | --- | --- |
-| 200 | GET or HEAD on `/pair`. The page says that the browser is paired. |
-| 303 | POST on `/pair` or `/runs/<run id>`. The browser goes to the same address. A second tab that still shows the pairing page sends one. The code stays unused. |
-| 404 | The path differs from `/pair` and `/runs/<run id>`. A trailing slash or partial ID is invalid. The query string has no effect. |
+| 200 | GET or HEAD on `/hugi.js`, or on `/hugi.css`, the pages' styles. |
+| 303 | GET or HEAD on `/pair`. The browser goes to `/`. |
+| 303 | POST on `/`, `/pair`, `/runs`, or `/runs/<run id>`. The browser goes to the same address. A second tab that still shows the pairing page sends one. The code stays unused. |
+| 404 | A path that this table does not name. A trailing slash or partial ID is invalid. Only the [run list's queries](dashboard.md#run-list) have an effect. |
 | 405 | Another method. The response includes `Allow: GET, HEAD`. |
+| 503 | A [search](dashboard.md#search) on `/runs` or `/runs/<run id>` while four others wait. The response includes `Retry-After: 5`. |
+| 200 | `/` or `/runs`. |
 | 404 | The run does not exist or retention removed it. A run must be a real direct child of the runs directory. |
 | 500 | Hugi refuses the record or cannot read it. The reason uses paths relative to the runs directory. |
 | 200 | Valid run or orphan. An orphan page explains the missing record. An unreadable, missing, or unsafe step log produces a message beside that step. |
@@ -99,17 +123,28 @@ and sets only `Cache-Control` from this list.
 
 ```text
 Content-Type: text/html; charset=utf-8
-Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cache-Control: no-store
 ```
 
-The pairing page has a form and its own fonts, so two headers differ.
+No page runs an inline script, so text from a log or a record cannot run as one.
+
+The pairing page carries its styles and fonts. It loads only `/hugi.js` and asks for
+no updates, so two headers differ.
 
 ```text
-Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 Referrer-Policy: same-origin
+```
+
+`/hugi.js` and `/hugi.css` have the content types `text/javascript` and `text/css`,
+both in UTF-8, and the same `X-Content-Type-Options`. A page asks for each with
+its version in the query string, so a browser keeps the file until Hugi changes it.
+
+```text
+Cache-Control: private, max-age=31536000, immutable
 ```
 
 [Find the logs from the terminal](../guides/logs.md)

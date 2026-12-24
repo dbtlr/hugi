@@ -50,6 +50,16 @@ async function stepLogView(path: string, runsDir: string): Promise<StepLogView> 
     : { kind: 'refused', problem: read.problem };
 }
 
+/** A step log of a run as the page shows it, for a search; undefined when it cannot be read. */
+export async function readLogText(
+  runsDir: string,
+  runId: string,
+  log: string,
+): Promise<string | undefined> {
+  const read = await readStepLog(join(runsDir, runId, log), LOG_READ_BYTES);
+  return read.kind === 'read' ? logTextOf(read.bytes, read.start).text : undefined;
+}
+
 /**
  * The run `runId` in `runsDir`. The caller has checked that `runId` has a run directory's form; it
  * must name a real directory, not a symbolic link, directly inside `runsDir`, or it is not found.

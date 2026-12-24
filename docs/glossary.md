@@ -26,6 +26,10 @@ for Hugi's decision. A GitHub status carries that decision.
 
 **Run page** — The read-only page for a run's verdict, details, and step logs.
 
+**Dashboard** — Hugi's [pages](reference/dashboard.md): home, the run list, and the run pages.
+
+**Usual pace** — The [median duration](reference/dashboard.md#usual-pace) of a lane's last 30 passes.
+
 **Paired browser** — A browser that Hugi shows its pages to, after someone enters a [code](reference/pairing.md) from the Mac.
 
 **Workflow tools** — The tools Hugi resolves from setup actions and Rust toolchain files before the job runs.

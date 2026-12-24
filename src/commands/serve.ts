@@ -21,12 +21,13 @@ import { createStatusReporter, withDetailsLinks } from '../github/statuses';
 import { createGuessLimit } from '../pairing/guess-limit';
 import { createPairingStore } from '../pairing/store';
 import { pollRepositories } from '../queue/poll';
+import { createRunIndex } from '../runs/run-index';
 import { requireHostTools, SERVICE_HOST_TOOLS, spawnWithTools } from '../service/host-tools';
 import { acquireServeLock, serveLockHolder } from '../service/lock';
 import { runCoordinator } from '../service/loop';
 import type { CoordinatorLog } from '../service/loop';
 import type { ProbeDeps } from '../service/probe';
-import { createQuietHostWait } from '../service/quiet-host-wait';
+import { createQuietHostWait, saturationOf } from '../service/quiet-host-wait';
 import { createRateLimitWait } from '../service/rate-limit-wait';
 import { createRunCandidate } from '../service/run-candidate';
 import type { RunCandidateDeps } from '../service/run-candidate';
@@ -47,15 +48,18 @@ import {
 import { githubRepositorySpec } from '../source/repository-spec';
 import type { GitHubRepositorySpec, RepositorySpec } from '../source/repository-spec';
 import { systemClock } from '../vm/clock';
-import { createHostSnapshotSource } from '../vm/host-snapshot';
+import { createHostSnapshotSource, readHostPressure } from '../vm/host-snapshot';
 import type { HostSnapshotSource } from '../vm/host-snapshot';
 import { runInVm, SERVICE_VM_PREFIX } from '../vm/lifecycle';
 import { sweepVms } from '../vm/sweep';
 import type { Clock } from '../vm/tart';
 import { createTartCli } from '../vm/tart-cli';
 import { diskWrittenAt, listVmStore, resolveVmStoreDir } from '../vm/vm-store';
-import { loadRunPage } from '../web/run-data';
+import { loadRunPage, readLogText } from '../web/run-data';
+import { createSearch } from '../web/search';
 import { openRunPageServer } from '../web/server';
+import { createViewReader } from '../web/view';
+import type { HostNow } from '../web/view';
 
 const DESCRIPTION =
   'Run the coordinator: poll GitHub, run each lane that lacks a verdict, and post its status.';
@@ -66,7 +70,7 @@ Hugi needs a valid configuration, a readable GitHub App key, and both Tart and G
 
 At startup, Hugi deletes leftover hugi-svc-* VMs, including partial deletions missing from the Tart list. It runs one lane at a time. While the host is busy, it starts no lane, for at most quiet_host.max_wait seconds. Use hugi service status to check progress.
 
-With web settings, Hugi serves read-only run pages on 127.0.0.1 at web.port. Statuses with run IDs can link to those pages. Only a browser paired with hugi pair can see them.
+With web settings, Hugi serves a read-only dashboard on 127.0.0.1 at web.port. Statuses with run IDs can link to its run pages. Only a browser paired with hugi pair can see it.
 
 See docs/reference/coordinator.md for startup, polling, and retries.`;
 
@@ -182,6 +186,21 @@ function serviceHostSnapshot(ports: ServePorts, setup: ServeSetup): HostSnapshot
     tart: createTartCli(setup.spawn, ports.clock),
     warn: (message) => ports.log.warn(message),
   });
+}
+
+/** The Mac's load for the dashboard, by the rule the wait for a quiet host uses. */
+async function readHostNow(
+  ports: ServePorts,
+  setup: ServeSetup,
+  loadLimit: number,
+): Promise<HostNow> {
+  const { clock, log, now } = ports;
+  const snapshot = await readHostPressure({ clock, now, spawn: setup.spawn, warn: log.warn });
+  const load = snapshot.loadAverage?.m1;
+  return {
+    reading: saturationOf(snapshot, loadLimit).kind,
+    ...(load === undefined ? {} : { load }),
+  };
 }
 
 /** The VM runner a candidate's run uses: VMs named `hugi-svc-<vmId>`, interrupted when the service stops. */
@@ -344,7 +363,7 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
     loadConfig: () => loadConfig(paths.configPath),
     log,
     now: ports.now,
-    openRunPage: (web) =>
+    openRunPage: (web, { config, setup, state }) =>
       openRunPageServer({
         loadRun: (runId) => loadRunPage(paths.runsDir, runId),
         log,
@@ -355,6 +374,18 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
           store: createPairingStore(paths.pairingDir, { now: ports.now, warn: log.warn }),
         },
         port: web.port,
+        readView: createViewReader({
+          index: createRunIndex(paths.runsDir),
+          loadLimit: config.quietHost.loadLimit,
+          now: ports.now,
+          pollIntervalSeconds: config.pollIntervalSeconds,
+          readHost: () => readHostNow(ports, setup, config.quietHost.loadLimit),
+          state,
+        }),
+        search: createSearch({
+          now: () => ports.clock.now(),
+          readLog: (runId, name) => readLogText(paths.runsDir, runId, name),
+        }),
       }),
     pid,
     signal: ports.signal,

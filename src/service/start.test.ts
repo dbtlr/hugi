@@ -267,6 +267,7 @@ test('the sweep and the loop get what the setup check found', async () => {
     ...harness().deps,
     checkSetup: async () => 'tools found once',
     coordinate: async (_config, setup) => void got.push(`coordinate: ${setup}`),
+    openRunPage: async () => ({ close: () => undefined }),
     sweep: async (setup) => {
       got.push(`sweep: ${setup}`);
       return { deleted: [], failed: [] };
@@ -311,17 +312,26 @@ test('with web, the run page opens after the sweep, before the loop, and closes 
   expect(origins).toEqual([WEB.url]);
 });
 
-test('the run page is given the web settings', async () => {
+test('the pages are given the settings, and the service state as it is when they ask', async () => {
   const opened: unknown[] = [];
+  let stateNow: (() => ServiceState) | undefined;
+  const polls: unknown[] = [];
   const { deps } = harness({
+    coordinate: async (_config, _setup, report) => {
+      polls.push(stateNow?.().lastPoll);
+      await report({ failures: 0, kind: 'poll-ended', queued: 0, waiting: 0 });
+      polls.push(stateNow?.().lastPoll);
+    },
     loadConfig: async () => WITH_WEB,
-    openRunPage: async (web) => {
-      opened.push(web);
+    openRunPage: async (web, { config, state }) => {
+      opened.push(web, config);
+      stateNow = state;
       return { close: () => undefined };
     },
   });
   await startService(deps);
-  expect(opened).toEqual([WEB]);
+  expect(opened).toEqual([WEB, WITH_WEB]);
+  expect(polls).toEqual([undefined, { endedAt: NOW.toISOString(), failures: 0 }]);
 });
 
 test('without web there is no run page and no Details link', async () => {
@@ -420,4 +430,28 @@ test('applyEvent keeps the lane the host holds until the wait is over', () => {
   const held = applyEvent(base, { kind: 'host-held', ...hostWait }, NOW);
   expect(held.hostWait).toEqual(hostWait);
   expect(applyEvent(held, { kind: 'host-released' }, NOW)).toEqual(base);
+});
+
+test('applyEvent keeps the queue in order beside the last poll’s counts', () => {
+  const base: ServiceState = { pid: 1, start: { kind: 'running' }, startedAt: NOW.toISOString() };
+  const polled = applyEvent(base, { failures: 0, kind: 'poll-ended', queued: 2, waiting: 0 }, NOW);
+  const lanes = [
+    {
+      branch: 'main',
+      commit: 'abc',
+      repository: 'dbtlr/hugi',
+      statusName: 'hugi / test',
+      wait: { kind: 'turn' as const },
+    },
+  ];
+  const changed = applyEvent(polled, { kind: 'queue-changed', lanes }, NOW);
+  expect(changed.queue).toEqual({ candidates: 2, lanes, waiting: 0 });
+});
+
+test('applyEvent keeps the run id of the run in flight', () => {
+  const base: ServiceState = { pid: 1, start: { kind: 'running' }, startedAt: NOW.toISOString() };
+  const lane = { commit: 'abc', repository: 'dbtlr/hugi', statusName: 'hugi / test' };
+  const runId = '2026-11-19T100000Z-abc-Abc123';
+  const started = applyEvent(base, { kind: 'run-started', ...lane, runId, vmId: 'x1' }, NOW);
+  expect(started.run?.runId).toBe(runId);
 });

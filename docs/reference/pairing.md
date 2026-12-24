@@ -1,6 +1,6 @@
 # Browser pairing
 
-A browser must be paired before Hugi shows it anything. You run a command on
+A browser must be paired before Hugi shows it anything but the pairing page. You run a command on
 the Mac that runs Hugi, and enter the code it prints in the browser.
 To do it, see [Pair a browser](../guides/pair.md).
 
@@ -28,6 +28,9 @@ ignores case, spaces, and hyphens. It reads `I` and `L` as `1`, and `O` as `0`.
 
 A code works once and expires after 10 minutes. A new code does not cancel an
 earlier one.
+
+The page's script stops a second send, so a double-click does not use up a right
+code. Pairing also works in a browser that runs no script.
 
 Ten wrong codes within 10 minutes stop all pairing for 10 minutes. A used or
 expired code counts as wrong. During the stop, Hugi refuses every code, even a

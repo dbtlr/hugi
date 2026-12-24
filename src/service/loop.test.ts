@@ -839,9 +839,9 @@ describe('read failures', () => {
 test('a run is reported as started, with its VM id once known, and as ended', async () => {
   const { events } = await coordinate({ polls: [pushPoll(['build'])] });
   const lane = { commit: HEAD, repository: REPOSITORY, statusName: nameOf('build') };
-  expect(events.filter((event) => event.kind !== 'poll-ended')).toEqual([
+  expect(events.filter((event) => event.kind.startsWith('run-'))).toEqual([
     { kind: 'run-started', ...lane },
-    { kind: 'run-started', ...lane, vmId: 'vm1' },
+    { kind: 'run-started', ...lane, runId: RUN_ID, vmId: 'vm1' },
     { kind: 'run-ended', ...lane },
   ]);
 });
@@ -1494,7 +1494,9 @@ describe('a saturated host', () => {
     expect(hostWaits).toEqual([{ startedSaturated: true, waitedSeconds: 1800 }]);
     expect(pollStarts).toEqual([0, MINUTE, 61 * MINUTE]);
     // Held at each minute from 0 to 29, and reported as released only when the lane starts.
-    const kinds = events.map((event) => event.kind).filter((kind) => kind !== 'poll-ended');
+    const kinds = events
+      .map((event) => event.kind)
+      .filter((kind) => kind !== 'poll-ended' && kind !== 'queue-changed');
     expect(kinds.filter((kind) => kind === 'host-held')).toHaveLength(30);
     expect(kinds.slice(kinds.indexOf('host-released'))).toEqual([
       'host-released',
@@ -1612,5 +1614,159 @@ describe('a saturated host', () => {
     expect(
       events.filter((event) => event.kind.startsWith('host-')).map((each) => each.kind),
     ).toEqual(['host-held', 'host-released']);
+  });
+});
+
+/** Each published queue, as `<job>: <why it waits>`. */
+const queuesOf = (events: readonly CoordinatorEvent[]) =>
+  events.flatMap((event) =>
+    event.kind === 'queue-changed'
+      ? [
+          event.lanes.map(({ statusName, wait }) => {
+            const until = 'until' in wait ? ` ${wait.until.slice(11, 16)}` : '';
+            return `${statusName.replace('hugi / ', '')}: ${wait.kind}${until}`;
+          }),
+        ]
+      : [],
+  );
+
+describe('the queue it publishes', () => {
+  test('lists the lanes in order after a poll, and without the active lane once it starts', async () => {
+    const { events } = await coordinate({ polls: [pushPoll(['build', 'test', 'lint'])] });
+    expect(queuesOf(events).slice(0, 4)).toEqual([
+      ['build: turn', 'test: turn', 'lint: turn'],
+      ['test: turn', 'lint: turn'],
+      ['test: turn', 'lint: turn'],
+      ['lint: turn'],
+    ]);
+  });
+
+  test('names the branch of a push, and the pull request with its title', async () => {
+    const pull = pullAt(lanesRead(['build']));
+    const titled: CommitSnapshot = {
+      ...pull,
+      event: {
+        kind: 'pull_request',
+        pullRequest: { baseRef: 'main', headRef: 'feature', headSha: PR_HEAD, number: 7 },
+        title: 'Add a flag',
+      },
+    };
+    const { events } = await coordinate({
+      polls: [[repository(pushAt(lanesRead(['build'])), [titled])]],
+    });
+    const first = events.find((event) => event.kind === 'queue-changed');
+    expect(first?.kind === 'queue-changed' && first.lanes).toEqual([
+      {
+        branch: 'main',
+        commit: HEAD,
+        repository: REPOSITORY,
+        statusName: 'hugi / build',
+        wait: { kind: 'turn' },
+      },
+      {
+        commit: PR_HEAD,
+        pullRequest: { number: 7, title: 'Add a flag' },
+        repository: REPOSITORY,
+        statusName: 'hugi / build',
+        wait: { kind: 'turn' },
+      },
+    ]);
+  });
+
+  test('a lane with no verdict waits behind the others until its retry', async () => {
+    const { events } = await coordinate({
+      polls: [pushPoll(['build', 'test'])],
+      runs: { build: noVerdict },
+    });
+    expect(queuesOf(events)).toContainEqual(['test: turn', 'build: retry 10:05']);
+  });
+
+  test('a lane whose verdict could not be posted comes last', async () => {
+    const { events } = await coordinate({
+      failPost: (post) =>
+        post.kind === 'lane' && post.status.state === 'success' && post.lane.job === 'build'
+          ? postError()
+          : undefined,
+      polls: [pushPoll(['build', 'test', 'lint'])],
+      runs: { test: noVerdict },
+    });
+    expect(queuesOf(events)).toContainEqual(['lint: turn', 'test: retry 10:05', 'build: post']);
+  });
+
+  test('every lane the host holds shows when it starts at the latest', async () => {
+    const { events } = await coordinate({
+      host: () => BUSY,
+      maxWaitMs: 30 * MINUTE,
+      polls: [pushPoll(['build', 'test'])],
+    });
+    expect(queuesOf(events).slice(0, 2)).toEqual([
+      ['build: turn', 'test: turn'],
+      ['build: quiet-host 10:30', 'test: quiet-host 10:30'],
+    ]);
+  });
+
+  test('an empty queue is published too', async () => {
+    const { events } = await coordinate({ polls: [pushPoll([])] });
+    expect(queuesOf(events)[0]).toEqual([]);
+  });
+});
+
+test('a started run names its run id with its VM', async () => {
+  const { events } = await coordinate({ polls: [pushPoll(['build'])] });
+  expect(events.findLast((event) => event.kind === 'run-started')).toMatchObject({
+    runId: RUN_ID,
+    vmId: 'vm1',
+  });
+});
+
+/** What was published last before each lane started, and the lane that then started. */
+const takenAfter = (events: readonly CoordinatorEvent[]) => {
+  let published: string[] = [];
+  return events.flatMap((event) => {
+    if (event.kind === 'queue-changed') {
+      published = queuesOf([event])[0] ?? [];
+    }
+    return event.kind === 'run-started' && event.runId === undefined
+      ? [[published[0]?.split(':')[0], event.statusName.replace('hugi / ', '')]]
+      : [];
+  });
+};
+/** A poll of three lanes that meets a rate limit of 40 minutes. */
+const limited = ({ wait, wallNow }: LimitedGitHub): Snapshot => {
+  wait.refused({ retryAt: new Date(wallNow().getTime() + 40 * MINUTE) }, 'GitHub refused.');
+  return pushPoll(['build', 'test', 'lint']);
+};
+
+describe('the published order is the order lanes are taken', () => {
+  test('when a retry delay ends while a rate limit holds polling', async () => {
+    const { events } = await coordinate({
+      polls: [limited],
+      runMs: 6 * MINUTE,
+      runs: { build: noVerdict },
+    });
+    const taken = takenAfter(events);
+    expect(taken.map(([, started]) => started)).toEqual([
+      'build',
+      'test',
+      'build',
+      'lint',
+      'build',
+    ]);
+    expect(taken.map(([first]) => first)).toEqual(taken.map(([, started]) => started));
+  });
+
+  test('and the host holds the lanes then', async () => {
+    const { events } = await coordinate({
+      host: (at) => (at >= 6 * MINUTE && at < 20 * MINUTE ? BUSY : QUIET),
+      polls: [limited],
+      runMs: 3 * MINUTE,
+      runs: { build: noVerdict },
+    });
+    const held = events.findLast((event) => event.kind === 'host-held');
+    const queue = events.findLast(
+      (event) => event.kind === 'queue-changed' && event.lanes[0]?.wait.kind === 'quiet-host',
+    );
+    expect(held).toMatchObject({ statusName: 'hugi / build' });
+    expect(queue).toMatchObject({ lanes: [{ statusName: 'hugi / build' }, {}] });
   });
 });

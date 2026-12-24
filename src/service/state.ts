@@ -25,6 +25,8 @@ export type ServiceRun = {
   readonly repository: string;
   readonly commit: string;
   readonly vm?: string;
+  /** The run's id, once it has a record; absent, like `vm`, while it is being prepared. */
+  readonly runId?: string;
   /** ISO 8601 UTC. */
   readonly startedAt: string;
 };
@@ -42,13 +44,40 @@ export type ServiceHostWait = {
   readonly reading: string;
 };
 
+/** Why a queued lane has not started (docs/reference/coordinator.md, "Queue order"). */
+export type LaneWait =
+  /** It can start when the lanes ahead of it have ended. */
+  | { readonly kind: 'turn' }
+  /** The host holds it, until `until` at the latest. */
+  | { readonly kind: 'quiet-host'; readonly until: string }
+  /** An earlier try gave no verdict; it can start after `until`. */
+  | { readonly kind: 'retry'; readonly until: string }
+  /** It has a verdict that could not be posted, so it does not run again. */
+  | { readonly kind: 'post' };
+
+/** One lane of the queue, for a pull request or for the tip of a branch. */
+export type QueuedLane = {
+  readonly repository: string;
+  readonly commit: string;
+  readonly statusName: string;
+  readonly wait: LaneWait;
+} & (
+  | { readonly pullRequest: { readonly number: number; readonly title?: string } }
+  | { readonly branch: string }
+);
+
 export type ServiceState = {
   readonly pid: number;
   /** ISO 8601 UTC. */
   readonly startedAt: string;
   readonly start: ServiceStart;
   readonly lastPoll?: { readonly endedAt: string; readonly failures: number };
-  readonly queue?: { readonly candidates: number; readonly waiting: number };
+  readonly queue?: {
+    readonly candidates: number;
+    readonly waiting: number;
+    /** The queue in the order Hugi takes it, without the active lane. */
+    readonly lanes?: readonly QueuedLane[];
+  };
   readonly run?: ServiceRun;
   /** Present while a start waits for a quiet host. */
   readonly hostWait?: ServiceHostWait;
@@ -96,6 +125,7 @@ function isRun(value: unknown): value is ServiceRun {
     isText(value.repository) &&
     isText(value.commit) &&
     (value.vm === undefined || isText(value.vm)) &&
+    (value.runId === undefined || isText(value.runId)) &&
     isIsoTimestamp(value.startedAt)
   );
 }
@@ -115,8 +145,53 @@ function isLastPoll(value: unknown): boolean {
   return isMapping(value) && isIsoTimestamp(value.endedAt) && isCount(value.failures);
 }
 
+function isLaneWait(value: unknown): value is LaneWait {
+  if (!isMapping(value)) {
+    return false;
+  }
+  switch (value.kind) {
+    case 'turn':
+    case 'post': {
+      return true;
+    }
+    case 'quiet-host':
+    case 'retry': {
+      return isIsoTimestamp(value.until);
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+function isQueuedPullRequest(value: unknown): boolean {
+  return (
+    isMapping(value) &&
+    isCount(value.number) &&
+    (value.title === undefined || typeof value.title === 'string')
+  );
+}
+
+function isQueuedLane(value: unknown): value is QueuedLane {
+  return (
+    isMapping(value) &&
+    isText(value.repository) &&
+    isText(value.commit) &&
+    isText(value.statusName) &&
+    isLaneWait(value.wait) &&
+    (value.pullRequest === undefined
+      ? isText(value.branch)
+      : isQueuedPullRequest(value.pullRequest))
+  );
+}
+
 function isQueue(value: unknown): boolean {
-  return isMapping(value) && isCount(value.candidates) && isCount(value.waiting);
+  return (
+    isMapping(value) &&
+    isCount(value.candidates) &&
+    isCount(value.waiting) &&
+    (value.lanes === undefined || (Array.isArray(value.lanes) && value.lanes.every(isQueuedLane)))
+  );
 }
 
 function isState(value: unknown): value is ServiceState {

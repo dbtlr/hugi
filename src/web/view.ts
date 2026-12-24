@@ -1,0 +1,97 @@
+/**
+ * What every dashboard page is drawn from: the runs, their usual paces, what the service is doing,
+ * and the Mac's load, as they are at one moment.
+ */
+import type { RunRecord } from '../runs/record';
+import type { RunIndex } from '../runs/run-index';
+import { usualPaces } from '../runs/usual-pace';
+import type { LaneName, UsualPaces } from '../runs/usual-pace';
+import type { HostReading } from '../service/quiet-host-wait';
+import type { ServiceState } from '../service/state';
+import { laneNamer } from './words';
+import type { LaneNamer } from './words';
+
+/** The Mac now, by the rule a wait for a quiet host uses. */
+export type HostNow = {
+  readonly reading: HostReading['kind'];
+  /** The one-minute load average, when it could be read. */
+  readonly load?: number;
+};
+
+export type View = {
+  /** Every run with a usable record, newest first. */
+  readonly runs: readonly RunRecord[];
+  readonly paces: UsualPaces;
+  readonly state: ServiceState;
+  readonly host: HostNow;
+  /** The load at or below which a lane starts. */
+  readonly loadLimit: number;
+  readonly pollIntervalSeconds: number;
+  readonly now: Date;
+  readonly laneName: LaneNamer;
+};
+
+/** How many of the newest runs decide whether a lane's job name is enough to tell it apart. */
+const NAMED_RUNS = 200;
+
+/** How long one reading of the Mac's load serves the pages. */
+const HOST_READING_MS = 10_000;
+
+export type ViewDeps = {
+  readonly index: RunIndex;
+  readonly state: () => ServiceState;
+  readonly readHost: () => Promise<HostNow>;
+  readonly loadLimit: number;
+  readonly pollIntervalSeconds: number;
+  readonly now: () => Date;
+};
+
+export const laneOf = ({ lane, repository }: RunRecord): LaneName => ({
+  repository,
+  statusName: lane.statusName,
+});
+
+/**
+ * Reads a view. What the runs alone decide is kept until the runs change, and the host is read at
+ * most once in ten seconds, only when someone asks for a page.
+ */
+export function createViewReader(deps: ViewDeps): () => Promise<View> {
+  let paces: { readonly of: readonly RunRecord[]; readonly value: UsualPaces } | undefined;
+  let host: { readonly at: number; readonly value: Promise<HostNow> } | undefined;
+  return async () => {
+    const now = deps.now();
+    if (host === undefined || Math.abs(now.getTime() - host.at) >= HOST_READING_MS) {
+      host = { at: now.getTime(), value: deps.readHost() };
+    }
+    const [runs, hostNow] = await Promise.all([deps.index.read(), host.value]);
+    if (paces?.of !== runs) {
+      paces = { of: runs, value: usualPaces(runs) };
+    }
+    const state = deps.state();
+    return {
+      host: hostNow,
+      laneName: laneNamer([
+        ...runs.slice(0, NAMED_RUNS).map(laneOf),
+        ...(state.queue?.lanes ?? []),
+      ]),
+      loadLimit: deps.loadLimit,
+      now,
+      paces: paces.value,
+      pollIntervalSeconds: deps.pollIntervalSeconds,
+      runs,
+      state,
+    };
+  };
+}
+
+/** The run in flight, when it has a record. */
+export function activeRun({ runs, state }: View): RunRecord | undefined {
+  const runId = state.run?.runId;
+  return runId === undefined ? undefined : runs.find((run) => run.runId === runId);
+}
+
+/** When the run should finish by its usual pace, in epoch milliseconds. */
+export function expectedEnd({ paces }: View, run: RunRecord): number | undefined {
+  const usual = paces.ofLane(laneOf(run), run.startedAt);
+  return usual === undefined ? undefined : Date.parse(run.startedAt) + usual;
+}

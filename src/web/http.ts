@@ -1,8 +1,8 @@
 /**
  * How Hugi's pages answer a request (docs/reference/run-page.md). The Host check comes first, then
- * the pairing: a browser that is not paired gets the pairing page at every path, so what it gets
- * says nothing about a run. Only a paired browser's request reaches the path, the method, and
- * last the run, so a path that is not a run's is answered before any run is read.
+ * the pairing: a browser that is not paired gets the pairing page at every path but the script's, so
+ * what it gets says nothing about a run. Only a paired browser's request reaches the path, the
+ * method, and last the runs, so a path that is not a page's is answered before any run is read.
  */
 import { messageOf } from '../errors';
 import { browserNameOf } from '../pairing/browser-name';
@@ -11,26 +11,37 @@ import type { GuessLimit } from '../pairing/guess-limit';
 import { BROWSER_IDLE_MS } from '../pairing/store';
 import type { PairingStore } from '../pairing/store';
 import { RUN_DIRECTORY_NAME } from '../runs/store';
-import { renderPairingPage } from './pairing-page';
+import { renderHome } from './home';
 import {
+  renderBusy,
   renderNotFound,
-  renderPaired,
-  renderRunPage,
   renderUnexpectedError,
   renderWrongHost,
   renderWrongMethod,
-} from './render';
-import type { RenderedPage } from './render';
+  SCRIPT_PATH,
+  scriptText,
+  STYLES_PATH,
+  stylesText,
+} from './page';
+import type { RenderedPage } from './page';
+import { renderPairingPage } from './pairing-page';
 import type { RunPageData } from './run-data';
+import { listQueryOf, readRunList } from './run-list';
+import { renderRunPage, renderRuns } from './run-page';
+import type { Search } from './search';
+import type { View } from './view';
 
-/** A page runs no script and loads nothing from elsewhere; its one stylesheet is inline. */
+/**
+ * A page loads its script, styles, and updates from Hugi and nothing from elsewhere. No inline
+ * script runs, so text from a log cannot run as one; a style attribute places what is drawn.
+ */
 export const CONTENT_SECURITY_POLICY =
-  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
-/** The pairing page also carries its fonts and sends its form to the address it is at. */
+/** The pairing page carries its styles, and makes no request but the one its form sends. */
 const PAIRING_HEADERS = {
   'Content-Security-Policy':
-    "default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   // Under `no-referrer` a browser sends the form with `Origin: null`, which is refused.
   'Referrer-Policy': 'same-origin',
 };
@@ -38,8 +49,14 @@ const PAIRING_HEADERS = {
 const ALLOWED_METHODS = 'GET, HEAD';
 const ALLOWED_UNPAIRED_METHODS = 'GET, HEAD, POST';
 
-/** Where `hugi pair` sends a person, and where a paired browser is told that it is one. */
+/** Where `hugi pair` sends a person. A paired browser goes on from there to home. */
 export const PAIRING_PATH = '/pair';
+
+const HOME_PATH = '/';
+const RUNS_PATH = '/runs';
+
+/** Seconds after which a browser may repeat a search that was one too many. */
+const BUSY_RETRY_SECONDS = 5;
 
 /**
  * The names of the cookie that holds a browser's token. A browser takes a `__Host-` cookie only
@@ -60,6 +77,9 @@ export type RunPageContext = {
   readonly pairing: PairingGate;
   /** Read a run whose id has a run directory's form. */
   readonly loadRun: (runId: string) => Promise<RunPageData>;
+  /** What the pages are drawn from, as it is now. */
+  readonly readView: () => Promise<View>;
+  readonly search: Search;
   readonly now: () => Date;
   readonly log: Readonly<Record<'error' | 'info' | 'warn', (message: string) => void>>;
 };
@@ -83,10 +103,26 @@ function respond(page: RenderedPage, method: string, extra: Record<string, strin
     'Content-Type': 'text/html; charset=utf-8',
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
-    ...(page.refreshSeconds === undefined ? {} : { Refresh: String(page.refreshSeconds) }),
     ...extra,
   };
   return new Response(method === 'HEAD' ? null : page.html, { headers, status: page.status });
+}
+
+/** One of the files the pages load. Pages name it with its version, so a browser may keep it. */
+function respondFile(
+  type: 'css' | 'javascript',
+  text: string,
+  method: string,
+  extra: Record<string, string> = {},
+): Response {
+  return new Response(method === 'HEAD' ? null : text, {
+    headers: {
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      'Content-Type': `text/${type}; charset=utf-8`,
+      'X-Content-Type-Options': 'nosniff',
+      ...extra,
+    },
+  });
 }
 
 /** The request's path, or `''` when its url does not parse (as a `CONNECT` target may not). */
@@ -178,10 +214,18 @@ async function answerCode(request: Request, context: RunPageContext): Promise<Re
   return redirect(`${origin}${pathname}${search}`, setCookie({ name: cookie, token }));
 }
 
-/** What a browser that is not paired gets. Nothing here may depend on the path. */
+const isRead = (method: string) => method === 'GET' || method === 'HEAD';
+
+/**
+ * What a browser that is not paired gets. Nothing here may depend on the path, but for the script,
+ * which is the same for everyone.
+ */
 async function answerUnpaired(request: Request, context: RunPageContext): Promise<Response> {
   const { method } = request;
-  if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') {
+  if (isRead(method) && pathnameOf(request) === SCRIPT_PATH) {
+    return respondFile('javascript', scriptText, method);
+  }
+  if (!isRead(method) && method !== 'POST') {
     return respond(renderWrongMethod(), method, { Allow: ALLOWED_UNPAIRED_METHODS });
   }
   if (context.pairing.limit.stoppedForMs() > 0) {
@@ -190,6 +234,76 @@ async function answerUnpaired(request: Request, context: RunPageContext): Promis
   return method === 'POST'
     ? answerCode(request, context)
     : respond(await renderPairingPage(403), method, PAIRING_HEADERS);
+}
+
+/** A page with runs on it: home, the run list, or the run `runId`. */
+async function answerRuns(
+  request: Request,
+  context: RunPageContext,
+  runId: string | undefined,
+  paired: Record<string, string>,
+): Promise<Response> {
+  const { method } = request;
+  const view = await context.readView();
+  const query = listQueryOf(new URL(request.url).searchParams);
+  const list = await readRunList(view.runs, query, context.search, request.signal);
+  if (list === 'busy') {
+    return respond(renderBusy(), method, { 'Retry-After': String(BUSY_RETRY_SECONDS), ...paired });
+  }
+  if (list === 'left') {
+    // Nobody is there to read an answer.
+    return new Response(null, { status: 499 });
+  }
+  if (runId !== undefined) {
+    return respond(renderRunPage(view, list, await context.loadRun(runId)), method, paired);
+  }
+  const [first] = list.runs;
+  const run = first === undefined ? undefined : await context.loadRun(first.runId);
+  return respond(renderRuns(view, list, run), method, paired);
+}
+
+/** What a paired browser gets; `paired` are the headers that keep it paired. */
+async function answerPaired(
+  request: Request,
+  context: RunPageContext,
+  paired: Record<string, string>,
+): Promise<Response> {
+  const { method } = request;
+  const pathname = pathnameOf(request);
+  const runId = runIdOfPath(pathname);
+  const isFile = pathname === SCRIPT_PATH || pathname === STYLES_PATH;
+  const isPage =
+    pathname === HOME_PATH ||
+    pathname === PAIRING_PATH ||
+    pathname === RUNS_PATH ||
+    runId !== undefined;
+  if (!isFile && !isPage) {
+    return respond(renderNotFound(), method, paired);
+  }
+  if (method === 'POST' && isPage) {
+    // A second tab that still showed the pairing page. Its code stays unused.
+    return redirect(`${pathname}${URL.parse(request.url)?.search ?? ''}`, paired);
+  }
+  if (!isRead(method)) {
+    return respond(renderWrongMethod(), method, { Allow: ALLOWED_METHODS, ...paired });
+  }
+  switch (pathname) {
+    case SCRIPT_PATH: {
+      return respondFile('javascript', scriptText, method, paired);
+    }
+    case STYLES_PATH: {
+      return respondFile('css', await stylesText(), method, paired);
+    }
+    case PAIRING_PATH: {
+      return redirect(HOME_PATH, paired);
+    }
+    case HOME_PATH: {
+      return respond(renderHome(await context.readView()), method, paired);
+    }
+    default: {
+      return answerRuns(request, context, runId, paired);
+    }
+  }
 }
 
 async function answer(request: Request, context: RunPageContext): Promise<Response> {
@@ -203,23 +317,7 @@ async function answer(request: Request, context: RunPageContext): Promise<Respon
   if (paired === undefined) {
     return answerUnpaired(request, context);
   }
-  const pathname = pathnameOf(request);
-  const runId = runIdOfPath(pathname);
-  if (runId === undefined && pathname !== PAIRING_PATH) {
-    return respond(renderNotFound(), method, paired);
-  }
-  if (method === 'POST') {
-    // A second tab that still showed the pairing page. Its code stays unused.
-    return redirect(`${pathname}${URL.parse(request.url)?.search ?? ''}`, paired);
-  }
-  if (method !== 'GET' && method !== 'HEAD') {
-    return respond(renderWrongMethod(), method, { Allow: ALLOWED_METHODS, ...paired });
-  }
-  const page =
-    runId === undefined
-      ? renderPaired()
-      : renderRunPage(await context.loadRun(runId), context.now());
-  return respond(page, method, paired);
+  return answerPaired(request, context, paired);
 }
 
 /**

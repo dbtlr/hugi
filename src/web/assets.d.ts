@@ -9,3 +9,8 @@ declare module '*.svg' {
   const markup: string;
   export default markup;
 }
+declare module '*.css' {
+  /** The file's contents. */
+  const styles: string;
+  export default styles;
+}

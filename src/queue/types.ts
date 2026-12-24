@@ -11,7 +11,12 @@ import type { PullRequestRef } from '../lane/step-plan';
 /** The event a commit is considered for: a push to the default branch, or an open pull request. */
 export type CommitEvent =
   | { readonly kind: 'push'; readonly branch: string }
-  | { readonly kind: 'pull_request'; readonly pullRequest: PullRequestRef };
+  | {
+      readonly kind: 'pull_request';
+      readonly pullRequest: PullRequestRef;
+      /** Its title when the poll read it; absent when GitHub's answer had none. */
+      readonly title?: string;
+    };
 
 /** Whether a declared lane runs for the commit's event, decided by its trigger and its job's `if:`. */
 export type LaneDecision =

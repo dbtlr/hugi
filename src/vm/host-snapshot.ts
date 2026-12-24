@@ -112,8 +112,11 @@ export type HostSnapshotDeps = {
   readonly warn: (message: string) => void;
 };
 
+/** What a reading from `sysctl` needs. */
+type SysctlDeps = Omit<HostSnapshotDeps, 'tart'>;
+
 /** What `sysctl -n <key>` printed, or why it could not be read. */
-async function sysctl(deps: HostSnapshotDeps, key: string): Promise<Reading<string>> {
+async function sysctl(deps: SysctlDeps, key: string): Promise<Reading<string>> {
   const outcome = await runHostCommand(deps.spawn, deps.clock, SYSCTL, ['-n', key], {
     deadlineMs: HOST_SNAPSHOT_DEADLINE_MS,
   });
@@ -130,7 +133,7 @@ async function sysctl(deps: HostSnapshotDeps, key: string): Promise<Reading<stri
 
 /** Read with `read`, then parse; a failure or unparseable output becomes the reading's problem. */
 async function parsedSysctl<T>(
-  deps: HostSnapshotDeps,
+  deps: SysctlDeps,
   key: string,
   parse: (output: string) => T | undefined,
 ): Promise<Reading<T>> {
@@ -156,7 +159,7 @@ async function runningVms(deps: HostSnapshotDeps): Promise<Reading<number>> {
 }
 
 /** A reading's value when it has one; otherwise warn of its problem and give nothing. */
-function valueOf<T>(deps: HostSnapshotDeps, name: string, reading: Reading<T>): T | undefined {
+function valueOf<T>(deps: SysctlDeps, name: string, reading: Reading<T>): T | undefined {
   if ('value' in reading) {
     return reading.value;
   }
@@ -192,6 +195,21 @@ export function createHostSnapshotSource(deps: HostSnapshotDeps): HostSnapshotSo
       ...(running === undefined ? {} : { runningVms: running }),
       ...(swapUsedBytes === undefined ? {} : { swapUsedBytes }),
     };
+  };
+}
+
+/** The two readings that say whether the host is busy, without the slower ones a record keeps. */
+export async function readHostPressure(deps: SysctlDeps): Promise<HostSnapshot> {
+  const [load, pressure] = await Promise.all([
+    parsedSysctl(deps, 'vm.loadavg', parseLoadAverage),
+    parsedSysctl(deps, 'kern.memorystatus_vm_pressure_level', parseMemoryPressure),
+  ]);
+  const loadAverage = valueOf(deps, 'load average', load);
+  const memoryPressure = valueOf(deps, 'memory pressure', pressure);
+  return {
+    takenAt: deps.now().toISOString(),
+    ...(loadAverage === undefined ? {} : { loadAverage }),
+    ...(memoryPressure === undefined ? {} : { memoryPressure }),
   };
 }
 

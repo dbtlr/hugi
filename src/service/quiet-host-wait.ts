@@ -74,10 +74,14 @@ export type QuietHostWait = {
    */
   readonly check: (keys: readonly string[]) => Promise<HostCheck>;
   /**
-   * The lane under `key` is held by the last check. `since` is when it was first held (ISO 8601
-   * UTC); `announced` says whether its waiting status has been sent.
+   * The lane under `key` is held by the last check. `since` is when it was first held and `until`
+   * when its cap runs out (ISO 8601 UTC); `announced` says whether its waiting status has been sent.
    */
-  readonly hold: (key: string) => { readonly since: string; readonly announced: boolean };
+  readonly hold: (key: string) => {
+    readonly since: string;
+    readonly until: string;
+    readonly announced: boolean;
+  };
   /** The waiting status of the lane under `key` has been sent, or has failed to send. */
   readonly announced: (key: string) => void;
   /**
@@ -166,7 +170,11 @@ export function createQuietHostWait(options: QuietHostWaitOptions): QuietHostWai
       const lane = lanes.get(key) ?? { announced: false, since: clock.now(), waitedMs: 0 };
       lane.heldAt ??= clock.now();
       lanes.set(key, lane);
-      return { announced: lane.announced, since: wallTimeOf(lane.since) };
+      return {
+        announced: lane.announced,
+        since: wallTimeOf(lane.since),
+        until: wallTimeOf(lane.since + maxWaitMs),
+      };
     },
     waitOf: (key, { capped }) => {
       const lane = lanes.get(key);

@@ -1,13 +1,14 @@
 /**
  * The page an unpaired browser gets at every address (docs/reference/run-page.md). It says nothing
  * about the address. Its form has no `action`, so the browser sends the code to the address it is
- * at and goes on from there.
+ * at and goes on from there. The script only stops a second send, so the page works without it.
  */
 import boot from './assets/boot.svg' with { type: 'text' };
 import scene from './assets/pairing-scene.svg' with { type: 'text' };
 import { fontFaces } from './fonts';
 import { html, SafeHtml } from './html';
-import type { RenderedPage } from './render';
+import { SCRIPT_TAG } from './page';
+import type { RenderedPage } from './page';
 
 /** Why the page asks again, if it does. `typed` is what the person entered. */
 export type PairingProblem =
@@ -73,11 +74,12 @@ export async function renderPairingPage(
           <style>
             ${new SafeHtml(`${await fontFaces()}\n${STYLE}`)}
           </style>
+          ${SCRIPT_TAG}
         </head>
         <body>
           <main>
             ${new SafeHtml(scene.replace('class="bg"', 'class="scene"'))}
-            <form class="card" method="post">
+            <form class="card" method="post" data-pairing>
               <p class="brand">${new SafeHtml(boot)}<span>Hugi</span></p>
               <h1>Pair this browser</h1>
               <p>On the Mac that runs Hugi, run ${COMMAND}. Then enter the code it prints.</p>

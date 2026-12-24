@@ -12,6 +12,12 @@ export const RUN_PAGE_HOSTNAME = '127.0.0.1';
 /** The largest request body: a pairing form holds one short code. */
 const MOST_BODY_BYTES = 4096;
 
+/**
+ * How long a connection may stay silent, in seconds. A search can wait for four others, each of
+ * which reads logs for five seconds, before it reads its own.
+ */
+const IDLE_SECONDS = 60;
+
 /** An open listener: where it listens, and how to close it. */
 export type RunPageServer = {
   readonly hostname: string;
@@ -29,6 +35,7 @@ export async function openRunPageServer(context: RunPageContext): Promise<RunPag
     development: false,
     fetch: (request) => answerRunPageRequest(request, { ...context, port }),
     hostname: RUN_PAGE_HOSTNAME,
+    idleTimeout: IDLE_SECONDS,
     maxRequestBodySize: MOST_BODY_BYTES,
     port: context.port,
     // Never share the port: a second listener on it must fail, not split its requests.

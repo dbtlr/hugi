@@ -40,7 +40,7 @@ Hugi polls between runs. Compare the age of the last poll with the run time.
 | --- | --- |
 | A lane is within its usual run time. | Wait for the queue to advance. A pending status appears near VM startup, or earlier when the lane waits for a quiet host. |
 | `host wait` names a lane. | Wait, or reduce the host's load. The lane starts at its [cap](../reference/coordinator.md#quiet-host-waits) at the latest, or after the run that is active then. |
-| The pending lane matches the active run. | Wait for the run to finish. An unfinished run page alone cannot confirm activity. |
+| The pending lane matches the active run. | Wait for the run to finish. Its [run page](../reference/run-page.md) says if it is not the active run. |
 | The agent stopped or refused to start. | Check the startup error in the service log. |
 | The service is idle for several poll intervals or reads fail repeatedly. | Check the service log for a stalled poll or repository error. |
 | You cannot reach the Mac. | Treat this as an outage. |
