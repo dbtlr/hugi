@@ -38,30 +38,31 @@ pull request, start time, and duration. It compares a pass with the lane's
 | Fail, without one | `detail` or, if absent, `reason`. |
 | No verdict | `No verdict:` and the cause. |
 
-Below the heading, a failure or a run without a verdict shows its full cause.
+Below the heading, a failure that a step explains shows its full cause. In the last
+two rows, the heading is the full cause.
 
 **What it printed** shows the last 40 lines of the [step that explains the run](records.md#which-step-explains-a-run).
 A control opens the rest. If that step has no log, the page says so.
 
-**Where the time went** lists the steps in record order. Each shows its name,
-its outcome, and its log. With [step times](records.md#step-times), it also shows
-the step's duration and its place in the run. Possible labels include `passed`,
+**Where the time went** lists the steps in record order. Each shows its name, its
+outcome, and its log. With [step times](records.md#step-times), it also shows the
+step's duration and its place in the run. Possible labels include `passed`,
 `failed`, `timed out`, `did not run`, and `resolved before the run`. An allowed
-failure or timeout adds `, continued`. Unknown outcomes keep the recorded text.
-The page groups the steps that passed in under five seconds, and adjacent
-skipped steps.
+failure or timeout adds `, continued`. Unknown outcomes keep the recorded text. Two
+or more steps that passed in under five seconds are together in one group at the
+end. Skipped steps that are then adjacent form a group too.
 
 **What the Mac was doing** shows the [load](records.md#host-load) at the start
 and any [wait for a quiet host](records.md#host-wait). **How it ran** shows the
 tool choice, the [image](records.md#image), and the version of Hugi. The page
 leaves out each fact that an older record lacks.
 
-A running record has no steps yet. The page shows the lane, commit, start time,
-elapsed time, and, with a usual pace, the expected finish. For the first six
-hours it [updates itself](dashboard.md#updates). A killed process can leave an
-unfinished record. If the run ID is not that of the coordinator's
-[active run](coordinator.md#service-state), the page says that the run is a manual
-one or did not finish. It cannot tell which.
+A running record has no steps yet. The page shows the lane, commit, and start time.
+For the coordinator's [active run](coordinator.md#service-state), it adds the
+elapsed time and, with a usual pace, the expected finish. For the first six hours it
+[updates itself](dashboard.md#updates). A killed process can leave an unfinished
+record. If the run is not the active one, the page says that the run is a manual one
+or did not finish. It cannot tell which.
 
 ## Log text
 
@@ -130,8 +131,8 @@ Cache-Control: no-store
 
 No page runs an inline script, so text from a log or a record cannot run as one.
 
-The pairing page carries its styles and makes no requests of its own, so two
-headers differ.
+The pairing page carries its styles and fonts. It loads only `/hugi.js` and asks for
+no updates, so two headers differ.
 
 ```text
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'

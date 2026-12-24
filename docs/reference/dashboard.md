@@ -85,9 +85,10 @@ request, step names, and cause. It then reads the step logs of the other runs, f
 newest to oldest. It reads the last 1 MiB of each log. With `before`, both cover
 only runs older than that run.
 
-Reading logs stops after five seconds, or once the runs read so far hold 100
-matches. The page lists the newest 100 matches it found, so a run that matched by
-its record can be older than the last log read.
+Reading logs stops once five seconds have passed, or once the runs read so far hold
+100 matches. Hugi checks both after each run, so it always finishes the logs of the
+run it is reading. The page lists the newest 100 matches it found, so a run that
+matched by its record can be older than the last log read.
 
 If logs remain, the page says how far back it read them, also when nothing matched.
 It links to the same search from that point. That page can repeat a run that matched
@@ -99,15 +100,16 @@ by its record. No log is skipped.
 
 ## Updates
 
-The pages load one script, `/hugi.js`. Every 10 seconds, while the page is
-visible, it asks for the page again and shows what changed. Home, the run list
-without a search, and an active run's page update this way.
+The pages load one script, `/hugi.js`. Every 10 seconds, while the page is visible,
+it asks for the page again and shows what changed. Home, the run list without a
+search, and an unfinished run's page update this way.
 
 If two requests in a row fail, the page says that it lost contact, and since
 when. It keeps what it last showed, stops counting time, and keeps trying.
 A browser that is no longer paired gets the pairing page.
 
-In a browser that runs no script, home and an active run's page reload every
-30 seconds.
+In a browser that runs no script, home and an unfinished run's page reload every 30
+seconds. The run list does not, because a reload would clear a search that someone
+is typing.
 
 [Pair a browser](../guides/pair.md) · [Run page](run-page.md) · [Run records](records.md)
