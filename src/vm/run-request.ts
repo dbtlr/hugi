@@ -61,7 +61,7 @@ export type StepResult = {
   readonly note?: string;
   /** The step failed or timed out, and its `continue-on-error` let the job carry on. */
   readonly continuedOnError?: true;
-  /** When Hugi started the step and saw its own work end, ISO 8601 UTC; absent for a skipped step. */
+  /** When Hugi started the step and saw it end, ISO 8601 UTC; absent for a skipped step. */
   readonly startedAt?: string;
   readonly endedAt?: string;
 };

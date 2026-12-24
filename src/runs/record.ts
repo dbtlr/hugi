@@ -31,7 +31,7 @@ export type RecordedStep = {
   /** The step failed, but its `continue-on-error` kept it from setting the verdict. */
   readonly continuedOnError?: true;
   /**
-   * When Hugi started the step and saw its own work end, ISO 8601 UTC. Absent for a step that did
+   * When Hugi started the step and saw it end, ISO 8601 UTC. Absent for a step that did
    * not run, and from a record written before Hugi kept them.
    */
   readonly startedAt?: string;
