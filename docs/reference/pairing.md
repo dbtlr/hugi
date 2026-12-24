@@ -68,13 +68,14 @@ the service does not, and `hugi pair` must find the service's files.
 ```text
 pairing/
 |-- codes/<hash>.json      One unused code, and when it expires
-`-- browsers/<hash>.json   One paired browser, its name, and when it was paired
+`-- browsers/<hash>.json   One browser, its name, and when it was paired
 ```
 
 A file name is the SHA-256 hash of the code or of the cookie's value. Hugi
 stores neither value. A browser file's modification time is its last use.
-Deleting a browser file ends that pairing.
+Deleting a browser file ends that pairing. The file of a browser that went
+unused for 90 days stays, but the browser is no longer paired.
 
 Hugi refuses a file it cannot read or that has invalid contents. A code in
-such a file does not work, and a browser in one is not paired. `--list` shows
-a warning for it.
+such a file does not work, and a browser in one is not paired. `--list` warns
+about a browser file. `hugi pair` warns about a code file.

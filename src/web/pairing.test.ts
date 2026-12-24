@@ -239,6 +239,21 @@ describe('the limit on wrong codes', () => {
     expect(logged).toEqual(['Stopped pairing for 10 minutes after 10 wrong codes.']);
   });
 
+  test('a wrong code beside a right one, one short of the limit, stops nothing', async () => {
+    await enterWrong(8);
+    const right = await newCode();
+    const answers = await Promise.all([enter('0000-0000'), enter(right)]);
+    expect(answers.map(({ status }) => status)).toEqual([403, 303]);
+    expect(await answers[0]?.text()).toContain('That code is wrong or has expired.');
+    expect(logged.filter((line) => line.startsWith('Stopped'))).toEqual([]);
+  });
+
+  test('a burst of wrong codes is one stop in the log', async () => {
+    const answers = await Promise.all(Array.from({ length: 40 }, () => enter('0000-0000')));
+    expect(answers.filter(({ status }) => status === 403)).toHaveLength(9);
+    expect(logged).toEqual(['Stopped pairing for 10 minutes after 10 wrong codes.']);
+  });
+
   test('pairing works again after ten minutes', async () => {
     await enterWrong(10);
     pairing.pass(10 * MINUTE);
@@ -293,9 +308,9 @@ describe('a paired browser', () => {
 
   test('that sends a second code goes on, and the code stays unused', async () => {
     const code = await newCode();
-    const response = await enter(code, { cookie: pairing.cookie });
+    const response = await enter(code, { cookie: pairing.cookie, path: `/runs/${ID}?x=1` });
     expect(response.status).toBe(303);
-    expect(response.headers.get('location')).toBe(`/runs/${ID}`);
+    expect(response.headers.get('location')).toBe(`/runs/${ID}?x=1`);
     expect((await enter(code)).status).toBe(303);
   });
 });

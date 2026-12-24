@@ -94,7 +94,8 @@ A paired request gets the first answer that applies.
 | 500 | Hugi refuses the record or cannot read it. The reason uses paths relative to the runs directory. |
 | 200 | Valid run or orphan. An orphan page explains the missing record. An unreadable, missing, or unsafe step log produces a message beside that step. |
 
-Hugi sets these headers on its responses. HEAD omits the body.
+Hugi sets these headers on its pages. HEAD omits the body. A 303 has no page
+and sets only `Cache-Control` from this list.
 
 ```text
 Content-Type: text/html; charset=utf-8

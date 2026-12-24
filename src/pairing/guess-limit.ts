@@ -6,52 +6,59 @@
 const MOST_WRONG = 10;
 const WINDOW_MS = 10 * 60_000;
 const STOP_MS = 10 * 60_000;
-/** What a visitor is told to wait while every try left is still being checked. */
-const BUSY_MS = 1000;
 
-/** Say how a code that `begin` let through turned out. Call it once. */
-export type SettleGuess = (right: boolean) => void;
+/** How a code turned out. `now` says that this very code was the wrong one that began the stop. */
+export type Attempt<Value> =
+  | { readonly kind: 'right'; readonly value: Value }
+  | { readonly kind: 'wrong' }
+  | { readonly kind: 'stopped'; readonly now: boolean };
 
 export type GuessLimit = {
   /** How long until a code may be tried, 0 when one may be now. */
   readonly stoppedForMs: () => number;
-  /** Take a try, or get undefined when none is left. */
-  readonly begin: () => SettleGuess | undefined;
+  /** Try a code with `check`, which gives undefined for a wrong one. No check runs during a stop. */
+  readonly attempt: <Value>(check: () => Promise<Value | undefined>) => Promise<Attempt<Value>>;
 };
 
 /** `elapsedMs` reads a clock that never steps back. */
 export function createGuessLimit(elapsedMs: () => number): GuessLimit {
-  let wrong: number[] = [];
-  // Codes being checked now count as wrong until they settle, so a burst cannot pass the limit.
-  let checking = 0;
+  let wrong: readonly number[] = [];
   let stoppedUntil = 0;
+  let last: Promise<unknown> = Promise.resolve();
 
-  const stoppedForMs = (): number => {
-    const now = elapsedMs();
-    if (now < stoppedUntil) {
-      return stoppedUntil - now;
+  const stoppedForMs = (): number => Math.max(0, stoppedUntil - elapsedMs());
+
+  const attemptNow = async <Value>(
+    check: () => Promise<Value | undefined>,
+  ): Promise<Attempt<Value>> => {
+    if (stoppedForMs() > 0) {
+      return { kind: 'stopped', now: false };
     }
-    wrong = wrong.filter((at) => now - at < WINDOW_MS);
-    return wrong.length + checking >= MOST_WRONG ? BUSY_MS : 0;
+    const value = await check();
+    if (value !== undefined) {
+      return { kind: 'right', value };
+    }
+    const at = elapsedMs();
+    wrong = [...wrong.filter((earlier) => at - earlier < WINDOW_MS), at];
+    if (wrong.length < MOST_WRONG) {
+      return { kind: 'wrong' };
+    }
+    wrong = [];
+    stoppedUntil = at + STOP_MS;
+    return { kind: 'stopped', now: true };
   };
 
   return {
-    begin: () => {
-      if (stoppedForMs() > 0) {
-        return undefined;
-      }
-      checking += 1;
-      return (right) => {
-        checking -= 1;
-        if (right) {
-          return;
-        }
-        wrong.push(elapsedMs());
-        if (wrong.length >= MOST_WRONG) {
-          stoppedUntil = elapsedMs() + STOP_MS;
-          wrong = [];
-        }
-      };
+    // One code at a time: each check then knows how all earlier codes turned out, so a burst can
+    // neither pass the limit nor be told of a stop that does not come.
+    attempt: (check) => {
+      const earlier = last;
+      const attempt = (async () => {
+        await Promise.allSettled([earlier]);
+        return attemptNow(check);
+      })();
+      last = attempt;
+      return attempt;
     },
     stoppedForMs,
   };

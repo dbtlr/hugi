@@ -2,7 +2,7 @@
  * How Hugi's pages answer a request (docs/reference/run-page.md). The Host check comes first, then
  * the pairing: a browser that is not paired gets the pairing page at every path, so what it gets
  * says nothing about a run. Only a paired browser's request reaches the path, the method, and
- * last the run, so a path that is not a run's is answered before anything on disk is read.
+ * last the run, so a path that is not a run's is answered before any run is read.
  */
 import { messageOf } from '../errors';
 import { browserNameOf } from '../pairing/browser-name';
@@ -155,34 +155,27 @@ async function answerCode(request: Request, context: RunPageContext): Promise<Re
     return respond(await renderPairingPage(403), request.method, PAIRING_HEADERS);
   }
   const typed = new URLSearchParams(await request.text()).get('code') ?? '';
-  const settle = limit.begin();
-  if (settle === undefined) {
-    return answerStopped(request.method, context);
-  }
   const code = readCode(typed);
   const name = browserNameOf(request.headers.get('user-agent') ?? '');
-  let paired;
-  try {
-    paired = code === undefined ? undefined : await store.redeem(code, name);
-  } finally {
-    settle(paired !== undefined);
-  }
-  if (paired === undefined) {
-    if (limit.stoppedForMs() > 0) {
+  const attempt = await limit.attempt(async () =>
+    code === undefined ? undefined : store.redeem(code, name),
+  );
+  if (attempt.kind === 'stopped') {
+    if (attempt.now) {
       context.log.warn('Stopped pairing for 10 minutes after 10 wrong codes.');
-      return answerStopped(request.method, context);
     }
+    return answerStopped(request.method, context);
+  }
+  if (attempt.kind === 'wrong') {
     const page = await renderPairingPage(403, { kind: 'wrong', typed });
     return respond(page, request.method, PAIRING_HEADERS);
   }
-  context.log.info(`Paired ${name} (${paired.id}).`);
+  const { id, token } = attempt.value;
+  context.log.info(`Paired ${name} (${id}).`);
   const { pathname, search } = new URL(request.url);
   const cookie = origin.startsWith('https:') ? SECURE_COOKIE : PLAIN_COOKIE;
   // The origin is spelled out, because a path such as `//host/` alone would name another site.
-  return redirect(
-    `${origin}${pathname}${search}`,
-    setCookie({ name: cookie, token: paired.token }),
-  );
+  return redirect(`${origin}${pathname}${search}`, setCookie({ name: cookie, token }));
 }
 
 /** What a browser that is not paired gets. Nothing here may depend on the path. */
@@ -217,7 +210,7 @@ async function answer(request: Request, context: RunPageContext): Promise<Respon
   }
   if (method === 'POST') {
     // A second tab that still showed the pairing page. Its code stays unused.
-    return redirect(pathname, paired);
+    return redirect(`${pathname}${URL.parse(request.url)?.search ?? ''}`, paired);
   }
   if (method !== 'GET' && method !== 'HEAD') {
     return respond(renderWrongMethod(), method, { Allow: ALLOWED_METHODS, ...paired });
