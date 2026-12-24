@@ -567,7 +567,7 @@ describe('an unposted verdict', () => {
   });
 
   test('is dropped once a poll reads its commit and no longer finds the lane', async () => {
-    const { posts } = await coordinate({
+    const { logged, posts } = await coordinate({
       failPost: (post) =>
         post.kind === 'lane' && post.status.state === 'success' ? postError() : undefined,
       polls: [
@@ -577,6 +577,9 @@ describe('an unposted verdict', () => {
       ],
     });
     expect(finalPostsOf(posts)).toHaveLength(1);
+    expect(logged('info')).toContain(
+      `dropped the unposted verdict of hugi / build on ${REPOSITORY}@${HEAD.slice(0, 12)}: the lane is no longer a candidate`,
+    );
   });
 
   test('is kept, and posted again, while the poll fails to read its commit', async () => {
@@ -617,19 +620,68 @@ const failsFinal = (post: Post) =>
 const finalPostsOn = (posts: Post[], commit: string) =>
   finalPostsOf(posts).filter((post) => post.target.sha === commit);
 
+/** A poll that finds the pull request's head at `MOVED`, whose lane has a verdict. */
+const movedPoll: Snapshot = [
+  repository(pushAt(lanesRead([])), [
+    pullAt(lanesRead(['build'], { 'hugi / build': 'success' }), MOVED),
+  ]),
+];
+
 describe('a commit that stops appearing', () => {
-  test('drops its unposted verdict once its repository no longer has it at a head', async () => {
+  test('has its unposted verdict posted once more, and dropped when that fails', async () => {
     const { logged, posts } = await coordinate({
       failPost: failsFinal,
-      polls: [pullPoll(PR_HEAD), pullPoll(MOVED), pullPoll(MOVED)],
+      polls: [pullPoll(PR_HEAD), movedPoll, movedPoll],
     });
-    // The post after the run, and no retry once the pull request's head has moved on.
-    expect(finalPostsOn(posts, PR_HEAD)).toHaveLength(1);
-    expect(logged('info')).toContainEqual(
-      expect.stringContaining(
-        `dropped the unposted verdict of hugi / build on ${REPOSITORY}@${PR_HEAD.slice(0, 12)}`,
+    // The post after the run, and one more at the first poll that finds the head moved on.
+    expect(finalPostsOn(posts, PR_HEAD)).toHaveLength(2);
+    expect(logged('warn')).toContainEqual(
+      expect.stringMatching(
+        /^dropped the unposted verdict of hugi \/ build on .*: the commit is no longer a branch or pull request head, and one more post failed: .*GitHub answered 502/u,
       ),
     );
+  });
+
+  test('has its unposted verdict posted after a rate-limit wait during which the head moved', async () => {
+    const { logged, posted, runs } = await coordinate({
+      answerPost: (attempt) => (attempt === 2 ? refusal({ 'retry-after': '600' }) : undefined),
+      polls: [pullPoll(PR_HEAD), movedPoll, movedPoll],
+    });
+    expect(posted).toEqual([
+      { at: 0, state: 'pending' },
+      { at: 0, state: 'success' },
+      { at: 10 * MINUTE, state: 'success' },
+    ]);
+    expect(runs).toHaveLength(1);
+    expect(logged('info')).toContain(
+      `posted the success status of hugi / build on ${REPOSITORY}@${PR_HEAD.slice(0, 12)}`,
+    );
+  });
+
+  test('keeps its unposted verdict when the one more post meets a rate limit', async () => {
+    const { posted } = await coordinate({
+      answerPost: (attempt) =>
+        attempt === 2 || attempt === 3 ? refusal({ 'retry-after': '600' }) : undefined,
+      polls: [pullPoll(PR_HEAD), movedPoll, movedPoll, movedPoll],
+    });
+    const finals = posted.filter((post) => post.state === 'success').map((post) => post.at);
+    expect(finals).toEqual([0, 10 * MINUTE, 20 * MINUTE]);
+  });
+
+  test('keeps its unposted verdict while a rate limit holds posts at the poll that finds it gone', async () => {
+    const { posted } = await coordinate({
+      failPost: (post, attempt) => (attempt === 2 ? failsFinal(post) : undefined),
+      polls: [
+        pullPoll(PR_HEAD),
+        async (github) => {
+          await limitedPoll(() => refusal({ 'retry-after': '600' }))(github);
+          return movedPoll;
+        },
+        movedPoll,
+      ],
+    });
+    const finals = posted.filter((post) => post.state === 'success').map((post) => post.at);
+    expect(finals).toEqual([0, INTERVAL_MS + 10 * MINUTE]);
   });
 
   test('keeps its unposted verdict while a pull request of its repository cannot be read', async () => {

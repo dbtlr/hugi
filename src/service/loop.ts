@@ -202,19 +202,15 @@ export function commitGone(snapshot: Snapshot, repository: string, commit: strin
   );
 }
 
-/** Why the loop no longer keeps state for a lane, or `undefined` while it still does. */
-export function whyForgotten(
+/** Whether the loop forgets the waits it keeps for a lane. */
+function isForgotten(
   snapshot: Snapshot,
   candidates: readonly Candidate[],
   lane: LaneIdentity,
-): string | undefined {
-  if (noLongerQueued(snapshot, candidates, lane)) {
-    return 'the lane is no longer a candidate';
-  }
-  if (commitGone(snapshot, lane.repository, lane.commit)) {
-    return 'the commit is no longer a branch or pull request head';
-  }
-  return undefined;
+): boolean {
+  return (
+    noLongerQueued(snapshot, candidates, lane) || commitGone(snapshot, lane.repository, lane.commit)
+  );
 }
 
 /** A final status the loop could not post, kept to post again at each poll. */
@@ -223,6 +219,9 @@ type UnpostedVerdict = LaneIdentity & {
   readonly lane: LaneRef;
   readonly status: LaneStatus;
 };
+
+/** Why a status was not posted. */
+type PostFailure = { readonly message: string; readonly rateLimited: boolean };
 
 type Waiting = LaneIdentity & {
   readonly wait: NoVerdictWait;
@@ -302,30 +301,37 @@ export async function runCoordinator(
 
   const isWaiting = (candidate: Candidate) => mayRunAt(candidate) > clock.now();
 
-  /** Post a status; each distinct failure is logged once, and its clearing once. */
-  const post = async (key: string, what: string, send: () => Promise<void>) => {
+  /**
+   * Post a status, and return why it was not posted, if it was not; each distinct failure is
+   * logged once, and its clearing once.
+   */
+  const post = async (
+    key: string,
+    what: string,
+    send: () => Promise<void>,
+  ): Promise<PostFailure | undefined> => {
     try {
       await send();
     } catch (error) {
       const message = messageOf(error);
       // The wait has warned of a rate limit, whose message may differ at each try.
-      const limited = rateLimitOf(error) !== undefined;
-      const seen = limited ? 'rate limit' : message;
+      const rateLimited = rateLimitOf(error) !== undefined;
+      const seen = rateLimited ? 'rate limit' : message;
       if (postFailures.get(key) !== seen) {
         postFailures.set(key, seen);
         const line = `could not post ${what}: ${message}`;
-        if (limited) {
+        if (rateLimited) {
           log.info(line);
         } else {
           logFailure(error, line);
         }
       }
-      return false;
+      return { message, rateLimited };
     }
     if (postFailures.delete(key)) {
       log.info(`posted ${what}`);
     }
-    return true;
+    return undefined;
   };
 
   const logReadFailures = (current: ReadonlyMap<string, LoggedFailure>) => {
@@ -372,29 +378,39 @@ export async function runCoordinator(
     return { failures: queue.failures.length + (threw ? 1 : 0), queue, snapshot };
   };
 
-  /** Post each kept verdict again, or drop it once the poll shows the lane no longer needs it. */
+  /**
+   * Post each kept verdict again. A lane the poll no longer queues loses its verdict unposted; one
+   * whose commit is gone loses it once a post fails for anything but a rate limit.
+   */
   const retryUnposted = async (snapshot: Snapshot, candidates: readonly Candidate[]) => {
     const posted = new Set<string>();
     for (const [key, verdict] of unposted) {
-      const forgotten = whyForgotten(snapshot, candidates, verdict);
-      if (forgotten !== undefined) {
+      if (noLongerQueued(snapshot, candidates, verdict)) {
         unposted.delete(key);
         postFailures.delete(key);
-        log.info(`dropped the unposted verdict of ${describeLane(verdict)}: ${forgotten}`);
+        log.info(
+          `dropped the unposted verdict of ${describeLane(verdict)}: the lane is no longer a candidate`,
+        );
         continue;
       }
       if (rateLimit.holds()) {
         continue;
       }
       // oxlint-disable-next-line no-await-in-loop -- one post at a time
-      const sent = await post(
+      const failure = await post(
         key,
         `the ${verdict.status.state} status of ${describeLane(verdict)}`,
         () => reporter.reportLane(verdict.target, verdict.lane, verdict.status),
       );
-      if (sent) {
+      if (failure === undefined) {
         unposted.delete(key);
         posted.add(key);
+      } else if (!failure.rateLimited && commitGone(snapshot, verdict.repository, verdict.commit)) {
+        unposted.delete(key);
+        postFailures.delete(key);
+        log.warn(
+          `dropped the unposted verdict of ${describeLane(verdict)}: the commit is no longer a branch or pull request head, and one more post failed: ${failure.message}`,
+        );
       }
     }
     return posted;
@@ -408,12 +424,12 @@ export async function runCoordinator(
   /** Forget the waits of lanes the poll read and no longer queues, or whose commit is gone. */
   const pruneWaits = (snapshot: Snapshot, candidates: readonly Candidate[]) => {
     for (const [key, waiting] of waits) {
-      if (whyForgotten(snapshot, candidates, waiting) !== undefined) {
+      if (isForgotten(snapshot, candidates, waiting)) {
         waits.delete(key);
       }
     }
     for (const [key, { candidate }] of hostHeld) {
-      if (whyForgotten(snapshot, candidates, candidate) !== undefined) {
+      if (isForgotten(snapshot, candidates, candidate)) {
         forgetHeld(key);
       }
     }
@@ -528,10 +544,12 @@ export async function runCoordinator(
     }
     waits.delete(key);
     log.info(`${describeLane(candidate)}: ${status.state}`);
-    const sent = await post(key, `the ${status.state} status of ${describeLane(candidate)}`, () =>
-      reporter.reportLane(target, lane, status),
+    const failure = await post(
+      key,
+      `the ${status.state} status of ${describeLane(candidate)}`,
+      () => reporter.reportLane(target, lane, status),
     );
-    if (!sent) {
+    if (failure !== undefined) {
       const { commit, repository, statusName } = candidate;
       unposted.set(key, { commit, lane, repository, status, statusName, target });
     }
