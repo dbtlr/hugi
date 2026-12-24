@@ -15,6 +15,9 @@ export const MOST_MATCHES = 100;
 /** The most searches that wait for the one that reads logs. */
 const MOST_WAITING = 4;
 
+/** How many results are kept, so that opening a run that a search found does not search again. */
+const MOST_KEPT = 8;
+
 export type SearchDeps = {
   /** A step log's text as the page shows it, or undefined when it cannot be read. */
   readonly readLog: (runId: string, log: string) => Promise<string | undefined>;
@@ -73,6 +76,18 @@ function recordText(record: RunRecord): string {
 
 const holds = (text: string, needle: string) => text.toLowerCase().includes(needle);
 
+/** What a result depends on: the text, and which runs there are and how many have ended. */
+function searchKey(records: readonly RunRecord[], text: string): string {
+  const ended = records.filter((record) => record.state === 'finished').length;
+  return JSON.stringify([
+    text.toLowerCase(),
+    records.length,
+    ended,
+    records[0]?.runId,
+    records.at(-1)?.runId,
+  ]);
+}
+
 export function createSearch({ now, readLog }: SearchDeps): Search {
   /** Whether a step log of the run holds the text. Reading stops once one does. */
   const logsHold = async (record: RunRecord, needle: string, signal: AbortSignal) => {
@@ -115,10 +130,27 @@ export function createSearch({ now, readLog }: SearchDeps): Search {
     return { kind: 'found', runs: inOrder(records, matches) };
   };
 
+  const kept = new Map<string, SearchResult>();
+  const keep = (key: string, result: SearchResult) => {
+    if (result.kind === 'found') {
+      kept.set(key, result);
+      const [oldest] = kept.keys();
+      if (kept.size > MOST_KEPT && oldest !== undefined) {
+        kept.delete(oldest);
+      }
+    }
+    return result;
+  };
+
   let reading = false;
   /** Each waiting search's turn, first come first served. */
   const turns: (() => void)[] = [];
   return async (records, text, signal) => {
+    const key = searchKey(records, text);
+    const known = kept.get(key);
+    if (known !== undefined) {
+      return known;
+    }
     if (reading) {
       if (turns.length === MOST_WAITING) {
         return { kind: 'busy' };
@@ -129,7 +161,7 @@ export function createSearch({ now, readLog }: SearchDeps): Search {
     }
     reading = true;
     try {
-      return signal.aborted ? { kind: 'left' } : await find(records, text, signal);
+      return signal.aborted ? { kind: 'left' } : keep(key, await find(records, text, signal));
     } finally {
       const giveTurn = turns.shift();
       if (giveTurn === undefined) {

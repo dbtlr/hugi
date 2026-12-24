@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 import { rejectionOf } from '../runs/testing';
 import type { RunPageListener } from '../service/start';
+import type { RunPageContext } from './http';
 import type { RunPageData } from './run-data';
 import { openRunPageServer } from './server';
 import { testPairing, testReads } from './testing';
@@ -31,6 +32,7 @@ async function start(
   loadRun: (runId: string) => Promise<RunPageData>,
   port = 0,
   errors: string[] = [],
+  overrides: Partial<RunPageContext> = {},
 ) {
   const listener = await openRunPageServer({
     ...testReads(join(dir, 'runs')),
@@ -44,6 +46,7 @@ async function start(
     origin: 'https://hugi.example.ts.net',
     pairing,
     port,
+    ...overrides,
   });
   open.push(listener);
   return listener;
@@ -142,4 +145,34 @@ test('a form larger than 4 KiB is refused before it is read', async () => {
     method: 'POST',
   });
   expect(response.status).toBe(413);
+});
+
+test('a search is told when its browser leaves', async () => {
+  const asked = Promise.withResolvers<AbortSignal>();
+  const listener = await start(async () => ({ kind: 'not-found' }), 0, [], {
+    search: async (_records, _text, signal) => {
+      asked.resolve(signal);
+      const left = Promise.withResolvers<void>();
+      signal.addEventListener('abort', () => left.resolve());
+      await left.promise;
+      return { kind: 'left' };
+    },
+  });
+  const browser = new AbortController();
+  const request = rejectionOf(
+    fetch(`http://127.0.0.1:${listener.port}/runs?q=x`, {
+      headers: { cookie: pairing.cookie },
+      signal: browser.signal,
+    }),
+  );
+  const signal = await asked.promise;
+  expect(signal.aborted).toBe(false);
+  browser.abort();
+  await request;
+  const deadline = Date.now() + 2000;
+  while (!signal.aborted && Date.now() < deadline) {
+    // oxlint-disable-next-line no-await-in-loop -- the server hears of it a moment later
+    await Bun.sleep(5);
+  }
+  expect(signal.aborted).toBe(true);
 });

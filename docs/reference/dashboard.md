@@ -95,6 +95,7 @@ by its record. No log is skipped.
 
 - One search reads logs at a time. Up to four more wait their turn. Hugi answers a further one with 503.
 - A search stops when its browser leaves.
+- Hugi keeps the last few results until a run starts, ends, or is deleted. The same search then reads no logs, as when you open a run it found.
 
 ## Updates
 

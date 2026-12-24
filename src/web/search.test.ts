@@ -200,3 +200,25 @@ describe('one at a time', () => {
     expect((await search(runs(1), 'needle', never())).kind).toBe('found');
   });
 });
+
+describe('the same search again', () => {
+  test('reads no log, as when someone opens one of the runs it found', async () => {
+    const { read, search } = searchIn({ logs: { 2: 'needle' } });
+    const first = await search(runs(3), 'needle', never());
+    expect(read).toHaveLength(3);
+    expect(await search(runs(3), 'needle', never())).toEqual(first);
+    expect(read).toHaveLength(3);
+  });
+
+  test('reads the logs again for other text, a new run, or a run that ended since', async () => {
+    const { read, search } = searchIn();
+    const live = sampleRunningRecord({ runId: idAt(4) });
+    await search([live, ...runs(3)], 'needle', never());
+    await search([live, ...runs(3)], 'other', never());
+    expect(read).toHaveLength(6);
+    await search(runs(4), 'needle', never());
+    expect(read).toHaveLength(10);
+    await search(runs(5), 'needle', never());
+    expect(read).toHaveLength(15);
+  });
+});
