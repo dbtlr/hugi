@@ -77,10 +77,18 @@ export type PageParts = {
   readonly body: HtmlValue;
   /** The address the script asks again for the page's live regions; absent on a page that stays. */
   readonly refresh?: string;
+  /**
+   * False on a page that a browser with no script does not reload, though the script keeps it
+   * current: a reload would clear what someone is typing.
+   */
+  readonly reloads?: false;
 };
 
 /** A whole dashboard page. */
-export function renderPage(view: View, { body, current, refresh, title }: PageParts): RenderedPage {
+export function renderPage(
+  view: View,
+  { body, current, refresh, reloads, title }: PageParts,
+): RenderedPage {
   const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const live = refresh !== undefined;
   return {
@@ -92,7 +100,7 @@ export function renderPage(view: View, { body, current, refresh, title }: PagePa
           <title>${title}</title>
           <link rel="stylesheet" href="${STYLES_URL}" />
           ${SCRIPT_TAG}
-          ${live && html`<noscript><meta http-equiv="refresh" content="${RELOAD_SECONDS}" /></noscript>`}
+          ${live && reloads !== false && html`<noscript><meta http-equiv="refresh" content="${RELOAD_SECONDS}" /></noscript>`}
         </head>
         <body>
           <div

@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import type { FinishedRecord, RunRecord } from '../runs/record';
 import { sampleRecord, sampleRunningRecord } from '../runs/testing';
 import type { QueuedLane, ServiceState } from '../service/state';
-import { headlineOf, todayOf, upNextOf } from './home-model';
+import { headlineOf, justFinishedOf, todayOf, upNextOf } from './home-model';
 import { testView } from './testing';
 
 const NOW = new Date(2026, 11, 23, 16, 43);
@@ -144,6 +144,15 @@ describe('the heading', () => {
     expect(headlineOf(view([last, ...PASSES]))).toEqual({ kind: 'idle', last });
     expect(headlineOf(view([]))).toEqual({ kind: 'idle' });
   });
+});
+
+test('the last runs go by when they finished, not by when they started', () => {
+  // A manual run that began first and ended last, beside seven short ones.
+  const manual = ran(100, 99, { verdict: 'fail' });
+  const short = [30, 35, 40, 45, 50, 55, 60].map((minutes) => ran(minutes, 1));
+  const shown = view([...short, manual]);
+  expect(headlineOf(shown)).toEqual({ kind: 'idle', last: manual });
+  expect(justFinishedOf(shown).map(({ run }) => run)).toEqual([manual, ...short.slice(0, 5)]);
 });
 
 describe('today on the Mac', () => {

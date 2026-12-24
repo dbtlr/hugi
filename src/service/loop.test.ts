@@ -1718,3 +1718,55 @@ test('a started run names its run id with its VM', async () => {
     vmId: 'vm1',
   });
 });
+
+/** What was published last before each lane started, and the lane that then started. */
+const takenAfter = (events: readonly CoordinatorEvent[]) => {
+  let published: string[] = [];
+  return events.flatMap((event) => {
+    if (event.kind === 'queue-changed') {
+      published = queuesOf([event])[0] ?? [];
+    }
+    return event.kind === 'run-started' && event.runId === undefined
+      ? [[published[0]?.split(':')[0], event.statusName.replace('hugi / ', '')]]
+      : [];
+  });
+};
+/** A poll of three lanes that meets a rate limit of 40 minutes. */
+const limited = ({ wait, wallNow }: LimitedGitHub): Snapshot => {
+  wait.refused({ retryAt: new Date(wallNow().getTime() + 40 * MINUTE) }, 'GitHub refused.');
+  return pushPoll(['build', 'test', 'lint']);
+};
+
+describe('the published order is the order lanes are taken', () => {
+  test('when a retry delay ends while a rate limit holds polling', async () => {
+    const { events } = await coordinate({
+      polls: [limited],
+      runMs: 6 * MINUTE,
+      runs: { build: noVerdict },
+    });
+    const taken = takenAfter(events);
+    expect(taken.map(([, started]) => started)).toEqual([
+      'build',
+      'test',
+      'build',
+      'lint',
+      'build',
+    ]);
+    expect(taken.map(([first]) => first)).toEqual(taken.map(([, started]) => started));
+  });
+
+  test('and the host holds the lanes then', async () => {
+    const { events } = await coordinate({
+      host: (at) => (at >= 6 * MINUTE && at < 20 * MINUTE ? BUSY : QUIET),
+      polls: [limited],
+      runMs: 3 * MINUTE,
+      runs: { build: noVerdict },
+    });
+    const held = events.findLast((event) => event.kind === 'host-held');
+    const queue = events.findLast(
+      (event) => event.kind === 'queue-changed' && event.lanes[0]?.wait.kind === 'quiet-host',
+    );
+    expect(held).toMatchObject({ statusName: 'hugi / build' });
+    expect(queue).toMatchObject({ lanes: [{ statusName: 'hugi / build' }, {}] });
+  });
+});

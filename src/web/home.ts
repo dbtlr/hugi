@@ -342,15 +342,21 @@ function startOf(
   }
 }
 
+/** When the rate limit that holds polling now ends, if one does. */
+function pollsHeldUntil({ now, state }: Pick<View, 'now' | 'state'>): Date | undefined {
+  const until = state.pollsHeldUntil === undefined ? undefined : new Date(state.pollsHeldUntil);
+  return until !== undefined && until > now ? until : undefined;
+}
+
 /** When Hugi last read GitHub, and why that can be a while ago. */
 function lastReadWords({ now, state }: View): string {
   const read =
     state.lastPoll === undefined
       ? 'Hugi has not read GitHub yet.'
       : `Hugi last read GitHub at ${fullWhen(new Date(state.lastPoll.endedAt), now)}${state.lastPoll.failures > 0 ? ', and could not read all of it' : ''}.`;
-  const held = state.pollsHeldUntil;
-  if (held !== undefined && Date.parse(held) > now.getTime()) {
-    return `${read} GitHub limits its requests until ${fullWhen(new Date(held), now)}.`;
+  const held = pollsHeldUntil({ now, state });
+  if (held !== undefined) {
+    return `${read} GitHub limits its requests until ${fullWhen(held, now)}.`;
   }
   return state.run === undefined ? read : `${read} It reads it again after this run.`;
 }
@@ -371,7 +377,10 @@ function upNextSection(view: View): SafeHtml {
       </div>
     </li>`;
   });
-  const soon = view.state.run === undefined && view.pollIntervalSeconds <= MINUTE_MS / 1000;
+  const soon =
+    view.state.run === undefined &&
+    pollsHeldUntil(view) === undefined &&
+    view.pollIntervalSeconds <= MINUTE_MS / 1000;
   return html`<section>
     <h2>Up next</h2>
     ${

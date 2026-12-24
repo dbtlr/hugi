@@ -278,11 +278,6 @@ function queuedLane({ commit, event, repository, statusName }: Candidate, wait: 
   };
 }
 
-/** The whole queue between polls: the lanes not yet taken, then those that wait to run again. */
-function queueOf(delayed: readonly Candidate[], pending: readonly Candidate[]): Candidate[] {
-  return [...pending, ...delayed];
-}
-
 const EMPTY_QUEUE: Queue = { candidates: [], declarationReports: [], failures: [] };
 
 /** With one lane at a time, nothing is in flight when the loop polls. */
@@ -743,6 +738,22 @@ export async function runCoordinator(
     return outcome;
   };
 
+  /**
+   * The lanes that wait to run again and that the loop takes before the rest: all of them while a
+   * rate limit holds polling, and otherwise those the host holds, whose caps still start them
+   * before the next poll.
+   */
+  const takenFirst = (delayed: readonly Candidate[]) =>
+    rateLimit.holds()
+      ? delayed
+      : delayed.filter((each) => hostHeld.get(laneKey(each))?.started === false);
+
+  /** The whole queue between polls, in the order the loop takes it. */
+  const queueOf = (delayed: readonly Candidate[], pending: readonly Candidate[]) => {
+    const first = takenFirst(delayed);
+    return [...first, ...pending, ...delayed.filter((each) => !first.includes(each))];
+  };
+
   /** When the next poll is due: an interval after the last one started, and after any wait on it. */
   const nextPollAt = (polledAt: number) => Math.max(polledAt + intervalMs, rateLimit.notBefore());
 
@@ -755,10 +766,8 @@ export async function runCoordinator(
     let pending = queue;
     let delayed: readonly Candidate[] = [];
     do {
-      // A delayed lane that the host holds stays runnable when the rate limit ends, so its cap
-      // still starts it before the next poll.
-      const stillHeld = delayed.filter((each) => hostHeld.get(laneKey(each))?.started === false);
-      const runnable = [...(rateLimit.holds() ? delayed : stillHeld), ...pending];
+      const runnable = [...takenFirst(delayed), ...pending];
+
       const next = nextCandidate(runnable, isWaiting);
       if (next === undefined) {
         // No lane is left for the host to hold.

@@ -148,6 +148,14 @@ describe('home', () => {
     expect(words([], { pollsHeldUntil: inMinutes(-20) })).not.toContain('limits its requests');
   });
 
+  test('an empty queue promises no commit within a minute while a rate limit lasts', () => {
+    const state = { lastPoll: { endedAt: inMinutes(-1), failures: 0 }, queue: queueOf() };
+    expect(words([], { ...state, pollsHeldUntil: inMinutes(50) })).toContain(
+      'Nothing is waiting. Hugi last read GitHub at 4:42 pm. GitHub limits its requests until 5:33 pm.',
+    );
+    expect(words([], { ...state, pollsHeldUntil: inMinutes(-1) })).toContain('within a minute');
+  });
+
   test('a lane that tries again, or has a result to post, says why it waits', () => {
     const shown = words([], {
       queue: queueOf(queued({ kind: 'retry', until: inMinutes(9) }), queued({ kind: 'post' })),

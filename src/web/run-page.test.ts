@@ -148,6 +148,16 @@ describe('what it printed', () => {
     expect(tail).not.toContain('<code>line 9 ');
   });
 
+  test('a long stretch of blank lines takes no longer than other text', () => {
+    const log = text(`start${'\n'.repeat(200_000)}end\n\n`);
+    const data = finished({ steps: [step(1, 'failure')] }, [log]);
+    const from = performance.now();
+    const { html } = page(data);
+    // It took 12 seconds when the end was trimmed with a pattern.
+    expect(performance.now() - from).toBeLessThan(1000);
+    expect(html).toContain('Show all 200001 lines');
+  });
+
   test('a short log is shown whole, with nothing to open', () => {
     const markup = runPart(finished({ steps: [step(1, 'failure')] }, [text(lines(40))]));
     expect(markup).toContain('line 1 ');

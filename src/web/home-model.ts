@@ -32,6 +32,13 @@ export type Headline =
 
 const isFinished = (run: RunRecord): run is FinishedRecord => run.state === 'finished';
 
+/** The finished runs, the last to finish first. A long run can start first and finish last. */
+function lastFinished(runs: readonly RunRecord[]): FinishedRecord[] {
+  return runs
+    .filter(isFinished)
+    .toSorted((left, right) => Date.parse(right.endedAt) - Date.parse(left.endedAt));
+}
+
 function isRetryAfterFailure({ runs }: View, run: RunRecord): boolean {
   const last = runs.find(
     (each) =>
@@ -75,7 +82,7 @@ export function headlineOf(view: View): Headline {
   if (state.hostWait !== undefined && next?.wait.kind === 'quiet-host') {
     return { kind: 'held', lane: next, until: next.wait.until };
   }
-  const last = view.runs.find(isFinished);
+  const [last] = lastFinished(view.runs);
   return { kind: 'idle', ...(last === undefined ? {} : { last }) };
 }
 
@@ -138,8 +145,8 @@ export function justFinishedOf({
   paces,
   runs,
 }: View): { readonly run: FinishedRecord; readonly usualMs: number | undefined }[] {
-  return runs
-    .filter(isFinished)
+  return lastFinished(runs)
     .slice(0, JUST_FINISHED)
+
     .map((run) => ({ run, usualMs: paces.ofLane(laneOf(run), run.startedAt) }));
 }

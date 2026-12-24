@@ -241,6 +241,18 @@ describe('the dashboard', () => {
     expect(await none.text()).toContain('No runs mention “nowhere”');
   });
 
+  test('with no script, home reloads and the run list does not, as someone may be typing', async () => {
+    const { context } = harness();
+    const [home, list] = await Promise.all(
+      ['/', '/runs'].map(async (path) =>
+        (await answerRunPageRequest(request(path), context)).text(),
+      ),
+    );
+    expect(home).toContain('http-equiv="refresh"');
+    expect(list).not.toContain('http-equiv="refresh"');
+    expect(list).toContain('data-refresh="/runs"');
+  });
+
   test('a search with no turn left is 503 and says when to try again', async () => {
     const { context } = harness({ search: async () => ({ kind: 'busy' }) });
     const response = await answerRunPageRequest(request('/runs?q=x'), context);

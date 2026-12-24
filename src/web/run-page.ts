@@ -168,7 +168,11 @@ function printedSection(step: RecordedStep, log: StepLogView | undefined): SafeH
       <p class="note">${none}</p>
     </section>`;
   }
-  const lines = log.text.replace(/\n+$/u, '').split('\n');
+  const lines = log.text.split('\n');
+  // A loop, not a pattern, so a long stretch of blank lines stays linear.
+  while (lines.length > 1 && lines.at(-1) === '') {
+    lines.pop();
+  }
   const more = lines.length > LAST_LINES || log.cut;
   return html`<section class="printed" aria-label="${`What ${step.name} printed`}">
     <h2>What it printed</h2>
@@ -435,9 +439,10 @@ function splitPage(
     readonly run?: SafeHtml;
     readonly liveRun: boolean;
     readonly refresh?: string;
+    readonly reloads?: false;
   },
 ): RenderedPage {
-  const { liveRun, refresh, run, selected, title } = parts;
+  const { liveRun, refresh, reloads, run, selected, title } = parts;
   return renderPage(view, {
     body: html`<div class="split ${narrow}">
       ${renderRunList(view, list, {
@@ -452,6 +457,7 @@ function splitPage(
     current: 'runs',
     title: `${title} · Hugi`,
     ...(refresh === undefined ? {} : { refresh }),
+    ...(reloads === undefined ? {} : { reloads }),
   });
 }
 
@@ -474,7 +480,9 @@ export function renderRuns(
     liveRun: run?.kind === 'running',
     title: 'Runs',
     ...(run === undefined ? {} : { run: bodyOf(view, run).body }),
-    ...(list.query.text === '' ? { refresh: listAddress('/runs', list.query) } : {}),
+    ...(list.query.text === ''
+      ? { refresh: listAddress('/runs', list.query), reloads: false }
+      : {}),
   });
 }
 
