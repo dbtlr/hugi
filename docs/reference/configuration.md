@@ -63,7 +63,8 @@ web:
 | `web.port` | Required with `web` | Local port, 1024 to 65535. |
 | `web.url` | Required with `web` | HTTP or HTTPS origin for the [run page](run-page.md). |
 
-Only the coordinator uses `vm`, `quiet_host`, and `web`. Manual runs use the default VM size.
+Only the coordinator uses `vm` and `quiet_host`. The coordinator and
+[`hugi pair`](pairing.md) use `web`. Manual runs use the default VM size.
 The coordinator and comparison command need [App credentials](../guides/coordinator.md#give-the-github-app-access).
 A manual run needs neither. The `runs` limits control [retention](records.md#retention).
 

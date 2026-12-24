@@ -7,7 +7,7 @@ To do it, see [Pair a browser](../guides/pair.md).
 ## Command
 
 Run `hugi pair` as the user who runs the service. The browsers and codes are
-in that user's [state directory](#stored-files).
+[files in that user's home directory](#stored-files).
 
 | Command | Result |
 | --- | --- |
@@ -45,21 +45,25 @@ The name comes from the browser's own description of itself, for example
 browser or the device, the name says `Unknown browser` or `unknown device`.
 
 Hugi keeps the pairing in a cookie. Scripts cannot read it. A link from
-another site, such as **Details** on GitHub, sends it, but a form on another
-site does not. The cookie lasts 90 days from the last recorded use.
+another site, such as **Details** on GitHub, sends it, but a POST form on
+another site does not. The cookie lasts 90 days from the last recorded use.
+
+The cookie depends on the address the browser used to pair.
 
 | Address | Cookie |
 | --- | --- |
-| `web.url` with `https` | `__Host-hugi`, sent over HTTPS only. |
-| `web.url` with `http`, `127.0.0.1`, or `localhost` | `hugi`. Anyone who can read the traffic can copy it. |
+| Starts with `https` | `__Host-hugi`, sent over HTTPS only. |
+| Starts with `http` | `hugi`. Anyone who can read the traffic can copy it. |
 
-A browser sends a cookie for `127.0.0.1` to every port on that address, so
-another local web server can receive it. Each address needs its own pairing.
+A browser sends a cookie for `127.0.0.1` or `localhost` to every port on that
+host, so another local web server can receive it. Each address needs its own
+pairing.
 
 ## Stored files
 
-Hugi keeps pairings in `pairing` in the service's state directory, by default
-`~/.local/state/hugi/pairing`. Only the user can read it.
+Hugi keeps pairings in `~/.local/state/hugi/pairing`. Only the user can read it.
+The path does not follow `XDG_STATE_HOME`. A terminal can set that variable when
+the service does not, and `hugi pair` must find the service's files.
 
 ```text
 pairing/

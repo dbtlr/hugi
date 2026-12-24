@@ -65,26 +65,29 @@ For `127.0.0.1` and `localhost`, the `Host` header must include the listener por
 For the host in `web.url`, include a port only if the configured origin specifies one.
 
 A request with a wrong host gets 421, paired or not. An unpaired request then
-gets one of these answers. None depends on the path.
+gets the first answer that applies. None depends on the path. The 429 and 403
+answers are the pairing page.
 
 | Status | Condition |
 | --- | --- |
-| 429 | Pairing is [stopped after wrong codes](pairing.md#codes). `Retry-After` gives the seconds that remain. |
-| 403 | GET or HEAD: the pairing page. |
-| 403 | POST with a wrong code, or from another site: the pairing page. Hugi neither checks nor counts a code from another site. |
+| 405 | The method is not GET, HEAD, or POST. The response includes `Allow: GET, HEAD, POST`. |
+| 429 | Pairing is [stopped after wrong codes](pairing.md#codes). `Retry-After` gives the seconds that remain. The tenth wrong code gets this answer too. |
+| 403 | GET or HEAD. |
+| 403 | POST from another origin. Hugi neither checks nor counts the code. |
+| 403 | POST with a wrong code. |
 | 303 | POST with a right code. The browser is paired and goes to the same address. |
-| 405 | Another method. The response includes `Allow: GET, HEAD, POST`. |
 
-The page sends the code to the address it was opened at. To accept it, Hugi
-needs an `Origin` header that names the same address as `Host`.
+The page sends the code to the address it was opened at. Hugi accepts it only
+with an `Origin` header that is exactly `web.url`, `http://127.0.0.1:<web.port>`,
+or `http://localhost:<web.port>`.
 
-A paired request gets one of these answers.
+A paired request gets the first answer that applies.
 
 | Status | Condition |
 | --- | --- |
-| 200 | The path is `/pair`. The page says that the browser is paired. |
-| 303 | POST. The browser goes to the same address. A second tab that still shows the pairing page sends one. The code stays unused. |
-| 404 | The path differs from `/runs/<run id>`. A trailing slash or partial ID is invalid. The query string has no effect. |
+| 200 | GET or HEAD on `/pair`. The page says that the browser is paired. |
+| 303 | POST on `/pair` or `/runs/<run id>`. The browser goes to the same address. A second tab that still shows the pairing page sends one. The code stays unused. |
+| 404 | The path differs from `/pair` and `/runs/<run id>`. A trailing slash or partial ID is invalid. The query string has no effect. |
 | 405 | Another method. The response includes `Allow: GET, HEAD`. |
 | 404 | The run does not exist or retention removed it. A run must be a real direct child of the runs directory. |
 | 500 | Hugi refuses the record or cannot read it. The reason uses paths relative to the runs directory. |
