@@ -111,6 +111,7 @@ to inspect the same files and VM store.
 |-- .local/state/hugi/
 |   |-- serve.lock               One coordinator per user
 |   |-- service.json             Last service state
+|   |-- pairing/                 Paired browsers and unused codes
 |   `-- runs/                    Run records and step logs
 |-- .tart/vms/                   Tart VM store
 `-- Library/Logs/hugi/

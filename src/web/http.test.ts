@@ -8,17 +8,20 @@ import { sampleRecord, sampleRunningRecord } from '../runs/testing';
 import { answerRunPageRequest, CONTENT_SECURITY_POLICY } from './http';
 import type { RunPageContext } from './http';
 import { loadRunPage } from './run-data';
+import { pageRequest, TEST_ORIGIN, TEST_PORT, testPairing } from './testing';
+import type { TestPairing } from './testing';
 
 const ID = '2026-11-19T100000Z-aaaaaaaaa-abc123';
-const PORT = 8470;
-const ORIGIN = 'https://hugi.example.ts.net';
+const PORT = TEST_PORT;
 const STARTED = Date.parse('2026-11-19T10:00:00.000Z');
 
 let root: string;
 let runsDir: string;
+let pairing: TestPairing;
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'hugi-web-http-'));
   runsDir = join(root, 'runs');
+  pairing = await testPairing(join(root, 'pairing'));
   await mkdir(join(runsDir, ID), { recursive: true });
   await writeRunRecord(join(runsDir, ID), sampleRecord({ detail: 'step 1 (Build) exited 3' }));
   await writeFile(join(runsDir, ID, '01-build.log'), 'compiling\nerror: boom\n');
@@ -37,21 +40,23 @@ function harness(overrides: Partial<RunPageContext> = {}): Harness {
       loads.push(runId);
       return loadRunPage(runsDir, runId);
     },
-    log: { error: (message) => void errors.push(message) },
+    log: {
+      error: (message) => void errors.push(message),
+      info: () => undefined,
+      warn: () => undefined,
+    },
     now: () => new Date(STARTED + 60_000),
-    origin: ORIGIN,
+    origin: TEST_ORIGIN,
+    pairing,
     port: PORT,
     ...overrides,
   };
   return { context, errors, loads };
 }
 
-function request(path: string, init: { method?: string; host?: string } = {}): Request {
-  return new Request(`http://127.0.0.1:${PORT}${path}`, {
-    headers: { host: init.host ?? `127.0.0.1:${PORT}` },
-    method: init.method ?? 'GET',
-  });
-}
+/** A request from a browser that is paired. */
+const request = (path: string, init: { method?: string; host?: string } = {}): Request =>
+  pageRequest(path, { ...init, headers: { cookie: pairing.cookie } });
 
 describe('routing', () => {
   test('a run path answers its page', async () => {
@@ -89,7 +94,7 @@ describe('routing', () => {
     expect(loads).toEqual([other]);
   });
 
-  test.each(['POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'])(
+  test.each(['PUT', 'DELETE', 'OPTIONS', 'PATCH'])(
     '%s on a run path is 405 with Allow, before the run is looked up',
     async (method) => {
       const { context, loads } = harness();
@@ -157,7 +162,7 @@ describe('headers', () => {
   test.each([
     ['a run page', `/runs/${ID}`, 'GET', `127.0.0.1:${PORT}`],
     ['a 404', '/nope', 'GET', `127.0.0.1:${PORT}`],
-    ['a 405', `/runs/${ID}`, 'POST', `127.0.0.1:${PORT}`],
+    ['a 405', `/runs/${ID}`, 'PUT', `127.0.0.1:${PORT}`],
     ['a 421', `/runs/${ID}`, 'GET', 'evil.example'],
   ])('%s carries the content type and the security headers', async (_name, path, method, host) => {
     const { context } = harness();

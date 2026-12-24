@@ -11,6 +11,7 @@ import { DEFAULTS } from '../config/schema';
 import type { HugiConfig } from '../config/schema';
 import type { InstallationTokens } from '../github/app-auth';
 import { GitHubReadError } from '../github/client';
+import { createPairingStore } from '../pairing/store';
 import { rejectionOf } from '../runs/testing';
 import { acquireServeLock, ServeLockError } from '../service/lock';
 import type { CoordinatorEvent } from '../service/loop';
@@ -641,7 +642,15 @@ describe('the run page', () => {
       url: 'https://hugi.example.ts.net',
     });
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/runs/${id}`);
+      const address = `http://127.0.0.1:${port}/runs/${id}`;
+      expect((await fetch(address)).status).toBe(403);
+      // The service reads the pairings `hugi pair` writes.
+      const store = createPairingStore(ports.paths.pairingDir, {
+        now: () => new Date(),
+        warn: () => undefined,
+      });
+      const paired = await store.redeem((await store.createCode()).code, 'Safari on iPhone');
+      const response = await fetch(address, { headers: { cookie: `hugi=${paired?.token}` } });
       expect(response.status).toBe(200);
       expect(await response.text()).toContain('a run that did not finish');
     } finally {

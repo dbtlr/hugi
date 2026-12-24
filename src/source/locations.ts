@@ -54,6 +54,15 @@ export function resolveServeLockPath(home: string): string {
   return join(home, '.local', 'state', 'hugi', 'serve.lock');
 }
 
+/**
+ * The paired browsers and unused codes: always `~/.local/state/hugi/pairing`. It does not follow
+ * `XDG_STATE_HOME`, because `hugi pair` in a terminal that sets it must find the files of a
+ * service that launchd started without it.
+ */
+export function resolvePairingDir(home: string): string {
+  return join(home, '.local', 'state', 'hugi', 'pairing');
+}
+
 /** A fresh log directory name: the UTC time to the second, then the short commit. */
 export function runDirectoryName(now: Date, sha: string): string {
   const stamp = now
