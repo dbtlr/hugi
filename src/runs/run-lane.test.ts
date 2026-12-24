@@ -86,6 +86,7 @@ const HEAD_SHA = 'c'.repeat(40);
 
 /** Pull request 7 as GitHub reports it, with its merge commit current. */
 const PULL_REQUEST: PullRequestFacts = {
+  author: 'octocat',
   baseRef: 'main',
   headRef: 'feature',
   headSha: HEAD_SHA,
@@ -93,6 +94,7 @@ const PULL_REQUEST: PullRequestFacts = {
   mergeable: true,
   number: 7,
   state: 'open',
+  title: 'Add a feature',
 };
 
 function harness(files: Record<string, string>, result: RunResult = passed) {
@@ -236,7 +238,7 @@ describe('a VM run that throws after it started', () => {
     };
     const report = await runLane(pullRequestRequest, { ...deps, runInVm: throwing });
     expect(report.verdict).toBe('none');
-    expect(report.pullRequest).toEqual({ headSha: HEAD_SHA, number: PULL_REQUEST.number });
+    expect(report.pullRequest).toMatchObject({ headSha: HEAD_SHA, number: PULL_REQUEST.number });
   });
 });
 

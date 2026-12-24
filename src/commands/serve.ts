@@ -50,7 +50,7 @@ import { runInVm, SERVICE_VM_PREFIX } from '../vm/lifecycle';
 import { sweepVms } from '../vm/sweep';
 import type { Clock } from '../vm/tart';
 import { createTartCli } from '../vm/tart-cli';
-import { listVmStore, resolveVmStoreDir } from '../vm/vm-store';
+import { diskWrittenAt, listVmStore, resolveVmStoreDir } from '../vm/vm-store';
 import { loadRunPage } from '../web/run-data';
 import { openRunPageServer } from '../web/server';
 
@@ -190,9 +190,11 @@ export function serviceRunInVm(
   return (request, vmId) =>
     ports.runInVm(request, {
       clock: ports.clock,
+      diskWrittenAt: (vm) => diskWrittenAt(resolveVmStoreDir(setup.env, ports.host.home), vm),
       hostSnapshot,
       interrupt: ports.signal,
       newId: () => vmId,
+      now: ports.now,
       resources,
       tart,
       vmPrefix: SERVICE_VM_PREFIX,

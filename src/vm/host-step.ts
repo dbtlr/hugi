@@ -5,6 +5,8 @@
  * step up to five minutes after it), ends early when the VM is lost or Hugi is
  * interrupted, and writes its output to a log file of its own.
  */
+import { stepTimes } from './clock';
+import type { WallTime } from './clock';
 import { withDeadline } from './deadline';
 import { readGuestFile } from './housekeeping';
 import { openLogFile, stepLogName } from './logs';
@@ -16,6 +18,7 @@ import type { Clock, Tart } from './tart';
 export type HostStepContext = {
   readonly tart: Tart;
   readonly clock: Clock;
+  readonly wallTime: WallTime;
   readonly vm: string;
   readonly logDir: string;
   readonly interrupt: AbortSignal;
@@ -105,7 +108,7 @@ export async function runHostStep<Value>(
       index: step.index,
       logFile: log.path,
       name: step.name,
-      seconds: (ctx.clock.now() - began) / 1000,
+      ...stepTimes(ctx, began),
     };
     const failed = (end: Exclude<HostStepEnd, 'exited'>, error: string): HostStepRun<Value> => ({
       end,

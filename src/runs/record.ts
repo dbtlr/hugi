@@ -13,7 +13,7 @@ import { messageOf } from '../errors';
 import { laneStatusName } from '../github/status-name';
 import type { LaneRef } from '../lane/step-plan';
 import type { HostLoad } from '../vm/host-snapshot';
-import type { RunRequest } from '../vm/run-request';
+import type { RunImage, RunRequest } from '../vm/run-request';
 import { isMapping } from '../yaml/strict';
 
 /** Where a lane's tools come from: the workflow alone, or also the repository's mise config. */
@@ -30,6 +30,22 @@ export type RecordedStep = {
   readonly log?: string;
   /** The step failed, but its `continue-on-error` kept it from setting the verdict. */
   readonly continuedOnError?: true;
+  /**
+   * When Hugi started the step and saw it end, ISO 8601 UTC. Absent for a step that did
+   * not run, and from a record written before Hugi kept them.
+   */
+  readonly startedAt?: string;
+  readonly endedAt?: string;
+};
+
+/** The pull request a run tested, as GitHub described it when the run started. */
+export type RecordedPullRequest = {
+  readonly number: number;
+  readonly headRef: string;
+  readonly baseRef: string;
+  /** Absent, like `author`, when GitHub's answer had none. */
+  readonly title?: string;
+  readonly author?: string;
 };
 
 /** How a run of the service waited for a quiet host before it started. */
@@ -74,6 +90,10 @@ type RecordBase = {
    * kept it.
    */
   readonly hostWait?: HostWait;
+  /** Absent for a push run, and from a record written before Hugi kept it. */
+  readonly pullRequest?: RecordedPullRequest;
+  /** The version of Hugi that ran the lane. Absent from a record written before Hugi kept it. */
+  readonly hugiVersion?: string;
 };
 
 /** Written when the run's directory is created, so a run in flight is visible before it ends. */
@@ -99,6 +119,11 @@ export type FinishedRecord = RecordBase & {
    * absent when it could not be read. Absent from a record written before Hugi kept it.
    */
   readonly host?: HostLoad;
+  /**
+   * The image the run cloned. Absent when the run ended before the clone did, and from a record
+   * written before Hugi kept it.
+   */
+  readonly image?: RunImage;
 };
 
 export type RunRecord = RunningRecord | FinishedRecord;
@@ -162,13 +187,15 @@ function isStep(value: unknown): value is RecordedStep {
   if (!isMapping(value)) {
     return false;
   }
-  const { continuedOnError, index, log, name, outcome } = value;
+  const { continuedOnError, endedAt, index, log, name, outcome, startedAt } = value;
   return (
     (continuedOnError === undefined || continuedOnError === true) &&
     typeof index === 'number' &&
     Number.isInteger(index) &&
     isString(name) &&
     isString(outcome) &&
+    (startedAt === undefined || isIsoTimestamp(startedAt)) &&
+    (endedAt === undefined || isIsoTimestamp(endedAt)) &&
     (log === undefined || (isString(log) && log === basename(log) && STEP_LOG_NAME.test(log)))
   );
 }
@@ -201,6 +228,26 @@ function isHostWait(value: unknown): value is HostWait {
   );
 }
 
+function isPullRequest(value: unknown): value is RecordedPullRequest {
+  return (
+    isMapping(value) &&
+    typeof value.number === 'number' &&
+    Number.isInteger(value.number) &&
+    isString(value.headRef) &&
+    isString(value.baseRef) &&
+    (value.title === undefined || isString(value.title)) &&
+    (value.author === undefined || isString(value.author))
+  );
+}
+
+function isImage(value: unknown): value is RunImage {
+  return (
+    isMapping(value) &&
+    isString(value.name) &&
+    (value.builtAt === undefined || isIsoTimestamp(value.builtAt))
+  );
+}
+
 function isBase(record: Readonly<Record<string, unknown>>): boolean {
   return (
     record.version === 1 &&
@@ -212,7 +259,9 @@ function isBase(record: Readonly<Record<string, unknown>>): boolean {
     EVENTS.has(record.event) &&
     isIsoTimestamp(record.startedAt) &&
     (record.tools === undefined || (isString(record.tools) && TOOLS_CHOICES.has(record.tools))) &&
-    (record.hostWait === undefined || isHostWait(record.hostWait))
+    (record.hostWait === undefined || isHostWait(record.hostWait)) &&
+    (record.pullRequest === undefined || isPullRequest(record.pullRequest)) &&
+    (record.hugiVersion === undefined || isString(record.hugiVersion))
   );
 }
 
@@ -253,6 +302,7 @@ function isFinishedPart(record: Readonly<Record<string, unknown>>): boolean {
     isString(record.reason) &&
     (record.detail === undefined || isString(record.detail)) &&
     (record.host === undefined || isHostLoad(record.host)) &&
+    (record.image === undefined || isImage(record.image)) &&
     (record.leakedVm === undefined || (isString(record.leakedVm) && record.leakedVm !== '')) &&
     Array.isArray(record.steps) &&
     record.steps.every(isStep)

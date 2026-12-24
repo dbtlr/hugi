@@ -14,17 +14,20 @@ import type { HugiConfig } from '../config/schema';
 import { errnoCode } from '../errno';
 import { messageOf } from '../errors';
 import { repositoryLabel } from '../source/repository-spec';
+import { VERSION } from '../version';
 import { logNameOf, recordedLane, writeRunRecord } from './record';
-import type { FinishedRecord, RunRecord, RunningRecord } from './record';
+import type { FinishedRecord, RecordedPullRequest, RunRecord, RunningRecord } from './record';
 import { applyRetention } from './retention';
-import type { LaneReport, RunLaneRequest, RunStart } from './run-lane';
+import type { LaneReport, RunLaneRequest, RunPullRequest, RunStart } from './run-lane';
 
 type Identity = Pick<
   RunRecord,
   | 'commit'
   | 'event'
   | 'hostWait'
+  | 'hugiVersion'
   | 'lane'
+  | 'pullRequest'
   | 'repository'
   | 'runId'
   | 'startedAt'
@@ -32,7 +35,15 @@ type Identity = Pick<
   | 'version'
 >;
 
-/** What both records say about a run: who it is, which commit, when it started, and its tools choice. */
+/** The pull request as a record keeps it: without its head commit, which `commit.head` holds. */
+function recordedPullRequest({
+  headSha: _head,
+  ...pullRequest
+}: RunPullRequest): RecordedPullRequest {
+  return pullRequest;
+}
+
+/** What both records say about a run: who it is, what it tested, when it started, and by which Hugi. */
 function identityOf(
   request: RunLaneRequest,
   where: Pick<RunStart, 'lane' | 'pullRequest' | 'sha'>,
@@ -47,7 +58,11 @@ function identityOf(
     },
     event: request.event,
     ...(request.hostWait === undefined ? {} : { hostWait: request.hostWait }),
+    hugiVersion: VERSION,
     lane: recordedLane(where.lane),
+    ...(where.pullRequest === undefined
+      ? {}
+      : { pullRequest: recordedPullRequest(where.pullRequest) }),
     repository: repositoryLabel(request.repository),
     runId: basename(logDir),
     startedAt: startedAt.toISOString(),
@@ -95,12 +110,15 @@ export function buildRunRecord(
         outcome: step.outcome,
         ...(log ? { log } : {}),
         ...('continuedOnError' in step && step.continuedOnError ? { continuedOnError: true } : {}),
+        ...('startedAt' in step && step.startedAt ? { startedAt: step.startedAt } : {}),
+        ...('endedAt' in step && step.endedAt ? { endedAt: step.endedAt } : {}),
       };
     }),
     verdict: report.verdict,
     ...(report.detail === undefined ? {} : { detail: report.detail }),
     ...(report.leakedVm === undefined ? {} : { leakedVm: report.leakedVm }),
     ...(report.host === undefined ? {} : { host: report.host }),
+    ...(report.image === undefined ? {} : { image: report.image }),
   };
 }
 

@@ -47,6 +47,7 @@ async function context(): Promise<{
     tart: new HangingTart(clock),
     vm: 'hugi-run-test',
     vmLost: vmLost.signal,
+    wallTime: (reading) => new Date(reading).toISOString(),
   };
   return { clock, ctx, interrupt, vmLost };
 }

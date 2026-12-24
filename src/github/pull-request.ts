@@ -18,6 +18,10 @@ export type PullRequestFacts = {
   /** The head branch's name, without the fork owner (the API's `head.ref`, not `head.label`). */
   readonly headRef: string;
   readonly baseRef: string;
+  /** Its title; absent when GitHub's answer has none. */
+  readonly title?: string;
+  /** The login that opened it; absent when GitHub's answer has none, as for a deleted account. */
+  readonly author?: string;
 };
 
 /** The pull request as a run's event names it, from the facts GitHub reported. */
@@ -68,6 +72,10 @@ function isObject(value: unknown): value is Json {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** `value` when it is text that says something. */
+const textOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && value !== '' ? value : undefined;
+
 /** The facts in `body`, or a description of the first field that is not what GitHub documents. */
 export function factsOf(body: unknown, number: number): PullRequestFacts | string {
   if (!isObject(body) || !isObject(body.head) || !isObject(body.base)) {
@@ -100,6 +108,9 @@ export function factsOf(body: unknown, number: number): PullRequestFacts | strin
   ) {
     return 'its head.ref or base.ref is not a branch name';
   }
+  // Only a run's record uses these, so a missing one never refuses the pull request.
+  const title = textOf(body.title);
+  const author = isObject(body.user) ? textOf(body.user.login) : undefined;
   return {
     baseRef: base.ref,
     headRef: head.ref,
@@ -108,5 +119,7 @@ export function factsOf(body: unknown, number: number): PullRequestFacts | strin
     mergeable,
     number,
     state,
+    ...(title === undefined ? {} : { title }),
+    ...(author === undefined ? {} : { author }),
   };
 }

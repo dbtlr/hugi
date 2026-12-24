@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { listVmStore, resolveVmStoreDir } from './vm-store';
+import { diskWrittenAt, listVmStore, resolveVmStoreDir } from './vm-store';
 
 let scratch: string;
 beforeEach(async () => {
@@ -48,6 +48,19 @@ test('the listing leaves out files and symlinks, a symlink to a directory includ
   await symlink(join(scratch, 'missing'), join(store, 'hugi-svc-dangling'));
   await mkdir(join(store, 'hugi-svc-real'));
   expect(await listVmStore(store)).toEqual(['hugi-svc-real']);
+});
+
+test("a VM's disk was written when its disk.img was last modified", async () => {
+  const written = new Date('2026-12-07T22:42:00.000Z');
+  await mkdir(join(scratch, 'hugi-svc-a'));
+  await writeFile(join(scratch, 'hugi-svc-a', 'disk.img'), '');
+  await utimes(join(scratch, 'hugi-svc-a', 'disk.img'), written, written);
+  expect(await diskWrittenAt(scratch, 'hugi-svc-a')).toEqual(written);
+});
+
+test('a VM with no disk has no such time: the read throws', async () => {
+  await mkdir(join(scratch, 'hugi-svc-half'));
+  expect(diskWrittenAt(scratch, 'hugi-svc-half')).rejects.toThrow('disk.img');
 });
 
 test('a store that does not exist lists nothing', async () => {

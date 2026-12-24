@@ -74,7 +74,8 @@ and the merge's second parent is the head.
 The guest sees `GITHUB_REF=refs/pull/<n>/merge` and `GITHUB_REF_NAME=<n>/merge`.
 The branch names appear in `GITHUB_HEAD_REF` and `GITHUB_BASE_REF`.
 The report's `sha` names the tested merge. The `pullRequest` object carries
-the number and head SHA. See [ADR-0005](../decisions/0005-pull-requests-run-on-the-merge-commit.md).
+the number, the head SHA, the head and base branches, and the title and author
+when GitHub gives them. See [ADR-0005](../decisions/0005-pull-requests-run-on-the-merge-commit.md).
 
 ## Other options
 

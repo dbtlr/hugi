@@ -148,8 +148,10 @@ function harness(miseAction: FakeMiseAction = {}, guest: Partial<FakeGuest> = {}
       clock,
       runInVm(request, {
         clock,
+        diskWrittenAt: async () => new Date(0),
         interrupt: new AbortController().signal,
         newId: () => 'test1',
+        now: () => new Date(0),
         tart,
         warn: () => undefined,
       }),

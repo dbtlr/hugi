@@ -30,7 +30,15 @@ import {
 } from '../source/locations';
 import { parseRepository, RepositorySpecError } from '../source/repository-spec';
 import type { RepositorySpec } from '../source/repository-spec';
-import { createHostSnapshotSource, createTartCli, GOLDEN_IMAGE, runInVm, systemClock } from '../vm';
+import {
+  createHostSnapshotSource,
+  createTartCli,
+  diskWrittenAt,
+  GOLDEN_IMAGE,
+  resolveVmStoreDir,
+  runInVm,
+  systemClock,
+} from '../vm';
 import {
   parseLaneArgument,
   parseMatrix,
@@ -227,6 +235,7 @@ export function runCommand(overrides: RunCommandOverrides = {}) {
             const tart = createTartCli(host.spawn);
             return runInVm(vmRequest, {
               clock: systemClock,
+              diskWrittenAt: (vm) => diskWrittenAt(resolveVmStoreDir(host.env, host.home), vm),
               hostSnapshot: createHostSnapshotSource({
                 clock: systemClock,
                 now: () => new Date(),
@@ -236,6 +245,7 @@ export function runCommand(overrides: RunCommandOverrides = {}) {
               }),
               interrupt: signal,
               newId: () => crypto.randomUUID().slice(0, 8),
+              now: () => new Date(),
               tart,
               warn: (message) => void out.warn(message),
             });
