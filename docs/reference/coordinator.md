@@ -168,7 +168,8 @@ The wait lives in memory. A restart starts with no wait.
 Hugi writes what it is doing to `~/.local/state/hugi/service.json`, or to
 `$XDG_STATE_HOME/hugi/service.json`. Each write is atomic. The file describes the
 last write, so it is current only while the [service runs](../guides/service.md#check-the-service).
-A later version can add fields. A reader must ignore a field it does not know.
+A later version only adds fields. The fields below keep their names and meanings.
+A reader must ignore a field it does not know.
 
 | Field | Content |
 | --- | --- |

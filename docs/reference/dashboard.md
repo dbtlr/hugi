@@ -10,13 +10,16 @@ Only a [paired browser](pairing.md) can see them.
 | `/runs` | [Run list](#run-list), with search and filters. |
 | `/runs/<run id>` | [One run](run-page.md). |
 
+No page or search holds up a poll, a run, or a status. Hugi reads files for a page
+without blocking the coordinator, and gives way to it between files.
+
 Times use the Mac's time zone. The [run page reference](run-page.md) covers the
 listener and every HTTP response.
 
 ## Usual pace
 
-The usual pace of a lane is the median duration of its last 30 passes. A lane
-is a repository and a status name, so moving its workflow file keeps its pace.
+The usual pace of a lane is the median duration of its last 30 passes. Hugi finds
+them by repository and status name, so moving a workflow file keeps the pace.
 Status names compare as GitHub compares them.
 
 - A run is compared only with passes that ended before it started.
@@ -43,7 +46,8 @@ belongs to the day it started.
 
 **Up next** lists the [queue](coordinator.md#queue-order) in order, with the reason
 each lane waits. Hugi does not poll during a run, so the list can miss newer
-commits. It shows when Hugi last read GitHub.
+commits. It shows when Hugi last read GitHub, or that it has not read it yet. If
+the queue is empty, it says that nothing is waiting and still shows that time.
 
 **Just finished** lists the last six finished runs.
 
@@ -65,7 +69,8 @@ address still explains why.
 | `q=<text>` | Runs that match a [search](#search). |
 | `before=<run id>` | Runs older than that run. |
 
-Hugi ignores an unknown or invalid value. The filters are links and the search is
+If no run matches, the page says so, names the search and the filter, and links to
+the full list. Hugi ignores an unknown or invalid value. The filters are links and the search is
 a form, so both work in a browser that runs no script.
 
 ## Search
@@ -73,16 +78,21 @@ a form, so both work in a browser that runs no script.
 A search finds text in any case. It does not support patterns. Hugi uses the
 first 200 characters and ignores space at either end.
 
-Hugi first checks each run's record: ID, repository, lane, commits, pull request,
-step names, and cause. It then reads the step logs of the other runs, from newest
-to oldest. It reads the last 1 MiB of each log.
+Hugi first checks the record of every run: ID, repository, lane, commits, pull
+request, step names, and cause. It then reads the step logs of the other runs, from
+newest to oldest. It reads the last 1 MiB of each log. With `before`, both cover
+only runs older than that run.
 
-- A search stops after 100 matching runs or five seconds. The page then says how far back it looked.
+Reading logs stops after five seconds, or once the runs read so far hold 100
+matches. The page lists the newest 100 matches it found, so a run that matched by
+its record can be older than the last log read.
+
+If logs remain, the page says how far back it read them, also when nothing matched.
+It links to the same search from that point. That page can repeat a run that matched
+by its record. No log is skipped.
+
 - One search reads logs at a time. Up to four more wait their turn. Hugi answers a further one with 503.
 - A search stops when its browser leaves.
-
-A search never holds up a poll, a run, or a status. It gives way to the
-coordinator between files.
 
 ## Updates
 

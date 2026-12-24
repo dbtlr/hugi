@@ -59,8 +59,9 @@ leaves out each fact that an older record lacks.
 A running record has no steps yet. The page shows the lane, commit, start time,
 elapsed time, and, with a usual pace, the expected finish. For the first six
 hours it [updates itself](dashboard.md#updates). A killed process can leave an
-unfinished record. If the coordinator is not running that record's lane, the page
-says that the run is a manual one or did not finish. It cannot tell which.
+unfinished record. If the run ID is not that of the coordinator's
+[active run](coordinator.md#service-state), the page says that the run is a manual
+one or did not finish. It cannot tell which.
 
 ## Log text
 
@@ -108,8 +109,10 @@ A paired request gets the first answer that applies.
 | 200 | GET or HEAD on `/hugi.js`, or on `/hugi.css`, the pages' styles. |
 | 303 | GET or HEAD on `/pair`. The browser goes to `/`. |
 | 303 | POST on `/`, `/pair`, `/runs`, or `/runs/<run id>`. The browser goes to the same address. A second tab that still shows the pairing page sends one. The code stays unused. |
-| 404 | Any other path. A trailing slash or partial ID is invalid. Only the [run list's queries](dashboard.md#run-list) have an effect. |
+| 404 | A path that this table does not name. A trailing slash or partial ID is invalid. Only the [run list's queries](dashboard.md#run-list) have an effect. |
 | 405 | Another method. The response includes `Allow: GET, HEAD`. |
+| 503 | A [search](dashboard.md#search) on `/runs` or `/runs/<run id>` while four others wait. The response includes `Retry-After: 5`. |
+| 200 | `/` or `/runs`. |
 | 404 | The run does not exist or retention removed it. A run must be a real direct child of the runs directory. |
 | 500 | Hugi refuses the record or cannot read it. The reason uses paths relative to the runs directory. |
 | 200 | Valid run or orphan. An orphan page explains the missing record. An unreadable, missing, or unsafe step log produces a message beside that step. |
@@ -119,17 +122,28 @@ and sets only `Cache-Control` from this list.
 
 ```text
 Content-Type: text/html; charset=utf-8
-Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cache-Control: no-store
 ```
 
-The pairing page has a form and its own fonts, so two headers differ.
+No page runs an inline script, so text from a log or a record cannot run as one.
+
+The pairing page carries its styles and makes no requests of its own, so two
+headers differ.
 
 ```text
-Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 Referrer-Policy: same-origin
+```
+
+`/hugi.js` and `/hugi.css` have the content types `text/javascript` and `text/css`,
+both in UTF-8, and the same `X-Content-Type-Options`. A page asks for each with
+its version in the query string, so a browser keeps the file until Hugi changes it.
+
+```text
+Cache-Control: private, max-age=31536000, immutable
 ```
 
 [Find the logs from the terminal](../guides/logs.md)
