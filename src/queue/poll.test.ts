@@ -407,6 +407,7 @@ describe('a pull request', () => {
     expect(queue.candidates[0]!.event).toEqual({
       kind: 'pull_request',
       pullRequest: { baseRef: 'main', headRef: 'topic-44', headSha: sha('4'), number: 44 },
+      title: 'Add a cache',
     });
   });
 

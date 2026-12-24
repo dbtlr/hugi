@@ -60,14 +60,20 @@ export function applyEvent(state: ServiceState, event: CoordinatorEvent, now: Da
       return {
         ...state,
         lastPoll: { endedAt: at, failures: event.failures },
-        queue: { candidates: event.queued, waiting: event.waiting },
+        queue: { ...state.queue, candidates: event.queued, waiting: event.waiting },
+      };
+    }
+    case 'queue-changed': {
+      return {
+        ...state,
+        queue: { candidates: 0, waiting: 0, ...state.queue, lanes: event.lanes },
       };
     }
     case 'polls-held': {
       return { ...state, pollsHeldUntil: event.until };
     }
     case 'run-started': {
-      const { commit, repository, statusName, vmId } = event;
+      const { commit, repository, runId, statusName, vmId } = event;
       return {
         ...state,
         run: {
@@ -75,6 +81,7 @@ export function applyEvent(state: ServiceState, event: CoordinatorEvent, now: Da
           repository,
           startedAt: state.run?.startedAt ?? at,
           statusName,
+          ...(runId === undefined ? {} : { runId }),
           ...(vmId === undefined ? {} : { vm: `${SERVICE_VM_PREFIX}${vmId}` }),
         },
       };

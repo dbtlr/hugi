@@ -297,7 +297,12 @@ async function readPull(
   // outcome reads nothing that can fail.
   const pullRequest = pullRequestRef(facts);
   const commit = pullRequest.headSha;
-  const event: CommitSnapshot['event'] = { kind: 'pull_request', pullRequest };
+  const { title } = facts;
+  const event: CommitSnapshot['event'] = {
+    kind: 'pull_request',
+    pullRequest,
+    ...(title === undefined ? {} : { title }),
+  };
   const snapshot = (read: CommitRead): CommitSnapshot => ({ commit, event, read, repository });
   let source: CommitSource;
   try {

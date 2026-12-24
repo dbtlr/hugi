@@ -421,3 +421,27 @@ test('applyEvent keeps the lane the host holds until the wait is over', () => {
   expect(held.hostWait).toEqual(hostWait);
   expect(applyEvent(held, { kind: 'host-released' }, NOW)).toEqual(base);
 });
+
+test('applyEvent keeps the queue in order beside the last poll’s counts', () => {
+  const base: ServiceState = { pid: 1, start: { kind: 'running' }, startedAt: NOW.toISOString() };
+  const polled = applyEvent(base, { failures: 0, kind: 'poll-ended', queued: 2, waiting: 0 }, NOW);
+  const lanes = [
+    {
+      branch: 'main',
+      commit: 'abc',
+      repository: 'dbtlr/hugi',
+      statusName: 'hugi / test',
+      wait: { kind: 'turn' as const },
+    },
+  ];
+  const changed = applyEvent(polled, { kind: 'queue-changed', lanes }, NOW);
+  expect(changed.queue).toEqual({ candidates: 2, lanes, waiting: 0 });
+});
+
+test('applyEvent keeps the run id of the run in flight', () => {
+  const base: ServiceState = { pid: 1, start: { kind: 'running' }, startedAt: NOW.toISOString() };
+  const lane = { commit: 'abc', repository: 'dbtlr/hugi', statusName: 'hugi / test' };
+  const runId = '2026-11-19T100000Z-abc-Abc123';
+  const started = applyEvent(base, { kind: 'run-started', ...lane, runId, vmId: 'x1' }, NOW);
+  expect(started.run?.runId).toBe(runId);
+});

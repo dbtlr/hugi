@@ -20,6 +20,7 @@ import type { Clock } from '../vm/tart';
 import type { HostCheck, QuietHostWait } from './quiet-host-wait';
 import type { RateLimitWait } from './rate-limit-wait';
 import type { CandidateOutcome, RunCandidate } from './run-candidate';
+import type { LaneWait, QueuedLane } from './state';
 
 /** The first wait after a run with no verdict; it doubles after each further one. */
 export const FIRST_WAIT_MS = 5 * 60_000;
@@ -41,10 +42,19 @@ export type CoordinatorEvent =
       /** Those of them that wait: after a run with no verdict, or to post their verdict. */
       readonly waiting: number;
     }
+  /**
+   * Sent after each poll, when a lane starts or ends, and when the host holds a lane: the lanes in
+   * the order the loop takes them, without the active one.
+   */
+  | { readonly kind: 'queue-changed'; readonly lanes: readonly QueuedLane[] }
   /** Sent when a rate limit holds polling, and again when it holds it longer. ISO 8601 UTC. */
   | { readonly kind: 'polls-held'; readonly until: string }
-  /** Sent when a candidate is taken, and again with its VM id once its VM is about to boot. */
-  | (LaneIdentity & { readonly kind: 'run-started'; readonly vmId?: string })
+  /** Sent when a candidate is taken, and again with its run and VM ids once its VM is about to boot. */
+  | (LaneIdentity & {
+      readonly kind: 'run-started';
+      readonly runId?: string;
+      readonly vmId?: string;
+    })
   | (LaneIdentity & { readonly kind: 'run-ended' })
   /**
    * Sent at each check that holds a start for a quiet host, naming the lane next in line.
@@ -231,9 +241,47 @@ type Waiting = LaneIdentity & {
 
 type HeldLane = {
   readonly candidate: Candidate;
+  /** When its cap runs out, ISO 8601 UTC. */
+  readonly until: string;
   /** Whether the lane has started since the host last held it, so only a poll queues it again. */
   readonly started: boolean;
 };
+
+/** Where a wait puts its lane: those that can start or that the host holds, then retries, then posts. */
+const WAIT_ORDER: Readonly<Record<LaneWait['kind'], number>> = {
+  post: 2,
+  'quiet-host': 0,
+  retry: 1,
+  turn: 0,
+};
+
+/** The lanes in the order the loop takes them: queue order, with retries by when they may start. */
+export function inQueueOrder(lanes: readonly QueuedLane[]): QueuedLane[] {
+  return lanes.toSorted((left, right) => {
+    const byWait = WAIT_ORDER[left.wait.kind] - WAIT_ORDER[right.wait.kind];
+    return byWait === 0 && left.wait.kind === 'retry' && right.wait.kind === 'retry'
+      ? left.wait.until.localeCompare(right.wait.until)
+      : byWait;
+  });
+}
+
+/** A candidate as the published queue names it. */
+function queuedLane({ commit, event, repository, statusName }: Candidate, wait: LaneWait) {
+  const lane = { commit, repository, statusName, wait };
+  if (event.kind === 'push') {
+    return { ...lane, branch: event.branch };
+  }
+  const { pullRequest, title } = event;
+  return {
+    ...lane,
+    pullRequest: { number: pullRequest.number, ...(title === undefined ? {} : { title }) },
+  };
+}
+
+/** The whole queue between polls: the lanes not yet taken, then those that wait to run again. */
+function queueOf(delayed: readonly Candidate[], pending: readonly Candidate[]): Candidate[] {
+  return [...pending, ...delayed];
+}
 
 const EMPTY_QUEUE: Queue = { candidates: [], declarationReports: [], failures: [] };
 
@@ -300,6 +348,28 @@ export async function runCoordinator(
   };
 
   const isWaiting = (candidate: Candidate) => mayRunAt(candidate) > clock.now();
+
+  /** Why the lane has not started. */
+  const waitOf = (candidate: Candidate): LaneWait => {
+    const key = laneKey(candidate);
+    if (unposted.has(key)) {
+      return { kind: 'post' };
+    }
+    const retry = waits.get(key);
+    if (retry !== undefined && retry.wait.until > clock.now()) {
+      return { kind: 'retry', until: wallTimeOf(retry.wait.until) };
+    }
+    const held = hostHeld.get(key);
+    return holdReported && held?.started === false
+      ? { kind: 'quiet-host', until: held.until }
+      : { kind: 'turn' };
+  };
+
+  const publishQueue = (lanes: readonly Candidate[]) =>
+    emit({
+      kind: 'queue-changed',
+      lanes: inQueueOrder(lanes.map((candidate) => queuedLane(candidate, waitOf(candidate)))),
+    });
 
   /**
    * Post a status, and return why it was not posted, if it was not; each distinct failure is
@@ -474,7 +544,9 @@ export async function runCoordinator(
     });
     const queued = new Set(candidates.map(laneKey));
     const held = [...hostHeld].filter(([key, { started }]) => !started && !queued.has(key));
-    return [...candidates, ...held.map(([, { candidate }]) => candidate)];
+    const lanes = [...candidates, ...held.map(([, { candidate }]) => candidate)];
+    await publishQueue(lanes);
+    return lanes;
   };
 
   const logWaiting = (pending: readonly Candidate[]) => {
@@ -583,19 +655,21 @@ export async function runCoordinator(
   };
 
   /**
-   * Keep every lane that could start waiting for a quiet host, `next` first in line. Each gets one
-   * `pending` status that says so; one a rate limit holds is posted at a later check.
+   * Keep every lane that could start waiting for a quiet host, `next` first in line, and publish
+   * `lanes`, the whole queue. Each lane it holds gets one `pending` status that says so; one a rate
+   * limit holds is posted at a later check.
    */
   const holdForQuietHost = async (
     next: Candidate,
     eligible: readonly Candidate[],
+    lanes: readonly Candidate[],
     check: Extract<HostCheck, { kind: 'hold' }>,
   ) => {
     for (const candidate of eligible) {
       const key = laneKey(candidate);
       const { commit, repository, statusName } = candidate;
-      hostHeld.set(key, { candidate, started: false });
-      const { announced, since } = quietHost.hold(key);
+      const { announced, since, until } = quietHost.hold(key);
+      hostHeld.set(key, { candidate, started: false, until });
       if (candidate === next) {
         holdReported = true;
         // oxlint-disable-next-line no-await-in-loop -- the state is written in order
@@ -619,16 +693,19 @@ export async function runCoordinator(
         );
       }
     }
+    await publishQueue(lanes);
   };
 
-  /** Step 3: run one candidate and post its status. */
+  /** Step 3: run one candidate and post its status. `rest` is the queue without it. */
   const runOne = async (
     candidate: Candidate,
+    rest: readonly Candidate[],
     hostWait: HostWait | undefined,
   ): Promise<CandidateOutcome | undefined> => {
     const { commit, repository, statusName } = candidate;
     const identity = { commit, repository, statusName };
     await emit({ kind: 'run-started', ...identity });
+    await publishQueue(rest);
     let outcome: CandidateOutcome;
     try {
       outcome = await deps.runCandidate(
@@ -637,7 +714,12 @@ export async function runCoordinator(
           started: async (start) => {
             // The run's record exists and carries the lane's wait.
             forgetHeld(laneKey(candidate));
-            await emit({ kind: 'run-started', ...identity, vmId: start.vmId });
+            await emit({
+              kind: 'run-started',
+              ...identity,
+              runId: start.runId,
+              vmId: start.vmId,
+            });
             await postPending(candidate, 'the pending status', 'the run goes ahead', () =>
               reporter.reportLane(start.target, start.lane, {
                 runId: start.runId,
@@ -698,7 +780,7 @@ export async function runCoordinator(
       }
       if (check.kind === 'hold') {
         // oxlint-disable-next-line no-await-in-loop -- one check at a time
-        await holdForQuietHost(next, eligible, check);
+        await holdForQuietHost(next, eligible, queueOf(delayed, pending), check);
         // The next poll checks again. A check comes sooner when a lane's cap runs out first, or
         // when a rate limit puts that poll off.
         const recheckAt = Math.min(clock.now() + intervalMs, check.capAt);
@@ -714,14 +796,15 @@ export async function runCoordinator(
       const candidate = eligible.find((each) => laneKey(each) === check.capped) ?? next;
       const key = laneKey(candidate);
       const hostWait = quietHost.waitOf(key, check);
-      if (hostHeld.has(key)) {
-        hostHeld.set(key, { candidate, started: true });
+      const heldLane = hostHeld.get(key);
+      if (heldLane !== undefined) {
+        hostHeld.set(key, { ...heldLane, candidate, started: true });
       }
       pending = pending.filter((each) => each !== candidate);
       delayed = delayed.filter((each) => each !== candidate);
       logWaiting(pending);
       // oxlint-disable-next-line no-await-in-loop -- one lane at a time
-      const outcome = await runOne(candidate, hostWait);
+      const outcome = await runOne(candidate, queueOf(delayed, pending), hostWait);
       if (outcome?.kind === 'declaration-refused') {
         // The refusal settles every lane of the commit that has no verdict (ADR-0005).
         const ofAnother = (each: Candidate) =>
@@ -736,6 +819,8 @@ export async function runCoordinator(
       } else if (isWaiting(candidate)) {
         delayed = [...delayed, candidate];
       }
+      // oxlint-disable-next-line no-await-in-loop -- the state is written in order
+      await publishQueue(queueOf(delayed, pending));
     } while (!signal.aborted && clock.now() < nextPollAt(polledAt));
   };
 
