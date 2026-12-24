@@ -224,8 +224,8 @@ function watchVm(process: VmProcess): AbortSignal {
 }
 
 /**
- * The image `vm` was just cloned from. A clone keeps its image's disk time until it boots, and only
- * a build writes the image's disk, so the time tells one build from the next.
+ * The image `vm` was just cloned from. A clone keeps its image's disk time until it boots. A build
+ * ends by writing the image's disk, so a rebuilt image has a new time; so does one that was booted.
  */
 async function clonedImage(deps: RunDeps, image: string, vm: string): Promise<RunImage> {
   try {

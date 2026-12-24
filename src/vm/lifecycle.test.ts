@@ -2042,6 +2042,41 @@ describe('when each step ran', () => {
     expect(steps[1]).not.toHaveProperty('endedAt');
   });
 
+  /** The stop of a cut-short step takes `ms`, as when its shell has a trap that cleans up. */
+  const stopsSlowly = (h: Harness, ms: number) => {
+    const exec = h.tart.exec.bind(h.tart);
+    h.tart.exec = async (vm, argv, options) => {
+      if (argv.includes(CANCEL_STEP_MARKER) || argv.includes(KILL_GROUP_MARKER)) {
+        await h.clock.sleep(ms, options?.signal);
+      }
+      return exec(vm, argv, options);
+    };
+  };
+
+  test('a step cut short by its timeout ends when its shell has stopped, not when the limit passed', async () => {
+    const h = harness({ steps: { 1: { hangs: true } } });
+    stopsSlowly(h, 6000);
+    const { steps } = await run(
+      h,
+      requestOf([runStep(1, { timeoutMinutes: 1 }), runStep(2, { when: 'always' })]),
+    );
+    expect(steps[0]?.outcome).toBe('timeout');
+    expect(at(steps[0]?.endedAt) - at(steps[0]?.startedAt)).toBeGreaterThanOrEqual(66_000);
+    expect(at(steps[1]?.startedAt)).toBeGreaterThanOrEqual(at(steps[0]?.endedAt));
+  });
+
+  test('a step cut short by an interrupt ends when its shell has stopped', async () => {
+    const h = harness({ steps: { 1: { hangs: true } } });
+    stopsSlowly(h, 4000);
+    const pending = runInVm(requestOf([runStep(1)]), h.deps);
+    await settleUntil(() => h.tart.events.includes('step 1'));
+    const interruptedAt = WALL_START.getTime() + h.clock.now();
+    h.interrupt.abort();
+    const { reason, steps } = await advanceUntilSettled(h.clock, pending);
+    expect(reason).toBe('interrupted');
+    expect(at(steps[0]?.endedAt)).toBeGreaterThanOrEqual(interruptedAt + 4000);
+  });
+
   test("Hugi's own tool environment step has times too", async () => {
     const h = harness();
     const result = await advanceUntilSettled(h.clock, runInVmAsIs(requestOf([runStep(1)]), h.deps));

@@ -500,7 +500,7 @@ async function runOneStep(
     throw new Error(`could not watch step ${step.index} "${step.name}" (${watched.why})`);
   }
   const { value: waited, timedOut } = watched;
-  const base = { index: step.index, name: step.name, ...stepTimes(ctx, began) };
+  let base = { index: step.index, name: step.name, ...stepTimes(ctx, began) };
 
   if (waited.kind === 'agent-lost' || ctx.vmLost.aborted) {
     const error = ctx.vmLost.aborted
@@ -513,6 +513,9 @@ async function runOneStep(
     if (!killed.ok) {
       ctx.warn(`could not kill step ${step.index} in ${ctx.vm}: ${killed.why}`);
     }
+    // A trap can work on while the step is stopped, so its work ends only now. `seconds` stays the
+    // time to the cut, which the job deadline is judged by.
+    base = { ...base, endedAt: ctx.wallTime(ctx.clock.now()) };
     const end = timedOut ? endOnceStopped(ctx, limit) : 'interrupted';
     if (end === 'interrupted') {
       const logFile = await copyLog(ctx, step, files);

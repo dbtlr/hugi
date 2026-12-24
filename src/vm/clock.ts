@@ -5,8 +5,9 @@ import type { Clock } from './tart';
 
 /**
  * The system's monotonic clock: `now` counts milliseconds from an arbitrary origin and never steps
- * when the wall clock is set, so durations, deadlines and waits measured on it hold. It is no
- * timestamp; a time written to the state or a record comes from `Date`.
+ * when the wall clock is set, so durations, deadlines and waits measured on it hold. A reading is no
+ * timestamp by itself: `wallTimeFrom` dates a run's steps from its readings, and every other time
+ * written to the state or a record comes from `Date`.
  */
 export const systemClock: Clock = {
   now: () => performance.now(),
@@ -33,7 +34,7 @@ export function wallTimeFrom(clock: Clock, now: () => Date): WallTime {
   return (at) => new Date(wall + (at - reading)).toISOString();
 }
 
-/** How long a step that began at `began` has run, and when it started and, being over now, ended. */
+/** The times of a step that began at `began` and is over now: how long it ran, its start, its end. */
 export function stepTimes(
   run: { readonly clock: Clock; readonly wallTime: WallTime },
   began: number,
