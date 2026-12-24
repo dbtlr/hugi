@@ -115,8 +115,10 @@ async function msFromInterruptToShutdown(): Promise<{ ms: number; deleted: boole
     };
     const deps: RunDeps = {
       clock,
+      diskWrittenAt: async () => new Date(0),
       interrupt: interrupt.signal,
       newId: () => 'test1',
+      now: () => new Date(0),
       tart: createTartCli(fake.spawn, clock),
       warn: () => undefined,
     };

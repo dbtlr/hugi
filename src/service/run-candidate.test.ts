@@ -11,6 +11,7 @@ import type { Candidate } from '../queue/types';
 import { readRunRecord } from '../runs/record';
 import { NoCurrentMergeError, SourceError } from '../source/host-source';
 import type { OpenedSource } from '../source/host-source';
+import { VERSION } from '../version';
 import type { RunRequest, RunResult } from '../vm';
 import { createRunCandidate } from './run-candidate';
 import type { CandidateRunStart, RunCandidateDeps } from './run-candidate';
@@ -244,6 +245,64 @@ test("a run's record carries the host snapshots the run took", async () => {
   const { deps, hooks, starts } = harness({ result: { ...passed, host } });
   await createRunCandidate(deps)(pushCandidate(), hooks);
   expect(await readRunRecord(join(runsDir, starts[0]!.runId))).toMatchObject({ host });
+});
+
+test("a pull request run's record says which pull request, image and Hugi it ran, while it runs and after", async () => {
+  const image = { builtAt: '2026-12-07T22:42:00.000Z', name: 'hugi-golden' };
+  const during: unknown[] = [];
+  const { deps, hooks, starts } = harness({
+    readPullRequest: async () => ({ ...FACTS, author: 'octocat', title: 'Add a feature' }),
+    result: {
+      ...passed,
+      image,
+      steps: [
+        {
+          endedAt: '2026-11-20T10:01:30.000Z',
+          index: 1,
+          name: 'Test',
+          outcome: 'success',
+          seconds: 30,
+          startedAt: '2026-11-20T10:01:00.000Z',
+        },
+        { index: 2, name: 'Report', outcome: 'skipped', seconds: 0 },
+      ],
+    },
+  });
+  await createRunCandidate(deps)(pullCandidate(), {
+    started: async (start) => {
+      await hooks.started(start);
+      during.push(await readRunRecord(join(runsDir, start.runId)));
+    },
+  });
+  const pullRequest = {
+    author: 'octocat',
+    baseRef: 'main',
+    headRef: 'feature',
+    number: 7,
+    title: 'Add a feature',
+  };
+  expect(during).toEqual([
+    expect.objectContaining({ hugiVersion: VERSION, pullRequest, state: 'running' }),
+  ]);
+  const record = await readRunRecord(join(runsDir, starts[0]!.runId));
+  expect(record).toMatchObject({ hugiVersion: VERSION, image, state: 'finished' });
+  expect(record.pullRequest).toEqual(pullRequest);
+  expect(record.state === 'finished' && record.steps).toEqual([
+    {
+      endedAt: '2026-11-20T10:01:30.000Z',
+      index: 1,
+      name: 'Test',
+      outcome: 'success',
+      startedAt: '2026-11-20T10:01:00.000Z',
+    },
+    { index: 2, name: 'Report', outcome: 'skipped' },
+  ]);
+});
+
+test("a push run's record has no pull request", async () => {
+  const { deps, hooks, starts } = harness();
+  await createRunCandidate(deps)(pushCandidate(), hooks);
+  expect(await readRunRecord(join(runsDir, starts[0]!.runId))).not.toHaveProperty('pullRequest');
 });
 
 test('a run whose VM was deleted warns of no leak, and its record names no VM', async () => {

@@ -61,6 +61,16 @@ export type StepResult = {
   readonly note?: string;
   /** The step failed or timed out, and its `continue-on-error` let the job carry on. */
   readonly continuedOnError?: true;
+  /** When the step's own work started and ended, ISO 8601 UTC; absent for a skipped step. */
+  readonly startedAt?: string;
+  readonly endedAt?: string;
+};
+
+/** The tart image a run cloned: its name, and when its disk was last written, which ends a build. */
+export type RunImage = {
+  readonly name: string;
+  /** ISO 8601 UTC; absent when the time could not be read. */
+  readonly builtAt?: string;
 };
 
 /**
@@ -92,4 +102,6 @@ export type RunResult = {
   readonly leakedVm?: string;
   /** The host's load as the run began and as it ended; each end is absent when it could not be read. */
   readonly host?: HostLoad;
+  /** The image the run cloned; absent when the run ended before the clone did. */
+  readonly image?: RunImage;
 };

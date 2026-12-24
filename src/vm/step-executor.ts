@@ -31,6 +31,8 @@ import { messageOf } from '../errors';
 import type { ActionStep, PlanStep, RunStep, StepWhen } from '../lane/step-plan';
 import type { MiseActionResolution } from '../toolchain/types';
 import { buildWorkspaceScript, checkoutStepIndex } from './checkout';
+import { stepTimes } from './clock';
+import type { WallTime } from './clock';
 import { withDeadline } from './deadline';
 import type { Deadlined } from './deadline';
 import {
@@ -83,6 +85,7 @@ export type StepTuning = {
 export type StepRunContext = {
   readonly tart: Tart;
   readonly clock: Clock;
+  readonly wallTime: WallTime;
   readonly vm: string;
   readonly request: RunRequest;
   /** The pins in `request.tools`, parsed once. */
@@ -497,8 +500,7 @@ async function runOneStep(
     throw new Error(`could not watch step ${step.index} "${step.name}" (${watched.why})`);
   }
   const { value: waited, timedOut } = watched;
-  const seconds = (ctx.clock.now() - began) / 1000;
-  const base = { index: step.index, name: step.name, seconds };
+  const base = { index: step.index, name: step.name, ...stepTimes(ctx, began) };
 
   if (waited.kind === 'agent-lost' || ctx.vmLost.aborted) {
     const error = ctx.vmLost.aborted
@@ -612,6 +614,7 @@ function hostContext(ctx: StepRunContext): HostStepContext {
     tart: ctx.tart,
     vm: ctx.vm,
     vmLost: ctx.vmLost,
+    wallTime: ctx.wallTime,
   };
 }
 
@@ -871,13 +874,12 @@ async function performWithinJob(
     if (walk.jobTimeout === undefined || ctx.interrupt.aborted) {
       throw error;
     }
-    const seconds = (ctx.clock.now() - began) / 1000;
     const result: StepResult = {
       error: messageOf(error),
       index: step.index,
       name: step.name,
       outcome: 'failure',
-      seconds,
+      ...stepTimes(ctx, began),
     };
     foldStep(ctx, walk, results, { end: 'infrastructure', result }, false);
     return;

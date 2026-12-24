@@ -428,6 +428,8 @@ const PULL_REQUEST = {
   mergeable: true,
   number: 7,
   state: 'open',
+  title: 'Add a feature',
+  user: { login: 'octocat' },
 };
 
 /** One answer from GitHub's API. */

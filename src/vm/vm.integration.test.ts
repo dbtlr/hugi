@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -27,6 +27,7 @@ import type { RunRequest } from './run-request';
 import { sweepVms } from './sweep';
 import { createTartCli } from './tart-cli';
 import { assertVmPrefix } from './vm-prefix';
+import { diskWrittenAt, resolveVmStoreDir } from './vm-store';
 
 /** The run as these tests read it: its steps without the passing "Tool environment" step. */
 const runInVm = async (...args: Parameters<typeof runInVmAsIs>) =>
@@ -143,8 +144,10 @@ function realDeps(interrupt = new AbortController().signal, vmPrefix = VM_NAME_P
   const id = crypto.randomUUID().slice(0, 8);
   return {
     clock: systemClock,
+    diskWrittenAt: (vm: string) => diskWrittenAt(resolveVmStoreDir(process.env, homedir()), vm),
     interrupt,
     newId: () => id,
+    now: () => new Date(),
     tart: createTartCli(spawn),
     vm: `${vmPrefix}${id}`,
     vmPrefix,

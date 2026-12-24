@@ -195,6 +195,7 @@ describe('one pull request', () => {
       [`${API}/repos/${REPO}/pulls/44`]: { body: await recorded('pull-44') },
     });
     expect(await reader(fetch).pullRequest(REPO, 44)).toEqual({
+      author: 'Ada',
       baseRef: 'main',
       headRef: 'cache',
       headSha: '4'.repeat(40),
@@ -202,6 +203,7 @@ describe('one pull request', () => {
       mergeable: true,
       number: 44,
       state: 'open',
+      title: 'Add a cache',
     });
   });
 

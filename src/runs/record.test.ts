@@ -55,6 +55,63 @@ describe('the run record', () => {
     expect(await readRunRecord(dir)).toEqual(record);
   });
 
+  test('keeps what the run was: its step times, pull request, image and Hugi version', async () => {
+    const record = sampleRecord({
+      event: 'pull_request',
+      hugiVersion: '0.8.0',
+      image: { builtAt: '2026-12-07T22:42:00.000Z', name: 'hugi-golden' },
+      pullRequest: {
+        author: 'octocat',
+        baseRef: 'main',
+        headRef: 'feature',
+        number: 7,
+        title: 'Add a feature',
+      },
+      steps: [
+        {
+          endedAt: '2026-11-19T10:02:00.000Z',
+          index: 1,
+          name: 'Build',
+          outcome: 'success',
+          startedAt: '2026-11-19T10:01:00.000Z',
+        },
+      ],
+    });
+    await writeRunRecord(dir, record);
+    expect(await readRunRecord(dir)).toEqual(record);
+  });
+
+  test('keeps a pull request with no title or author, and an image with no build time', async () => {
+    const record = sampleRecord({
+      image: { name: 'hugi-golden' },
+      pullRequest: { baseRef: 'main', headRef: 'feature', number: 7 },
+    });
+    await writeRunRecord(dir, record);
+    expect(await readRunRecord(dir)).toEqual(record);
+  });
+
+  test.each([
+    [
+      'a step that starts at no real time',
+      { steps: [{ index: 1, name: 'a', outcome: 'success', startedAt: 'noon' }] },
+    ],
+    [
+      'a step that ends at no real time',
+      { steps: [{ endedAt: 5, index: 1, name: 'a', outcome: 'success' }] },
+    ],
+    ['a pull request with no number', { pullRequest: { baseRef: 'main', headRef: 'feature' } }],
+    [
+      'a pull request whose title is not text',
+      { pullRequest: { baseRef: 'main', headRef: 'f', number: 7, title: 7 } },
+    ],
+    ['an image with no name', { image: { builtAt: '2026-12-07T22:42:00.000Z' } }],
+    ['an image built at no real time', { image: { builtAt: 'yesterday', name: 'hugi-golden' } }],
+    ['a Hugi version that is not text', { hugiVersion: 8 }],
+  ])('refuses %s', async (_name, fields) => {
+    await writeFile(join(dir, 'run.json'), JSON.stringify({ ...sampleRecord(), ...fields }));
+    expect(await rejectionOf(readRunRecord(dir))).toBeInstanceOf(RunRecordError);
+  });
+
   test('refuses a leaked VM that is not a name', async () => {
     expect(await refusalOf({ ...sampleRecord(), leakedVm: 3 })).toContain('not a Hugi run record');
     expect(await refusalOf({ ...sampleRecord(), leakedVm: '' })).toContain('not a Hugi run record');

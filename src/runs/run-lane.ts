@@ -79,13 +79,16 @@ export type RunLaneDeps = {
   readonly fault?: (message: string) => void;
 };
 
+/** The pull request a run tests: where its status belongs, and what its record says about it. */
+export type RunPullRequest = Omit<PullRequestFacts, 'mergeCommitSha' | 'mergeable' | 'state'>;
+
 /** What a run's record needs to say when its directory is created. */
 export type RunStart = {
   readonly logDir: string;
   readonly lane: LaneRef;
   /** The commit the lane runs on: for a pull request, its merge commit. */
   readonly sha: string;
-  readonly pullRequest?: { readonly number: number; readonly headSha: string };
+  readonly pullRequest?: RunPullRequest;
 };
 
 /** Reasons a run has no VM result: the lane could not be read or resolved, which is a fail verdict. */
@@ -109,8 +112,8 @@ export type LaneReport = {
   readonly detail?: string;
   /** The full sha the commit resolved to once the source opened; for a pull request, its merge commit. */
   readonly sha?: string;
-  /** For a pull_request run, once GitHub reported it: the number, and the head its status belongs on. */
-  readonly pullRequest?: { readonly number: number; readonly headSha: string };
+  /** For a pull_request run, once GitHub reported it. */
+  readonly pullRequest?: RunPullRequest;
   readonly steps: readonly ReportStep[];
   /** The lane as read, with its complete matrix row; absent when no VM ran. */
   readonly lane?: LaneRef;
@@ -122,6 +125,8 @@ export type LaneReport = {
   readonly leakedVm?: string;
   /** The host's load at the start and end of the run's VM; absent when none could be read. */
   readonly host?: RunResult['host'];
+  /** The image the run cloned; absent when it cloned none. */
+  readonly image?: RunResult['image'];
 };
 
 /** 0 pass, 1 fail, 3 no verdict; Loom's usage errors keep 2. */
@@ -295,7 +300,11 @@ function withResolvedActions(
 
 /** The opened source and the event it stands for, or the report of why it could not open. */
 type Opened =
-  | { readonly source: HostSource; readonly event: EventContext }
+  | {
+      readonly source: HostSource;
+      readonly event: EventContext;
+      readonly pullRequest?: RunPullRequest;
+    }
   | { readonly report: LaneReport };
 
 /** Open a push run's source at its commit and settle its ref values. */
@@ -326,7 +335,7 @@ async function openPullRequest(request: PullRequestRunRequest, deps: RunLaneDeps
     }
     throw error;
   }
-  const { headSha, number } = facts;
+  const { mergeCommitSha: _merge, mergeable: _mergeable, state: _state, ...pullRequest } = facts;
   let source: HostSource;
   try {
     source = await deps.openPullRequestSource(request.repository, facts);
@@ -335,7 +344,7 @@ async function openPullRequest(request: PullRequestRunRequest, deps: RunLaneDeps
       return {
         report: {
           ...noVm('infrastructure', 'none', error.message),
-          pullRequest: { headSha, number },
+          pullRequest,
         },
       };
     }
@@ -345,16 +354,7 @@ async function openPullRequest(request: PullRequestRunRequest, deps: RunLaneDeps
     ...pullRequestEvent(facts, request.repository.name, source.sha),
     needs: request.needs,
   };
-  return { event, source };
-}
-
-/** The pull request a report stands for: its number and head, where its status belongs. */
-function pullRequestOf(event: EventContext): Pick<LaneReport, 'pullRequest'> {
-  if (event.event !== 'pull_request') {
-    return {};
-  }
-  const { headSha, number } = event.pullRequest;
-  return { pullRequest: { headSha, number } };
+  return { event, pullRequest, source };
 }
 
 /** Read the lane, resolve its tools, then run it in a VM; return the verdict with the evidence. */
@@ -366,8 +366,9 @@ export async function runLane(request: RunLaneRequest, deps: RunLaneDeps): Promi
   if ('report' in opened) {
     return opened.report;
   }
-  const { event, source } = opened;
-  return { ...(await runAtSource(request, deps, source, event)), ...pullRequestOf(event) };
+  const { event, pullRequest, source } = opened;
+  const ofPull = pullRequest === undefined ? {} : { pullRequest };
+  return { ...(await runAtSource(request, deps, source, { event, ...ofPull })), ...ofPull };
 }
 
 /** Read the lane at the opened source, resolve its tools, and run it in a VM. */
@@ -375,8 +376,9 @@ async function runAtSource(
   request: RunLaneRequest,
   deps: RunLaneDeps,
   source: HostSource,
-  event: EventContext,
+  tested: { readonly event: EventContext; readonly pullRequest?: RunPullRequest },
 ): Promise<LaneReport> {
+  const { event } = tested;
   let plan: StepPlan;
   try {
     plan = await readPlan(request, source, event);
@@ -412,7 +414,7 @@ async function runAtSource(
       source.sha,
     );
   }
-  return runInGuest(request, deps, source, { event, plan, toolchain: resolved.toolchain });
+  return runInGuest(request, deps, source, { ...tested, plan, toolchain: resolved.toolchain });
 }
 
 /**
@@ -423,9 +425,14 @@ async function runInGuest(
   request: RunLaneRequest,
   deps: RunLaneDeps,
   source: HostSource,
-  lane: { event: EventContext; plan: StepPlan; toolchain: ToolchainResolution },
+  lane: {
+    event: EventContext;
+    pullRequest?: RunPullRequest;
+    plan: StepPlan;
+    toolchain: ToolchainResolution;
+  },
 ): Promise<LaneReport> {
-  const { event, plan, toolchain } = lane;
+  const { event, plan, pullRequest, toolchain } = lane;
   const miseActions = toolchain.actions.filter(isMiseAction);
   let guest: GuestSource;
   try {
@@ -441,7 +448,12 @@ async function runInGuest(
   try {
     // Inside the try, so a log directory that cannot be made still releases the snapshot.
     logDir = request.logDir ?? (await deps.newLogDir(source.sha));
-    await deps.runStarted?.({ lane: plan.lane, logDir, sha: source.sha, ...pullRequestOf(event) });
+    await deps.runStarted?.({
+      lane: plan.lane,
+      logDir,
+      sha: source.sha,
+      ...(pullRequest === undefined ? {} : { pullRequest }),
+    });
     try {
       result = await deps.runInVm({
         event,
@@ -477,6 +489,7 @@ async function runInGuest(
     ...(result.detail === undefined ? {} : { detail: result.detail }),
     ...(result.leakedVm === undefined ? {} : { leakedVm: result.leakedVm }),
     ...(result.host === undefined ? {} : { host: result.host }),
+    ...(result.image === undefined ? {} : { image: result.image }),
     logDir,
   };
 }

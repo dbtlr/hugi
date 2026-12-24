@@ -4,7 +4,7 @@
  * its config still there) is found only here. Hugi only reads the store; each VM it finds goes to
  * `tart delete`, which removes it while its `config.json` remains, and Hugi never removes files.
  */
-import { readdir } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { errnoCode } from '../errno';
@@ -32,4 +32,9 @@ export async function listVmStore(dir: string): Promise<string[]> {
     throw new Error(`Cannot read tart's VM store ${dir}: ${messageOf(error)}`, { cause: error });
   }
   return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+}
+
+/** When the disk of `vm`, a VM in the store at `dir`, was last written; throws when it has none. */
+export async function diskWrittenAt(dir: string, vm: string): Promise<Date> {
+  return (await stat(join(dir, vm, 'disk.img'))).mtime;
 }

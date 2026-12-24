@@ -88,6 +88,10 @@ type Harness = {
   interrupt: AbortController;
 };
 
+/** The wall clock when the fake clock reads 0, and when the image's disk was last written. */
+const WALL_START = new Date('2026-12-23T21:22:24.000Z');
+const IMAGE_BUILT = new Date('2026-12-07T22:42:00.000Z');
+
 function harness(guest: FakeGuest = { steps: {} }): Harness {
   const clock = new FakeClock();
   const tart = new FakeTart(clock, guest);
@@ -95,8 +99,10 @@ function harness(guest: FakeGuest = { steps: {} }): Harness {
   const interrupt = new AbortController();
   const deps: RunDeps = {
     clock,
+    diskWrittenAt: async () => IMAGE_BUILT,
     interrupt: interrupt.signal,
     newId: () => 'test1',
+    now: () => new Date(WALL_START.getTime() + clock.now()),
     tart,
     warn: (message) => warnings.push(message),
   };
@@ -1305,8 +1311,10 @@ test('an interrupt during a hung tart clone deletes the VM within the shutdown b
   const interrupt = new AbortController();
   const deps: RunDeps = {
     clock,
+    diskWrittenAt: async () => IMAGE_BUILT,
     interrupt: interrupt.signal,
     newId: () => 'test1',
+    now: () => WALL_START,
     tart: createTartCli(fake.spawn, clock),
     warn: () => undefined,
   };
@@ -1367,8 +1375,10 @@ async function msFromInterruptToReturn(trigger: 'launch' | 'command-file') {
   });
   const deps: RunDeps = {
     clock,
+    diskWrittenAt: async () => IMAGE_BUILT,
     interrupt: interrupt.signal,
     newId: () => 'test1',
+    now: () => WALL_START,
     tart: createTartCli(fake.spawn, clock),
     warn: () => undefined,
   };
@@ -1985,5 +1995,98 @@ describe('the host snapshots of a run', () => {
   test('a run without a source records no host', async () => {
     const result = await runWith(harness(), {});
     expect(result).not.toHaveProperty('host');
+  });
+});
+
+const at = (iso: string | undefined) => Date.parse(iso ?? '');
+
+describe('when each step ran', () => {
+  test('steps carry the wall time they started and ended, in order, as long as they took', async () => {
+    const h = harness({ steps: { 1: { takesMs: 4000 }, 2: { takesMs: 9000 } } });
+    const { steps } = await run(h, requestOf([runStep(1), runStep(2)]));
+    const [first, second] = steps;
+    expect(at(first?.startedAt)).toBeGreaterThanOrEqual(WALL_START.getTime());
+    expect(at(first?.endedAt) - at(first?.startedAt)).toBe((first?.seconds ?? 0) * 1000);
+    expect(at(second?.startedAt)).toBeGreaterThanOrEqual(at(first?.endedAt));
+    expect(at(second?.endedAt) - at(second?.startedAt)).toBeGreaterThanOrEqual(9000);
+  });
+
+  test("a wall clock set back during the run changes no step's times", async () => {
+    const steady = await run(harness(), requestOf([runStep(1), runStep(2)]));
+    const h = harness();
+    let reads = 0;
+    const now = () => {
+      reads += 1;
+      return reads === 1 ? WALL_START : new Date('2020-01-01T00:00:00.000Z');
+    };
+    const stepped = await advanceUntilSettled(
+      h.clock,
+      runInVm(requestOf([runStep(1), runStep(2)]), { ...h.deps, now }),
+    );
+    const times = (result: typeof steady) =>
+      result.steps.map((step) => [step.startedAt, step.endedAt]);
+    expect(times(stepped)).toEqual(times(steady));
+    expect(
+      times(stepped)
+        .flat()
+        .every((time) => time?.startsWith('2026-12-23T21:22:')),
+    ).toBe(true);
+  });
+
+  test('a failed step has times and the step it skips has none', async () => {
+    const h = harness({ steps: { 1: { exitCode: 1 } } });
+    const { steps } = await run(h, requestOf([runStep(1), runStep(2)]));
+    expect(steps[0]).toMatchObject({ endedAt: expect.any(String), outcome: 'failure' });
+    expect(steps[1]?.outcome).toBe('skipped');
+    expect(steps[1]).not.toHaveProperty('startedAt');
+    expect(steps[1]).not.toHaveProperty('endedAt');
+  });
+
+  test("Hugi's own tool environment step has times too", async () => {
+    const h = harness();
+    const result = await advanceUntilSettled(h.clock, runInVmAsIs(requestOf([runStep(1)]), h.deps));
+    const own = result.steps.find((step) => step.name === 'Tool environment');
+    expect(at(own?.endedAt)).toBeGreaterThanOrEqual(at(own?.startedAt));
+  });
+});
+
+describe('the image a run cloned', () => {
+  test('is named with the time its disk was written, read from the clone before it boots', async () => {
+    const h = harness();
+    const asked: { vm: string; events: string[] }[] = [];
+    const diskWrittenAt = async (vm: string) => {
+      asked.push({ events: [...h.tart.events], vm });
+      return IMAGE_BUILT;
+    };
+    const result = await advanceUntilSettled(
+      h.clock,
+      runInVm(requestOf([runStep(1)]), { ...h.deps, diskWrittenAt }),
+    );
+    expect(result.image).toEqual({ builtAt: IMAGE_BUILT.toISOString(), name: 'hugi-golden' });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.vm).toBe(vmName);
+    expect(asked[0]?.events).toContain(`clone hugi-golden ${vmName}`);
+    expect(asked[0]?.events.some((event) => event.startsWith('run '))).toBe(false);
+  });
+
+  test('keeps its name when the time cannot be read: a warning, and the verdict stands', async () => {
+    const h = harness();
+    const result = await advanceUntilSettled(
+      h.clock,
+      runInVm(requestOf([runStep(1)]), {
+        ...h.deps,
+        diskWrittenAt: () => Promise.reject(new Error('no such disk.img')),
+      }),
+    );
+    expect(result).toMatchObject({ reason: 'passed', verdict: 'pass' });
+    expect(result.image).toEqual({ name: 'hugi-golden' });
+    expect(h.warnings.filter((warning) => warning.includes('no such disk.img'))).toHaveLength(1);
+  });
+
+  test('is absent when the clone failed', async () => {
+    const h = harness({ cloneError: 'no such image', steps: {} });
+    const result = await run(h, requestOf([runStep(1)]));
+    expect(result.reason).toBe('infrastructure');
+    expect(result).not.toHaveProperty('image');
   });
 });

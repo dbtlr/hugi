@@ -18,6 +18,7 @@ import { mockProcess } from '@loomcli/testing';
 import { createApp } from '../app';
 import { describeStatus } from '../github/statuses';
 import type { HostSource } from '../source/host-source';
+import { VERSION } from '../version';
 import type { RunRequest, RunResult } from '../vm';
 import { laneStatusOf } from './describe';
 import { buildRunningRecord, buildRunRecord, recordRunStart, storeRun } from './keep-run';
@@ -174,6 +175,49 @@ test('a finished record carries the host snapshots of the run, and none when it 
   const times = { endedAt: new Date(), startedAt: new Date() };
   expect(buildRunRecord(request, { ...report, host }, times)).toMatchObject({ host });
   expect(buildRunRecord(request, report, times)).not.toHaveProperty('host');
+});
+
+test("hugi run's record of a pull request names it, the image, and the Hugi that ran it", async () => {
+  const image = { builtAt: '2026-12-07T22:42:00.000Z', name: 'hugi-golden' };
+  const mock = mockProcess({
+    argv: ['run', 'example/project', 'pull/7', 'ci.yml:build'],
+    env: { HOME: '/home/mock', XDG_CONFIG_HOME: join(state, 'config'), XDG_STATE_HOME: state },
+    stdin: '',
+  });
+  await createApp({
+    fetch: async () =>
+      Response.json({
+        base: { ref: 'main' },
+        head: { ref: 'feature', sha: 'c'.repeat(40) },
+        merge_commit_sha: SHA,
+        mergeable: true,
+        number: 7,
+        state: 'open',
+        title: 'Add a feature',
+        user: { login: 'octocat' },
+      }),
+    openPullRequestSource: async () => ({
+      ...source,
+      readFile: async (path) =>
+        path === '.github/workflows/ci.yml'
+          ? WORKFLOW.replace('on: push', 'on: pull_request')
+          : undefined,
+    }),
+    runInVm: async (request) => ({ ...(await failingVm(request)), image }),
+  }).run({ process: mock });
+  const [id] = await readdir(runsDir());
+  expect(await readRunRecord(join(runsDir(), id ?? ''))).toMatchObject({
+    commit: { head: 'c'.repeat(40), merge: SHA },
+    hugiVersion: VERSION,
+    image,
+    pullRequest: {
+      author: 'octocat',
+      baseRef: 'main',
+      headRef: 'feature',
+      number: 7,
+      title: 'Add a feature',
+    },
+  });
 });
 
 test('after writing its record a run applies retention but never deletes itself', async () => {

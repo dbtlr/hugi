@@ -19,12 +19,14 @@
  */
 import { messageOf } from '../errors';
 import { buildCheckoutScript } from './checkout';
+import { wallTimeFrom } from './clock';
+import type { WallTime } from './clock';
 import { withDeadline } from './deadline';
 import { LOCAL_SOURCE_SHARE_NAME } from './guest-paths';
 import { takeHostSnapshot } from './host-snapshot';
 import type { HostLoad, HostSnapshotSource } from './host-snapshot';
 import { openLogFile } from './logs';
-import type { RunReason, RunRequest, RunResult, StepResult } from './run-request';
+import type { RunImage, RunReason, RunRequest, RunResult, StepResult } from './run-request';
 import { runSteps } from './step-executor';
 import type { StepTuning } from './step-executor';
 import type { Clock, Tart, VmProcess } from './tart';
@@ -68,6 +70,10 @@ export const DEFAULT_TUNING: RunTuning = {
 export type RunDeps = {
   readonly tart: Tart;
   readonly clock: Clock;
+  /** The wall clock, read once as the run begins to date its steps. */
+  readonly now: () => Date;
+  /** When a local VM's disk was last written (`diskWrittenAt` bound to tart's store). */
+  readonly diskWrittenAt: (vm: string) => Promise<Date>;
   /** Aborts when Hugi is asked to stop (SIGINT/SIGTERM); the run cleans up and reports `interrupted`. */
   readonly interrupt: AbortSignal;
   /** A short unique suffix for the VM name. */
@@ -91,6 +97,8 @@ type RunState = {
   vmProcess?: VmProcess;
   cloneSeconds: number;
   bootSeconds: number;
+  /** The image, once it is cloned. */
+  image?: RunImage;
   /** Results of the steps that have finished, kept even when the run throws part-way. */
   readonly steps: StepResult[];
 };
@@ -215,6 +223,19 @@ function watchVm(process: VmProcess): AbortSignal {
   return lost.signal;
 }
 
+/**
+ * The image `vm` was just cloned from. A clone keeps its image's disk time until it boots, and only
+ * a build writes the image's disk, so the time tells one build from the next.
+ */
+async function clonedImage(deps: RunDeps, image: string, vm: string): Promise<RunImage> {
+  try {
+    return { builtAt: (await deps.diskWrittenAt(vm)).toISOString(), name: image };
+  } catch (error) {
+    deps.warn(`could not read when the image ${image} was built: ${messageOf(error)}`);
+    return { name: image };
+  }
+}
+
 /** Everything between clone and teardown. Records progress in `state`; returns how the run ended. */
 async function perform(
   deps: RunDeps,
@@ -222,6 +243,7 @@ async function perform(
   request: RunRequest,
   vm: string,
   state: RunState,
+  wallTime: WallTime,
 ): Promise<Ending> {
   const { tart, clock } = deps;
   if (deps.interrupt.aborted) {
@@ -232,6 +254,7 @@ async function perform(
   state.cloneStarted = true;
   await tart.clone(request.image, vm, { signal: deps.interrupt });
   state.vmCloned = true;
+  state.image = await clonedImage(deps, request.image, vm);
   await tart.setResources(vm, deps.resources ?? VM_RESOURCES, { signal: deps.interrupt });
   state.cloneSeconds = seconds(clock, cloneStart);
   if (deps.interrupt.aborted) {
@@ -268,6 +291,7 @@ async function perform(
       tuning,
       vm,
       vmLost,
+      wallTime,
       warn: deps.warn,
     },
     state.steps,
@@ -304,6 +328,7 @@ export async function runInVm(request: RunRequest, deps: RunDeps): Promise<RunRe
   const vmPrefix = deps.vmPrefix ?? VM_NAME_PREFIX;
   assertVmPrefix(vmPrefix);
   const tuning = { ...DEFAULT_TUNING, ...deps.tuning };
+  const wallTime = wallTimeFrom(deps.clock, deps.now);
   const began = deps.clock.now();
   const vm = `${vmPrefix}${deps.newId()}`;
   const state: RunState = {
@@ -316,7 +341,7 @@ export async function runInVm(request: RunRequest, deps: RunDeps): Promise<RunRe
   const hostStart = await takeHostSnapshot(deps.hostSnapshot, deps.warn);
   let ending: Ending;
   try {
-    ending = await perform(deps, tuning, request, vm, state);
+    ending = await perform(deps, tuning, request, vm, state, wallTime);
   } catch (error) {
     ending = deps.interrupt.aborted
       ? { detail: 'interrupted', reason: 'interrupted' }
@@ -337,6 +362,7 @@ export async function runInVm(request: RunRequest, deps: RunDeps): Promise<RunRe
     },
     verdict: verdictFor(ending.reason),
     ...(ending.detail === undefined ? {} : { detail: ending.detail }),
+    ...(state.image === undefined ? {} : { image: state.image }),
     ...leakOf(torndown),
     ...hostOf(hostStart, hostEnd),
   };
