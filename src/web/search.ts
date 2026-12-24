@@ -131,11 +131,11 @@ export function createSearch({ now, readLog }: SearchDeps): Search {
     try {
       return signal.aborted ? { kind: 'left' } : await find(records, text, signal);
     } finally {
-      const next = turns.shift();
-      if (next === undefined) {
+      const giveTurn = turns.shift();
+      if (giveTurn === undefined) {
         reading = false;
       } else {
-        next();
+        giveTurn();
       }
     }
   };

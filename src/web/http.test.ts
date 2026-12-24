@@ -4,16 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { writeRunRecord } from '../runs/record';
-import { sampleRecord, sampleRunningRecord } from '../runs/testing';
+import { sampleRecord } from '../runs/testing';
 import { answerRunPageRequest, CONTENT_SECURITY_POLICY } from './http';
 import type { RunPageContext } from './http';
 import { loadRunPage } from './run-data';
-import { pageRequest, TEST_ORIGIN, TEST_PORT, testPairing } from './testing';
+import { pageRequest, TEST_ORIGIN, TEST_PORT, testPairing, testReads } from './testing';
 import type { TestPairing } from './testing';
 
 const ID = '2026-11-19T100000Z-aaaaaaaaa-abc123';
 const PORT = TEST_PORT;
 const STARTED = Date.parse('2026-11-19T10:00:00.000Z');
+const now = () => new Date(STARTED + 60_000);
 
 let root: string;
 let runsDir: string;
@@ -36,6 +37,7 @@ function harness(overrides: Partial<RunPageContext> = {}): Harness {
   const loads: string[] = [];
   const errors: string[] = [];
   const context: RunPageContext = {
+    ...testReads(runsDir, now),
     loadRun: async (runId) => {
       loads.push(runId);
       return loadRunPage(runsDir, runId);
@@ -45,7 +47,7 @@ function harness(overrides: Partial<RunPageContext> = {}): Harness {
       info: () => undefined,
       warn: () => undefined,
     },
-    now: () => new Date(STARTED + 60_000),
+    now,
     origin: TEST_ORIGIN,
     pairing,
     port: PORT,
@@ -72,13 +74,12 @@ describe('routing', () => {
   });
 
   test.each([
-    ['the root', '/'],
-    ['the runs list', '/runs'],
+    ['a trailing slash on the list', '/runs/'],
+    ['the old name of nothing', '/index.html'],
     ['a trailing slash', `/runs/${ID}/`],
     ['a step log path', `/runs/${ID}/01-build.log`],
     ['a prefix of an id', '/runs/2026-11-19T100000Z'],
     ['an id that is not a run directory name', '/runs/not-a-run'],
-    ['a parent directory', '/runs/..'],
     ['an encoded slash', `/runs/${ID}%2F01-build.log`],
   ])('%s is 404 before anything on disk is read', async (_name, path) => {
     const { context, loads } = harness();
@@ -169,7 +170,7 @@ describe('headers', () => {
     const response = await answerRunPageRequest(request(path, { host, method }), context);
     expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(response.headers.get('content-security-policy')).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     );
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     expect(response.headers.get('referrer-policy')).toBe('no-referrer');
@@ -178,7 +179,7 @@ describe('headers', () => {
 
   test('the run page applies the documented content security policy', () => {
     expect(CONTENT_SECURITY_POLICY).toBe(
-      "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     );
   });
 });
@@ -200,28 +201,6 @@ describe('answers from the runs directory', () => {
     expect((await answerRunPageRequest(request(`/runs/${ID}`), context)).status).toBe(200);
   });
 
-  test('a running run started under 6 hours ago asks for a reload every 30 seconds', async () => {
-    await writeRunRecord(join(runsDir, ID), sampleRunningRecord());
-    const { context } = harness({ now: () => new Date(STARTED + 6 * 3_600_000 - 1000) });
-    const response = await answerRunPageRequest(request(`/runs/${ID}`), context);
-    expect(response.headers.get('refresh')).toBe('30');
-  });
-
-  test('a running run started 6 hours ago or more is not reloaded', async () => {
-    await writeRunRecord(join(runsDir, ID), sampleRunningRecord());
-    const { context } = harness({ now: () => new Date(STARTED + 6 * 3_600_000) });
-    const response = await answerRunPageRequest(request(`/runs/${ID}`), context);
-    expect(response.status).toBe(200);
-    expect(response.headers.has('refresh')).toBe(false);
-  });
-
-  test('a finished run is not reloaded', async () => {
-    const { context } = harness();
-    expect(
-      (await answerRunPageRequest(request(`/runs/${ID}`), context)).headers.has('refresh'),
-    ).toBe(false);
-  });
-
   test('an unexpected error is logged and answered 500 with no detail', async () => {
     const { context, errors } = harness({
       loadRun: async () => {
@@ -237,5 +216,72 @@ describe('answers from the runs directory', () => {
     expect(errors).toEqual([
       `The run page could not answer GET /runs/${ID}: disk on fire at /secret/path`,
     ]);
+  });
+});
+
+describe('the dashboard', () => {
+  test('home and the run list answer, and the pairing address goes on to home', async () => {
+    const { context } = harness();
+    const home = await answerRunPageRequest(request('/'), context);
+    expect(home.status).toBe(200);
+    expect(await home.text()).toContain('Nothing is running');
+    const list = await answerRunPageRequest(request('/runs'), context);
+    expect(list.status).toBe(200);
+    expect(await list.text()).toContain(`/runs/${ID}`);
+    const pair = await answerRunPageRequest(request('/pair'), context);
+    expect(pair.status).toBe(303);
+    expect(pair.headers.get('location')).toBe('/');
+  });
+
+  test('a search finds a run by its log', async () => {
+    const { context } = harness();
+    const found = await answerRunPageRequest(request('/runs?q=BOOM'), context);
+    expect(await found.text()).toContain(`/runs/${ID}?q=BOOM`);
+    const none = await answerRunPageRequest(request('/runs?q=nowhere'), context);
+    expect(await none.text()).toContain('No runs mention “nowhere”');
+  });
+
+  test('a search with no turn left is 503 and says when to try again', async () => {
+    const { context } = harness({ search: async () => ({ kind: 'busy' }) });
+    const response = await answerRunPageRequest(request('/runs?q=x'), context);
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('5');
+  });
+
+  test.each(['/', '/runs', '/pair', `/runs/${ID}`])(
+    'a POST on %s, as a tab that still shows the pairing page sends, goes to the same address',
+    async (path) => {
+      const { context } = harness();
+      const response = await answerRunPageRequest(request(path, { method: 'POST' }), context);
+      expect(response.status).toBe(303);
+      expect(response.headers.get('location')).toBe(path);
+    },
+  );
+
+  test.each([
+    ['/hugi.js', 'text/javascript; charset=utf-8'],
+    ['/hugi.css', 'text/css; charset=utf-8'],
+  ])('%s is a file the browser may keep', async (path, type) => {
+    const { context } = harness();
+    const response = await answerRunPageRequest(request(`${path}?v=1`), context);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe(type);
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(response.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+    const post = await answerRunPageRequest(request(path, { method: 'POST' }), context);
+    expect(post.status).toBe(405);
+  });
+
+  test('every file a page names is one that Hugi answers', async () => {
+    const { context } = harness();
+    const home = await (await answerRunPageRequest(request('/'), context)).text();
+    const files = [...home.matchAll(/(?:src|href)="(?<path>\/hugi\.[^"]+)"/gu)].map(
+      (match) => match.groups?.path ?? '',
+    );
+    expect(files).toHaveLength(2);
+    const answers = await Promise.all(
+      files.map((path) => answerRunPageRequest(request(path), context)),
+    );
+    expect(answers.map(({ status }) => status)).toEqual([200, 200]);
   });
 });

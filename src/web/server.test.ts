@@ -8,7 +8,7 @@ import { rejectionOf } from '../runs/testing';
 import type { RunPageListener } from '../service/start';
 import type { RunPageData } from './run-data';
 import { openRunPageServer } from './server';
-import { testPairing } from './testing';
+import { testPairing, testReads } from './testing';
 import type { TestPairing } from './testing';
 
 const ID = '2026-11-19T100000Z-aaaaaaaaa-abc123';
@@ -33,6 +33,7 @@ async function start(
   errors: string[] = [],
 ) {
   const listener = await openRunPageServer({
+    ...testReads(join(dir, 'runs')),
     loadRun,
     log: {
       error: (message) => void errors.push(message),

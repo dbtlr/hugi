@@ -30,8 +30,16 @@ export type StartDeps<Setup> = {
   /** Delete the `hugi-svc-*` VMs, those `tart list` omits included; a failed `tart list` throws. */
   readonly sweep: (setup: Setup) => Promise<SweepResult>;
   readonly writeState: (state: ServiceState) => Promise<void>;
-  /** Open the run page on `127.0.0.1:<web.port>`; throws when the port cannot be opened. */
-  readonly openRunPage: (web: WebConfig) => Promise<RunPageListener>;
+  /** Open the dashboard on `127.0.0.1:<web.port>`; throws when the port cannot be opened. */
+  readonly openRunPage: (
+    web: WebConfig,
+    service: {
+      readonly config: HugiConfig;
+      readonly setup: Setup;
+      /** The service state as it is when asked. */
+      readonly state: () => ServiceState;
+    },
+  ) => Promise<RunPageListener>;
   /**
    * Run the coordinator until it is stopped, reporting its events. `detailsOrigin` is the origin
    * a lane status's Details link points at, absent when there is no run page.
@@ -131,14 +139,15 @@ async function sweepLeftovers<Setup>(deps: StartDeps<Setup>, setup: Setup): Prom
  */
 async function openRunPage<Setup>(
   deps: StartDeps<Setup>,
-  web: WebConfig | undefined,
+  service: Parameters<StartDeps<Setup>['openRunPage']>[1],
 ): Promise<RunPageListener | undefined> {
+  const { web } = service.config;
   if (web === undefined || deps.signal.aborted) {
     return undefined;
   }
   let listener: RunPageListener;
   try {
-    listener = await deps.openRunPage(web);
+    listener = await deps.openRunPage(web, service);
   } catch (error) {
     deps.log.error(
       `Could not open the run page on 127.0.0.1:${web.port}: ${messageOf(error)} The service runs on without it, and its statuses carry no Details link; fix the cause and restart the service.`,
@@ -187,7 +196,7 @@ export async function startService<Setup>(deps: StartDeps<Setup>): Promise<void>
     await write(state);
     deps.log.info(`hugi serve started (pid ${deps.pid}).`);
     await sweepLeftovers(deps, setup);
-    const runPage = await openRunPage(deps, config.web);
+    const runPage = await openRunPage(deps, { config, setup, state: () => state });
     try {
       await deps.coordinate(
         config,

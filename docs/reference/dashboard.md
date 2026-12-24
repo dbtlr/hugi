@@ -57,9 +57,11 @@ pages at most once every 10 seconds, and only while someone looks.
 
 ## Run list
 
-The list shows runs from newest to oldest, 100 to a page. Adjacent runs of one
-pull request form a group. A run without a [recorded pull request](records.md#pull-request)
-is grouped by commit. A run with an unusable record is not listed, but its
+The list shows runs from newest to oldest, 100 to a page. The runs of one pull
+request on a page form a group, which stands where its newest run does. A run
+without a [recorded pull request](records.md#pull-request) is grouped by commit.
+The first page, without a filter or a search, starts with the lanes that wait in
+the [queue](coordinator.md#queue-order). A run with an unusable record is not listed, but its
 address still explains why.
 
 | Query | Meaning |

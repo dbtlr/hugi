@@ -637,10 +637,19 @@ describe('the run page', () => {
     const probe = Bun.serve({ fetch: () => new Response(), hostname: '127.0.0.1', port: 0 });
     const port = probe.port ?? 0;
     await probe.stop(true);
-    const listener = await serveDeps(ports).openRunPage({
-      port,
-      url: 'https://hugi.example.ts.net',
-    });
+    const deps = serveDeps(ports);
+    const listener = await deps.openRunPage(
+      { port, url: 'https://hugi.example.ts.net' },
+      {
+        config,
+        setup: { env: {}, spawn: ports.host.spawn },
+        state: () => ({
+          pid: 1,
+          start: { kind: 'running' },
+          startedAt: '2026-11-19T10:00:00.000Z',
+        }),
+      },
+    );
     try {
       const address = `http://127.0.0.1:${port}/runs/${id}`;
       expect((await fetch(address)).status).toBe(403);

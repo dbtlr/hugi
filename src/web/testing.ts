@@ -1,7 +1,16 @@
 /** Test support for the web pages: a pairing with one paired browser, and requests to the pages. */
 import { createGuessLimit } from '../pairing/guess-limit';
 import { createPairingStore } from '../pairing/store';
-import type { PairingGate } from './http';
+import type { RunRecord } from '../runs/record';
+import { createRunIndex } from '../runs/run-index';
+import { usualPaces } from '../runs/usual-pace';
+import type { ServiceState } from '../service/state';
+import type { PairingGate, RunPageContext } from './http';
+import { loadRunPage, readLogText } from './run-data';
+import { createSearch } from './search';
+import { laneOf } from './view';
+import type { HostNow, View } from './view';
+import { laneNamer } from './words';
 
 export const TEST_PORT = 8470;
 export const TEST_ORIGIN = 'https://hugi.example.ts.net';
@@ -43,4 +52,44 @@ export function pageRequest(
     headers: { host: init.host ?? `127.0.0.1:${TEST_PORT}`, ...init.headers },
     method: init.method ?? 'GET',
   });
+}
+
+/** A view of these runs, on a quiet Mac whose service does nothing unless `state` says otherwise. */
+export function testView({
+  host = { load: 6.3, reading: 'quiet' },
+  now,
+  runs,
+  state = {},
+}: {
+  readonly runs: readonly RunRecord[];
+  readonly now: Date;
+  readonly state?: Partial<ServiceState>;
+  readonly host?: HostNow;
+}): View {
+  return {
+    host,
+    laneName: laneNamer(runs.map(laneOf)),
+    loadLimit: 20,
+    now,
+    paces: usualPaces(runs),
+    pollIntervalSeconds: 60,
+    runs,
+    state: { pid: 1, start: { kind: 'running' }, startedAt: now.toISOString(), ...state },
+  };
+}
+
+/** What the pages read, from the runs in `runsDir`. */
+export function testReads(
+  runsDir: string,
+  now: () => Date = () => new Date(),
+): Pick<RunPageContext, 'loadRun' | 'readView' | 'search'> {
+  const index = createRunIndex(runsDir);
+  return {
+    loadRun: (runId) => loadRunPage(runsDir, runId),
+    readView: async () => testView({ now: now(), runs: await index.read() }),
+    search: createSearch({
+      now: () => performance.now(),
+      readLog: (runId, log) => readLogText(runsDir, runId, log),
+    }),
+  };
 }
