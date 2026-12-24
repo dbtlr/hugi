@@ -21,8 +21,8 @@ workflow, or tool resolution error before this stage leaves no record.
 | Stage | Information |
 | --- | --- |
 | Running | ID, repository, lane, status name, full matrix row, event, head SHA, tested merge and [pull request](#pull-request) for pull requests, start time, [tool source](tools.md), and `hugiVersion`, the version of Hugi that ran the lane. |
-| Finished | End time, verdict, reason, [image](#image), step numbers, names, outcomes, [times](#step-times), and log file names. A run without a verdict records the cause. |
-| Optional | `leakedVm` names a VM that cleanup left behind. `host` describes load. `hostWait` describes a [wait for a quiet host](#host-wait). Older records can omit these fields, `tools`, `hugiVersion`, `pullRequest`, `image`, and step times. |
+| Finished | End time, verdict, reason, step numbers, names, outcomes, [times](#step-times), and log file names. A run without a verdict records the cause. |
+| Optional | `image` names the [image](#image) that the run cloned. `leakedVm` names a VM that cleanup left behind. `host` describes load. `hostWait` describes a [wait for a quiet host](#host-wait). Older records can omit these fields, `tools`, `hugiVersion`, `pullRequest`, and step times. |
 
 Times use ISO 8601 UTC in the form from `Date.prototype.toISOString`.
 Step logs use `NN-<slug>.log`. A reader refuses invalid times or names,
@@ -63,11 +63,13 @@ from there on a clock that never steps back. A change to the Mac's clock during
 a run cannot make a step end before it starts. `endedAt` is when the step's own
 work ended. It leaves out the time Hugi then takes to copy the log.
 
-The time before the first step covers the clone, the boot, and the source fetch.
+Between the run's `startedAt` and its first step, Hugi reads the lane, resolves
+its tools, and samples the host. It then clones and boots the VM and fetches
+the source.
 
 ## Pull request
 
-A pull request run has `pullRequest`. A run of the default branch does not.
+A pull request run has `pullRequest`. A push run does not.
 
 | Field | Meaning |
 | --- | --- |
