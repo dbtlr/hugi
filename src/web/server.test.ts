@@ -1,18 +1,30 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { rejectionOf } from '../runs/testing';
 import type { RunPageListener } from '../service/start';
 import type { RunPageData } from './run-data';
 import { openRunPageServer } from './server';
+import { testPairing } from './testing';
+import type { TestPairing } from './testing';
 
 const ID = '2026-11-19T100000Z-aaaaaaaaa-abc123';
 const open: RunPageListener[] = [];
 
-afterEach(() => {
+let dir: string;
+let pairing: TestPairing;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'hugi-web-server-'));
+  pairing = await testPairing(dir);
+});
+afterEach(async () => {
   for (const listener of open.splice(0)) {
     listener.close();
   }
+  await rm(dir, { force: true, recursive: true });
 });
 
 async function start(
@@ -22,9 +34,14 @@ async function start(
 ) {
   const listener = await openRunPageServer({
     loadRun,
-    log: { error: (message) => void errors.push(message) },
+    log: {
+      error: (message) => void errors.push(message),
+      info: () => undefined,
+      warn: () => undefined,
+    },
     now: () => new Date(),
     origin: 'https://hugi.example.ts.net',
+    pairing,
     port,
   });
   open.push(listener);
@@ -34,7 +51,9 @@ async function start(
 test('the page listens on 127.0.0.1 and answers a run path', async () => {
   const listener = await start(async () => ({ kind: 'not-found' }));
   expect(listener.hostname).toBe('127.0.0.1');
-  const response = await fetch(`http://127.0.0.1:${listener.port}/runs/${ID}`);
+  const response = await fetch(`http://127.0.0.1:${listener.port}/runs/${ID}`, {
+    headers: { cookie: pairing.cookie },
+  });
   expect(response.status).toBe(404);
   expect(response.headers.get('cache-control')).toBe('no-store');
 });
@@ -54,7 +73,9 @@ test('closing drops an open connection instead of waiting for it', async () => {
   });
   const pending = (async () => {
     try {
-      await fetch(`http://127.0.0.1:${listener.port}/runs/${ID}`);
+      await fetch(`http://127.0.0.1:${listener.port}/runs/${ID}`, {
+        headers: { cookie: pairing.cookie },
+      });
       return 'answered';
     } catch {
       return 'dropped';
@@ -84,7 +105,7 @@ test.each([
   [
     'a CONNECT to the page itself',
     'CONNECT PAGE HTTP/1.1\r\nHost: PAGE\r\nConnection: close\r\n\r\n',
-    404,
+    405,
   ],
 ])('%s is answered without a logged error', async (_name, text, status) => {
   const errors: string[] = [];
@@ -95,4 +116,29 @@ test.each([
   );
   expect(line).toStartWith(`HTTP/1.1 ${status} `);
   expect(errors).toEqual([]);
+});
+
+test('a form pairs a browser over the listener’s own address', async () => {
+  const listener = await start(async () => ({ kind: 'not-found' }));
+  const address = `http://127.0.0.1:${listener.port}`;
+  const { code } = await pairing.store.createCode();
+  const response = await fetch(`${address}/pair`, {
+    body: new URLSearchParams({ code }),
+    headers: { origin: address },
+    method: 'POST',
+    redirect: 'manual',
+  });
+  expect(response.status).toBe(303);
+  expect(response.headers.get('location')).toBe(`${address}/pair`);
+});
+
+test('a form larger than 4 KiB is refused before it is read', async () => {
+  const listener = await start(async () => ({ kind: 'not-found' }));
+  const address = `http://127.0.0.1:${listener.port}`;
+  const response = await fetch(`${address}/pair`, {
+    body: `code=${'A'.repeat(5000)}`,
+    headers: { origin: address },
+    method: 'POST',
+  });
+  expect(response.status).toBe(413);
 });

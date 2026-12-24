@@ -9,6 +9,9 @@ import type { RunPageContext } from './http';
 /** The page answers on this address only; something outside Hugi makes it reachable at `web.url`. */
 export const RUN_PAGE_HOSTNAME = '127.0.0.1';
 
+/** The largest request body: a pairing form holds one short code. */
+const MOST_BODY_BYTES = 4096;
+
 /** An open listener: where it listens, and how to close it. */
 export type RunPageServer = {
   readonly hostname: string;
@@ -26,6 +29,7 @@ export async function openRunPageServer(context: RunPageContext): Promise<RunPag
     development: false,
     fetch: (request) => answerRunPageRequest(request, { ...context, port }),
     hostname: RUN_PAGE_HOSTNAME,
+    maxRequestBodySize: MOST_BODY_BYTES,
     port: context.port,
     // Never share the port: a second listener on it must fail, not split its requests.
     reusePort: false,

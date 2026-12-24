@@ -12,6 +12,7 @@ import type { CompareCommandOverrides } from './commands/compare';
 import { configCommand } from './commands/config';
 import type { ConfigCommandOverrides } from './commands/config';
 import { logsCommand } from './commands/logs';
+import { pairCommand } from './commands/pair';
 import { runCommand } from './commands/run';
 import type { RunCommandOverrides } from './commands/run';
 import { serveCommand, statusProbeDeps } from './commands/serve';
@@ -80,6 +81,7 @@ export function createApp(
     .command(runCommand(run))
     .command(serveCommand())
     .command(logsCommand())
+    .command(pairCommand())
     .command(configCommand(config))
     .command(compareCommand(compare))
     .action(async ({ options, out }) => {

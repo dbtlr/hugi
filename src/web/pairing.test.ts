@@ -91,9 +91,7 @@ describe('an unpaired browser', () => {
     );
     expect(answers[0]?.[0]).toBe(403);
     expect(answers[0]?.[2]).toContain('Pair this browser');
-    for (const answer of answers) {
-      expect(answer).toEqual(answers[0]);
-    }
+    expect(new Set(answers.map((answer) => JSON.stringify(answer))).size).toBe(1);
     expect(loads).toEqual([]);
   });
 
@@ -302,13 +300,16 @@ describe('a paired browser', () => {
   });
 });
 
-test('a wrong host is 421, paired or not', async () => {
-  for (const headers of [{}, { cookie: pairing.cookie }]) {
-    // oxlint-disable-next-line no-await-in-loop -- two cases
+test.each(['paired', 'not paired'])(
+  'a wrong host is 421 for a browser that is %s',
+  async (state) => {
     const response = await answerRunPageRequest(
-      pageRequest(`/runs/${ID}`, { headers, host: 'evil.example' }),
+      pageRequest(`/runs/${ID}`, {
+        host: 'evil.example',
+        ...(state === 'paired' ? { headers: { cookie: pairing.cookie } } : {}),
+      }),
       context,
     );
     expect(response.status).toBe(421);
-  }
-});
+  },
+);

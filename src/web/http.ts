@@ -122,7 +122,7 @@ async function pairedHeaders(
   { pairing }: RunPageContext,
 ): Promise<Record<string, string> | undefined> {
   for (const cookie of sessionCookies(request)) {
-    // oxlint-disable-next-line no-await-in-loop -- there are two at most, and the first decides
+    // oxlint-disable-next-line no-await-in-loop -- a browser sends one or two, and the first that is paired decides
     const browser = await pairing.store.browserOf(cookie.token);
     if (browser !== undefined) {
       return browser.renewed ? setCookie(cookie) : {};

@@ -58,6 +58,7 @@ return remains. All record and log values are HTML-escaped.
 ## HTTP responses
 
 The server can reject malformed HTTP with a plain 400 before Hugi handles it.
+It rejects a request body over 4 KiB with a plain 413.
 Hugi checks the host, the pairing, the path, and the method, in that order,
 before looking up a run.
 

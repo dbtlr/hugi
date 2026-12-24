@@ -18,6 +18,8 @@ import { createGitHubReader, GitHubReadError } from '../github/client';
 import type { GitHubReader, GitHubReaderOptions } from '../github/client';
 import type { Fetch, PullRequestFacts } from '../github/pull-request';
 import { createStatusReporter, withDetailsLinks } from '../github/statuses';
+import { createGuessLimit } from '../pairing/guess-limit';
+import { createPairingStore } from '../pairing/store';
 import { pollRepositories } from '../queue/poll';
 import { requireHostTools, SERVICE_HOST_TOOLS, spawnWithTools } from '../service/host-tools';
 import { acquireServeLock, serveLockHolder } from '../service/lock';
@@ -38,6 +40,7 @@ import {
   resolveCacheDir,
   resolveConfigPath,
   resolveRunsDir,
+  resolvePairingDir,
   resolveServeLockPath,
   resolveServiceStateDir,
 } from '../source/locations';
@@ -63,7 +66,7 @@ Hugi needs a valid configuration, a readable GitHub App key, and both Tart and G
 
 At startup, Hugi deletes leftover hugi-svc-* VMs, including partial deletions missing from the Tart list. It runs one lane at a time. While the host is busy, it starts no lane, for at most quiet_host.max_wait seconds. Use hugi service status to check progress.
 
-With web settings, Hugi serves read-only run pages on 127.0.0.1 at web.port. Statuses with run IDs can link to those pages.
+With web settings, Hugi serves read-only run pages on 127.0.0.1 at web.port. Statuses with run IDs can link to those pages. Only a browser paired with hugi pair can see them.
 
 See docs/reference/coordinator.md for startup, polling, and retries.`;
 
@@ -78,6 +81,8 @@ export type ServePaths = {
   /** The single-instance lock. */
   readonly lockPath: string;
   readonly runsDir: string;
+  /** The paired browsers and unused codes. */
+  readonly pairingDir: string;
   /** The cache of bare clones. */
   readonly cacheDir: string;
 };
@@ -92,6 +97,7 @@ export function servePaths(
     cacheDir: resolveCacheDir(undefined, env, home),
     configPath: resolveConfigPath(configFlag, env, home),
     lockPath: resolveServeLockPath(home),
+    pairingDir: resolvePairingDir(home),
     runsDir: resolveRunsDir(env, home),
     stateDir: resolveServiceStateDir(env, home),
   };
@@ -344,6 +350,10 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
         log,
         now: ports.now,
         origin: web.url,
+        pairing: {
+          limit: createGuessLimit(() => ports.clock.now()),
+          store: createPairingStore(paths.pairingDir, { now: ports.now, warn: log.warn }),
+        },
         port: web.port,
       }),
     pid,
