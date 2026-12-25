@@ -38,7 +38,8 @@ export async function compareRepository(deps: ComparisonDeps): Promise<Compariso
   for (const commit of collected.commits) {
     // oxlint-disable-next-line no-await-in-loop -- one request at a time keeps the reserve exact
     const statuses = await reader.statusList(repository, commit);
-    entries.push(...laneEntries(commit, deps.botLogin, statuses));
+    const onDefaultBranch = collected.branchCommits.has(commit);
+    entries.push(...laneEntries({ botLogin: deps.botLogin, commit, onDefaultBranch }, statuses));
   }
   const readEvidence = createEvidenceReader({
     defaultBranch: collected.defaultBranch,

@@ -13,6 +13,8 @@ export type CollectedCommits = {
   readonly defaultBranch: string;
   /** Each commit once: the default branch's, newest first, then the pull-request heads. */
   readonly commits: readonly string[];
+  /** The default branch's commits since the window's start. */
+  readonly branchCommits: ReadonlySet<string>;
   /** The hosted `pull_request` runs created in the window, of every workflow, each once. */
   readonly pullRequestRuns: readonly WorkflowRun[];
 };
@@ -74,9 +76,7 @@ export async function collectCommits(
     wholeSeconds(window.until),
   );
   const runs = [...new Map(listed.map((run) => [run.id, run])).values()];
-  const commits = new Set([
-    ...branchCommits.map((commit) => commit.sha),
-    ...runs.map((run) => run.headSha),
-  ]);
-  return { commits: [...commits], defaultBranch, pullRequestRuns: runs };
+  const onBranch = new Set(branchCommits.map((commit) => commit.sha));
+  const commits = new Set([...onBranch, ...runs.map((run) => run.headSha)]);
+  return { branchCommits: onBranch, commits: [...commits], defaultBranch, pullRequestRuns: runs };
 }
