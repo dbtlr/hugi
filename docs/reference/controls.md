@@ -73,8 +73,9 @@ Hugi remembers the request in memory, with the browser that asked. Until that po
 second request posts nothing. The lane's next run records the browser. A restart
 forgets the request, but `pending` is on GitHub, so the lane still runs.
 
-Posts for one lane go one at a time. No poll and no run waits for a request that is on
-its way to GitHub.
+Posts for one lane go one at a time, so that no status replaces a later one. No poll and
+no VM waits for a request that is on its way to GitHub. Only the final status of the
+lane's own run does.
 
 If GitHub cannot be read or does not take the status, the page says that the lane did
 not start, and why. During a [rate-limit wait](coordinator.md#rate-limit-waits), it
