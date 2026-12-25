@@ -135,10 +135,8 @@ async function listVms(): Promise<ListedVm[]> {
   }));
 }
 
-async function hugiVmsRunning(): Promise<string[]> {
-  return (await listVms())
-    .filter((vm) => vm.running && vm.name.startsWith('hugi-'))
-    .map((vm) => vm.name);
+async function vmsRunning(): Promise<string[]> {
+  return (await listVms()).filter((vm) => vm.running).map((vm) => vm.name);
 }
 
 /** Fails, naming them, when a VM of the prefix is left over from an earlier run. */
@@ -153,16 +151,16 @@ async function assertNoLeftoverVms(prefix: string): Promise<void> {
 
 /**
  * macOS allows two macOS guests at once. Each test runs one VM and has none
- * running between tests, so wait while any other Hugi VM (an image build,
- * another run) holds a slot. Then require that no VM of the prefix the test will name its own
+ * running between tests, so wait while any other VM runs, whoever's it is: with
+ * both slots taken, the service's lanes cannot boot. Then require that no VM of the prefix the test will name its own
  * under is left over, so the test's own "leaves no VM" checks mean something.
  */
 async function waitForFreeSlot(vmPrefix = VM_NAME_PREFIX): Promise<void> {
   const until = Date.now() + SLOT_WAIT_MS;
   // oxlint-disable-next-line no-await-in-loop -- sequential by design
-  while ((await hugiVmsRunning()).length > 0) {
+  while ((await vmsRunning()).length > 0) {
     if (Date.now() > until) {
-      throw new Error('gave up waiting for another hugi VM to stop');
+      throw new Error('gave up waiting for another VM to stop');
     }
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
     await new Promise((resolve) => setTimeout(resolve, SLOT_POLL_MS));
