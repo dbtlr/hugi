@@ -23,8 +23,21 @@ and the bare `hugi` declaration status do not count. If both kinds exist, the
 lane statuses still count.
 
 A `success` means pass. A `failure` means fail. A `pending` or `error` means no
-verdict. Hugi never posts `error`. A merge ID in the description marks a pull
-request. Otherwise the entry represents a default branch push.
+verdict. Hugi posts `error` for a [canceled run](statuses.md#canceled-runs). A merge ID
+in the description marks a pull request. Otherwise the entry represents a default
+branch push.
+
+A `pending` status with neither a run ID nor a merge ID is of a lane that has not
+started. It names no tested commit. Its entry represents a push if the commit is on the
+default branch, and a pull request if not.
+
+### Lanes that ran again
+
+A lane can have several final statuses on one commit, because someone
+[ran it again](controls.md#run-again). The entry keeps the latest, and lists the earlier
+`success`, `failure`, and `error` statuses with their run IDs as `earlier`, newest first.
+The class comes from the latest alone. The counts have a column, `ran again`, for the
+entries with an earlier status.
 
 ## Pairing with hosted jobs
 
@@ -106,7 +119,11 @@ no_hosted_run
 hosted_name_ambiguous
 hosted_name_missing
 hosted_other
+ran_again
 ```
+
+`ran_again` holds the agreements that an earlier verdict of the lane contradicts, such as
+a failure before the pass. In the other groups, an entry with earlier statuses shows them.
 
 Within a group, the newest Hugi status comes first, then the status name
 and commit. Each entry shows the commit, event, source revision, Hugi state,

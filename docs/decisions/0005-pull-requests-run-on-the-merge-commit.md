@@ -4,9 +4,11 @@ title: ADR-0005 - A pull request runs on GitHub's merge commit
 description: A pull-request run checks out the merge commit GitHub keeps at refs/pull/<n>/merge, after checking it merges the head Hugi was asked to run, and sees the ref values GitHub's runner gives a pull_request job. Its status is posted on the head commit.
 status: accepted
 created: 2026-11-19
-modified: 2026-11-30
+modified: 2026-12-25
 ---
 # ADR-0005 - A pull request runs on GitHub's merge commit
+
+[ADR-0010](0010-a-person-acts-on-a-lane-through-its-status.md) amends two of the consequences: a person can run a lane again on the same head commit.
 
 ## Context
 

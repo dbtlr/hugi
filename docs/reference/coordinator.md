@@ -71,12 +71,16 @@ refusal adds one. Fast failures can consume many requests.
 | Selection changed at run time, including a missing declaration or changed trigger. | Drop the lane without a status. Log the mismatch once and apply the no-verdict delay. |
 | The pending post fails. | Log the failure and continue the run. |
 | The run has no verdict, or the initial pull request read fails. | Leave any pending status in place. Wait five minutes. Double the delay after each repeat, up to one hour. |
+| Someone [cancels the run](controls.md#cancel). | Post `error`, which settles the lane. If the post fails, treat it as a verdict's, below. |
+| Someone asks to [run a lane again](controls.md#run-again). | End the lane's delay and drop its unposted status. The next poll queues it. |
 | The VM runner throws unexpectedly. | Finish the record with no verdict. Log the lane and commit as an error. Apply the same delay. |
 | The final status post fails. | Keep the verdict. Retry the post at every poll without running the lane again. After a rate limit, the next poll comes after the wait. |
 
 Other candidates can run during a delay. Hugi logs repeated waits and
 unexpected errors. Each service Git call has a
 [deadline](source.md#access-and-locking).
+
+The rules for an unposted verdict also cover the `error` of a canceled run.
 
 Waits and unposted verdicts live in memory. A restart clears them.
 A poll also clears a wait when either condition holds.

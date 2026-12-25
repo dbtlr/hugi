@@ -1,7 +1,7 @@
 # Run page
 
 With [web settings](configuration.md#web-origin), the coordinator can link
-a GitHub status to its run. The page is read-only. It is part of the
+a GitHub status to its run. It is part of the
 [dashboard](dashboard.md), and shows the run list beside the run on a wide screen.
 It can show every run in the runs directory, including manual runs.
 
@@ -36,10 +36,18 @@ pull request, start time, and duration. It compares a pass with the lane's
 | Pass | `Passed` and the duration. |
 | Fail, with a step that explains it | The step's name and `failed` or `timed out`. |
 | Fail, without one | `detail` or, if absent, `reason`. |
+| Canceled | `Canceled`, and the step that ran then. |
 | No verdict | `No verdict:` and the cause. |
 
 Below the heading, a failure that a step explains shows its full cause. In the last
 two rows, the heading is the full cause.
+
+A canceled run's page says which browser canceled it, and when. It says that the lane
+stays canceled until it runs again or gets a new commit and, if Hugi knows, whether
+merging [requires the lane](controls.md#lanes-that-merging-requires). If the run ended
+before Hugi could cancel it, the page says that the result stands.
+
+The page of a finished run has [**Run again**](controls.md#run-again).
 
 **What it printed** shows the last 40 lines of the [step that explains the run](records.md#which-step-explains-a-run).
 A control opens the rest. If that step has no log, the page says so.
@@ -73,7 +81,7 @@ lane. Below it are the pull request, the head commit, and the tested merge, as o
 page of a finished run. The page then shows the elapsed time, the
 [pace](dashboard.md#pace-of-a-run-in-progress), the expected finish, and the Mac's load
 at the start beside the load that is usual for the lane. It leaves out each fact that it
-does not have. **How it ran** and the link to GitHub appear once the run ends. The page
+does not have. It has [**Cancel run**](controls.md#cancel). **How it ran** and the link to GitHub appear once the run ends. The page
 then loads again as the page of a finished run.
 
 **Splits** lists the steps in the order they run. Steps that Hugi
@@ -163,6 +171,7 @@ and 403 answers are the pairing page.
 | 429 | Pairing is [stopped after wrong codes](pairing.md#codes). `Retry-After` gives the seconds that remain. The tenth wrong code gets this answer too. |
 | 403 | GET or HEAD. |
 | 403 | POST from another origin. Hugi neither checks nor counts the code. |
+| 403 | POST without a code. Hugi does not count it. |
 | 403 | POST with a wrong code. |
 | 303 | POST with a right code. The browser is paired and goes to the same address. |
 
@@ -176,9 +185,16 @@ A paired request gets the first answer that applies.
 | --- | --- |
 | 200 | GET or HEAD on `/hugi.js`, or on `/hugi.css`, the pages' styles. |
 | 303 | GET or HEAD on `/pair`. The browser goes to `/`. |
+| 303 | GET or HEAD on `/runs/<run id>/cancel` or `/runs/<run id>/again`. The browser goes to the run's page. |
 | 303 | POST on `/`, `/pair`, `/runs`, or `/runs/<run id>`. The browser goes to the same address. A second tab that still shows the pairing page sends one. The code stays unused. |
 | 404 | A path that this table does not name. A trailing slash or partial ID is invalid. Only the [run list's queries](dashboard.md#run-list) have an effect. |
-| 405 | Another method. The response includes `Allow: GET, HEAD`. |
+| 403 | POST on a control's address from [another origin](controls.md#who-can-use-them). |
+| 404 | POST on a control's address for a run that does not exist. |
+| 303 | POST on a control's address that Hugi accepts, or that asks again for what was asked. The browser goes to the run's page. |
+| 409 | POST on a control's address that the run's state rules out. The answer is the run's page, which says why. |
+| 502 | POST on `/runs/<run id>/again` when GitHub cannot be read or does not take the status. The answer is the run's page, which says why. |
+| 503 | The same during a [rate-limit wait](coordinator.md#rate-limit-waits). The response includes `Retry-After`. |
+| 405 | Another method. The response includes `Allow: GET, HEAD`, and `POST` on a control's address. |
 | 200 | `/runs/<run id>/output` for the active run: the [live output](#live-output) and its step, as a part of a page. Before the first step and after the last, it says that no step runs. |
 | 404 | `/runs/<run id>/output` for any other run. |
 | 503 | A [search](dashboard.md#search) on `/runs` or `/runs/<run id>` while four others wait. The response includes `Retry-After: 5`. |
@@ -194,18 +210,20 @@ and sets only `Cache-Control` from this list.
 Content-Type: text/html; charset=utf-8
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 X-Content-Type-Options: nosniff
-Referrer-Policy: no-referrer
+Referrer-Policy: same-origin
 Cache-Control: no-store
 ```
+
+`same-origin` tells no other site which run you came from. With `no-referrer`, a browser
+would send a form without its origin, and Hugi would refuse it.
 
 No page runs an inline script, so text from a log or a record cannot run as one.
 
 The pairing page carries its styles and fonts. It loads only `/hugi.js` and asks for
-no updates, so two headers differ.
+no updates, so one header differs.
 
 ```text
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
-Referrer-Policy: same-origin
 ```
 
 `/hugi.js` and `/hugi.css` have the content types `text/javascript` and `text/css`,

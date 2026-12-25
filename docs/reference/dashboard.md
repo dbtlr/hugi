@@ -1,8 +1,9 @@
 # Dashboard
 
 With [web settings](configuration.md#web-origin), the coordinator serves pages
-that show what the Mac is doing and every run it keeps. The pages are read-only.
-Only a [paired browser](pairing.md) can see them.
+that show what the Mac is doing and every run it keeps. Two [controls](controls.md)
+cancel the active run and run a lane again. Only a [paired browser](pairing.md) can see
+or use them.
 
 | Address | Page |
 | --- | --- |
@@ -77,6 +78,9 @@ Without a usual pace, home shows no finish time and leaves the runner at the sta
 Once a step has failed the run, the heading names that step, the runner stays where it
 was, and the line is gone. Home still names the current step in both states.
 
+While Hugi [cancels](controls.md#cancel) the run, the heading says so, and home shows no
+pace.
+
 If the steps are over without a [verdict](run.md#exit-codes), the heading says so while
 Hugi cleans up. It then names no step, even if one failed. The runner stays where the
 last step that ran left it, or at the start if none ran, and the line is gone.
@@ -111,7 +115,7 @@ active, a summary with a link to its [live page](run-page.md#live-run) stands th
 | Query | Meaning |
 | --- | --- |
 | `show=failed` | Runs that failed. |
-| `show=none` | Finished runs without a verdict. |
+| `show=none` | Finished runs without a verdict, canceled ones included. |
 | `q=<text>` | Runs that match a [search](#search). |
 | `before=<run id>` | Runs older than that run. |
 
@@ -146,7 +150,8 @@ by its record. No log is skipped.
 
 The pages load one script, `/hugi.js`. Every 10 seconds, while the page is visible,
 it asks for the page again and shows what changed. Home, the run list without a
-search, and an unfinished run's page update this way. The [live output](run-page.md#live-output)
+search, an unfinished run's page, and a finished run's page while its lane waits to
+[run again](controls.md#run-again) update this way. The [live output](run-page.md#live-output)
 has a cycle of its own, every two seconds.
 
 If two requests in a row fail, of either kind, the page says that it lost contact, and since
