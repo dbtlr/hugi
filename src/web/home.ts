@@ -109,20 +109,21 @@ function runningTrack(view: View, { progress, run }: Extract<Headline, { kind: '
   const placeMs =
     pace?.placeMs ?? (last === undefined ? 0 : placeAtFailure(steps, last, run.startedAt));
   const share = Math.min(1, placeMs / usualMs);
+  const current = steps.find((step) => step.state === 'running');
   return trackOf(
     {
       place: share,
       steps: steps.flatMap(({ name, state, usualMs: takes, usualStartMs: from }): TrackStep[] => {
-        const current = state === 'running';
+        const isCurrent = state === 'running';
         if (from !== undefined && takes !== undefined) {
-          return [{ current, from: from / usualMs, name, to: (from + takes) / usualMs }];
+          return [{ current: isCurrent, from: from / usualMs, name, to: (from + takes) / usualMs }];
         }
         // A step that is new to the lane has no stretch of its own. Its name goes with the runner.
-        return current ? [{ current, name }] : [];
+        return isCurrent ? [{ current: true, name }] : [];
       }),
       ...(pace === undefined ? {} : { usual: elapsedMs / usualMs }),
     },
-    `The run is ${Math.round(share * 100)} percent of the way through its usual time.`,
+    `The run is ${Math.round(share * 100)} percent of the way through its usual time.${current === undefined ? '' : ` The current step is ${current.name}.`}`,
   );
 }
 

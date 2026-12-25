@@ -131,6 +131,26 @@ describe('home', () => {
     expect(shown).toMatch(/Watch the run Test Build Usual pace/u);
   });
 
+  test('the track says its step in words too, for a reader that cannot see it', () => {
+    const { record, run } = active(1);
+    const label = (steps: LiveSteps['steps']) => {
+      const view = testView({
+        live: { ...live(), steps },
+        now: NOW,
+        runs: [record, ...stepped],
+        state: { run },
+      });
+      return /role="img" aria-label="(?<label>[^"]*)"/u.exec(renderHome(view).html)?.groups?.label;
+    };
+    const { steps } = live();
+    expect(label(steps)).toBe(
+      'The run is 38 percent of the way through its usual time. The current step is Test.',
+    );
+    expect(label(steps.slice(0, 1))).toBe(
+      'The run is 25 percent of the way through its usual time.',
+    );
+  });
+
   test('a run that a step has failed names the step, and gives no pace', () => {
     const { record, run } = active(1);
     const shown = words([record, ...stepped], { run }, undefined, live({ outcome: 'failure' }));
