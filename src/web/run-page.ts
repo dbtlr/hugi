@@ -5,7 +5,7 @@
 import { isRepositoryName } from '../config/schema';
 import { explainingStep } from '../runs/describe';
 import type { FinishedRecord, RecordedStep, RunningRecord, RunRecord } from '../runs/record';
-import { durationMs } from '../runs/usual-pace';
+import { durationMs, stepNamesOf } from '../runs/usual-pace';
 import { html } from './html';
 import type { HtmlValue, SafeHtml } from './html';
 import { LIVE, messagePage, renderNotFound, renderPage } from './page';
@@ -229,10 +229,13 @@ function timeSection(
   const explaining = explainingStep(run);
   const share = (ms: number) => `${Math.min(100, Math.max(0, (ms / total) * 100)).toFixed(1)}%`;
 
+  const names = stepNamesOf(run.steps);
+
   const stepRow = ({ log, step }: StepRow): SafeHtml => {
     const { label, tone } = outcomeOf(step);
     const took = tookOf(step);
-    const usual = view.paces.ofStep(laneOf(run), step.name, run.startedAt);
+    const name = names[run.steps.indexOf(step)];
+    const usual = name && view.paces.ofStep(laneOf(run), name, run.startedAt);
     const bar =
       step.startedAt !== undefined &&
       took !== undefined &&

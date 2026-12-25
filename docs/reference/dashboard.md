@@ -38,6 +38,7 @@ gives it.
 | State | Place |
 | --- | --- |
 | The current step has a usual time and a usual start. | The usual start, plus the time in the step up to its usual time. |
+| No other step will run, and a step that ran has both. | The usual start plus the usual time of the last such step, plus the time since the last step that ran ended. |
 | An earlier step has both. | The usual start plus the usual time of the last such step. |
 | No step has started, and the first one has a usual start. | The elapsed time, up to that usual start. |
 | Otherwise | The elapsed time. |

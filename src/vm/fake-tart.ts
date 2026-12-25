@@ -3,7 +3,12 @@
 import type { Child, ChildExit, Host } from '@loomcli/core';
 
 import { GUEST_RUNNER_PATHS, GUEST_TOOL_FILES, miseActionFiles, stepFiles } from './guest-paths';
-import { CANCEL_STEP_MARKER, KILL_GROUP_MARKER, READ_FILE_MARKER } from './housekeeping';
+import {
+  CANCEL_STEP_MARKER,
+  KILL_GROUP_MARKER,
+  LIVE_READ_MARKER,
+  READ_FILE_MARKER,
+} from './housekeeping';
 import type { RunResult } from './run-request';
 import { TartCallError } from './tart';
 import type {
@@ -142,6 +147,8 @@ export type Wedged = {
   /** The stop of a step a timeout cut short. */
   cancel?: boolean;
   logCopy?: boolean;
+  /** Reads of a running step's output, for whoever watches the run. */
+  liveRead?: boolean;
   statusPoll?: boolean;
   stop?: boolean;
   /** `tart set` never answers; the call fails once its deadline passes, as the real helper does. */
@@ -270,6 +277,8 @@ export type FakeGuest = {
   runningVms?: number;
   cloneError?: string;
   deleteErrors?: number;
+  /** The exit code of a read of a running step's output. */
+  liveReadExitCode?: number;
   wedged?: Wedged;
 };
 
@@ -381,6 +390,14 @@ export class FakeTart implements Tart {
     }
     if (argv[3] === READ_FILE_MARKER) {
       return this.read(argv[4]!, options);
+    }
+    if (argv[3] === LIVE_READ_MARKER) {
+      if (this.guest.wedged?.liveRead) {
+        await untilAborted(options.signal);
+        return { exitCode: ABORTED_EXIT_CODE };
+      }
+      options.onOutput?.((this.files.get(argv[4]!) ?? '').slice(-Number(argv[5])));
+      return { exitCode: this.guest.liveReadExitCode ?? 0 };
     }
     if (argv[3] === CANCEL_STEP_MARKER) {
       return this.kill(argv[4]!, options, this.guest.wedged?.cancel);

@@ -11,12 +11,22 @@ import type { Clock, Tart } from './tart';
 
 /** The marker argument that names each guest command, for `ps` and for the test fake. */
 export const READ_FILE_MARKER = 'hugi-read';
+export const LIVE_READ_MARKER = 'hugi-live';
 export const KILL_GROUP_MARKER = 'hugi-kill';
 export const CANCEL_STEP_MARKER = 'hugi-cancel';
 
 /** Prints the file, or nothing when it does not exist; exits 0 either way while the agent works. */
 export function readFileArgv(path: string): string[] {
   return ['sh', '-c', 'test ! -e "$1" || exec cat "$1"', READ_FILE_MARKER, path];
+}
+
+/**
+ * Prints the last `bytes` of the file, or nothing when it does not exist. `head` ends the read: `tail`
+ * alone follows a file that grows faster than it prints, without end.
+ */
+export function readFileEndArgv(path: string, bytes: number): string[] {
+  const script = 'test ! -e "$1" || tail -c "$2" "$1" | head -c "$2"';
+  return ['sh', '-c', script, LIVE_READ_MARKER, path, String(bytes)];
 }
 
 /** How often, in milliseconds, a kill script asks whether its target has exited. */
