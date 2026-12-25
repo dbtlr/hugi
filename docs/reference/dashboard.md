@@ -26,6 +26,36 @@ Status names compare as GitHub compares them.
 - With fewer than five such passes, the pages show no pace and no comparison.
 - A step's usual time follows the same rule. It uses only passes that recorded [step times](records.md#step-times) for a step with that name.
 - A run that failed or has no verdict is not compared. It stopped early.
+- The usual load of a lane is the median one-minute [load at the start](records.md#host-load), by the same rule. It uses only passes that recorded one.
+- The usual start of a step is the median time from the start of the run to the start of the step, by the same rule.
+
+### Pace of a run in progress
+
+Hugi knows the steps of the [active run](coordinator.md#service-state) while it runs.
+Its place is the time that a usual run takes to get as far. The first rule that applies
+gives it.
+
+| State | Place |
+| --- | --- |
+| The current step has a usual time and a usual start. | The usual start, plus the time in the step up to its usual time. |
+| The [steps are over](run-page.md#live-run), and a step that ran has both. | The usual start plus the usual time of the last such step, plus the time since the last step that ran ended. |
+| An earlier step that ran has both. | The usual start plus the usual time of the last such step. |
+| No step has started, and the first one has a usual start. | The elapsed time, up to that usual start. |
+| Otherwise | The elapsed time. |
+
+- The place is never past the lane's usual pace.
+- The run is behind by the elapsed time less its place, or ahead if that is negative. Under two seconds is on pace.
+- The expected finish is the start plus the lane's usual pace plus the time behind, or less the time ahead. It is never earlier than now.
+
+So a slow start of the VM counts as time behind, and a run past its usual pace is
+always behind.
+
+Without a usual pace for the lane, the pages show no pace and no expected finish. Nor do
+they once a step has failed the run, while Hugi runs the steps that still apply, or
+once the steps are over without a [verdict](run.md#exit-codes).
+
+If a lane has several steps with one name, Hugi compares the first with the first, the
+second with the second, and so on.
 
 ## Home
 
@@ -33,12 +63,23 @@ The heading gives the first state that applies.
 
 | State | What home shows |
 | --- | --- |
-| A lane runs | The lane, its commit or pull request, and when it should finish. The runner's place on the track is the elapsed time as a share of the usual pace. Past the usual pace, the heading says by how much, and the runner waits before the flag. |
+| A lane runs | The lane, its commit or pull request, how far it is behind or ahead of its [usual pace](#pace-of-a-run-in-progress), and when it should finish. If that time has come, home gives the lane's usual pace instead. The track shows how far it has come. |
 | The host holds a lane | The lane that is next, the reading that holds it, and the time it starts [at the latest](coordinator.md#quiet-host-waits). |
 | Nothing runs | The last run and its result. |
 
+The track is as long as the lane's usual pace. The runner stands at the run's
+[place](#pace-of-a-run-in-progress), and a line marks the elapsed time, where the usual
+pace would be. Both wait before the flag. Marks divide the track where the steps usually
+start. The track names the current step and as many of the longest others as fit. A
+narrow page names only the current step.
+
 Without a usual pace, home shows no finish time and leaves the runner at the start.
-Hugi does not know which step is active, so home does not name one.
+Once a step has failed the run, the heading names that step, the runner stays where it
+was, and the line is gone. Home still names the current step in both states.
+
+If the steps are over without a [verdict](run.md#exit-codes), the heading says so while
+Hugi cleans up. It then names no step, even if one failed. The runner stays where the
+last step that ran left it, or at the start if none ran, and the line is gone.
 
 **Today on the Mac** covers the runs that started since midnight. It has one
 row per repository. It counts manual runs too. A run that crosses midnight
@@ -63,6 +104,9 @@ without a [recorded pull request](records.md#pull-request) is grouped by commit.
 The first page, without a filter or a search, starts with the lanes that wait in
 the [queue](coordinator.md#queue-order). A run with an unusable record is not listed, but its
 address still explains why.
+
+On a wide screen, the first run on the page is open beside the list. If that run is
+active, a summary with a link to its [live page](run-page.md#live-run) stands there.
 
 | Query | Meaning |
 | --- | --- |
@@ -102,10 +146,12 @@ by its record. No log is skipped.
 
 The pages load one script, `/hugi.js`. Every 10 seconds, while the page is visible,
 it asks for the page again and shows what changed. Home, the run list without a
-search, and an unfinished run's page update this way.
+search, and an unfinished run's page update this way. The [live output](run-page.md#live-output)
+has a cycle of its own, every two seconds.
 
-If two requests in a row fail, the page says that it lost contact, and since
-when. It keeps what it last showed, stops counting time, and keeps trying.
+If two requests in a row fail, of either kind, the page says that it lost contact, and since
+when. It keeps what it last showed, stops counting time, and keeps trying. An answer
+with a status below 500 is not a failure, even if it says that something is missing.
 A browser that is no longer paired gets the pairing page.
 
 In a browser that runs no script, home and an unfinished run's page reload every 30

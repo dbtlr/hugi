@@ -12,6 +12,7 @@ import type { HugiConfig } from '../config/schema';
 import type { InstallationTokens } from '../github/app-auth';
 import { GitHubReadError } from '../github/client';
 import { createPairingStore } from '../pairing/store';
+import { createLiveRunSlot } from '../runs/live-run';
 import { rejectionOf } from '../runs/testing';
 import { acquireServeLock, ServeLockError } from '../service/lock';
 import type { CoordinatorEvent } from '../service/loop';
@@ -188,6 +189,8 @@ test("the service's git calls end at the service's git deadline", async () => {
     // oxlint-disable-next-line no-await-in-loop -- the clock moves one step at a time
     await settle();
   }
+  // Giving up also removes files, which a busy host does in its own time.
+  await until(() => progress.failure !== undefined);
   expect(progress.failure?.message).toContain('git timed out after 600 seconds');
 });
 
@@ -749,7 +752,7 @@ async function vmDepsOf(ports: ServePorts, withConfig: HugiConfig): Promise<RunD
   };
   const withRunner = { ...ports, runInVm };
   const setup = await serveDeps(withRunner).checkSetup(withConfig);
-  await serviceRunInVm(withRunner, withConfig, setup)(REQUEST, 'c0ffee12');
+  await serviceRunInVm(withRunner, withConfig, setup, createLiveRunSlot())(REQUEST, 'c0ffee12');
   const [deps] = seen;
   if (deps === undefined) {
     throw new Error('runInVm was not called');

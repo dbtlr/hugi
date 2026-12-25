@@ -63,7 +63,12 @@ export type TartOutcome =
   /** The caller aborted and the process exited on SIGTERM. */
   | ({ readonly kind: 'aborted'; readonly cause: 'abort' } & Ended)
   /** The process ignored SIGTERM and was sent SIGKILL. */
-  | ({ readonly kind: 'killed'; readonly cause: EndCause } & Ended);
+  | ({
+      readonly kind: 'killed';
+      readonly cause: EndCause;
+      /** It did not exit on SIGKILL either, and may still run. */
+      readonly abandoned?: true;
+    } & Ended);
 
 export type TartCallOptions = {
   /** The program to run; `tart` unless a read-only host command (`runHostCommand`) says otherwise. */
@@ -170,7 +175,14 @@ function outcomeOf(supervised: Supervised, cause: EndCause, output: string): Tar
       : { cause, exitCode: ABORTED_EXIT_CODE, kind: 'aborted', output };
   }
   if (supervised.ended === 'killed') {
-    return { cause, exitCode: codeOf(supervised.exit, KILLED_EXIT_CODE), kind: 'killed', output };
+    const exitCode = codeOf(supervised.exit, KILLED_EXIT_CODE);
+    return {
+      cause,
+      exitCode,
+      kind: 'killed',
+      output,
+      ...(supervised.exit === undefined ? { abandoned: true } : {}),
+    };
   }
   const { exit } = supervised;
   if (exit.kind === 'unstarted') {

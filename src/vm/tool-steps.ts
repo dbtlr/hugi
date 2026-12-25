@@ -143,6 +143,9 @@ function workflowToolLines(request: RunRequest, pins: readonly ToolPin[]): strin
   ];
 }
 
+/** The name of Hugi's own step that computes the tool environment. */
+export const TOOL_ENVIRONMENT_STEP_NAME = 'Tool environment';
+
 /** The step that computes the tool environment; its value is the environment every step runs with. */
 export function runToolEnvironment(
   ctx: HostStepContext,
@@ -152,7 +155,7 @@ export function runToolEnvironment(
 ): Promise<HostStepRun<Environment>> {
   return runHostStep(
     ctx,
-    { index: 0, name: 'Tool environment' },
+    { index: 0, name: TOOL_ENVIRONMENT_STEP_NAME },
     remainingMs,
     async (tools): Promise<HostStepVerdict<Environment>> => {
       const exitCode = await tools.exec(toolEnvironmentScript(request, pins));

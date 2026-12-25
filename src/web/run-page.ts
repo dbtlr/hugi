@@ -2,18 +2,20 @@
  * One run's page (docs/reference/run-page.md), beside the run list. Every value from a record or a
  * log goes through `html`, which escapes it.
  */
-import { isRepositoryName } from '../config/schema';
 import { explainingStep } from '../runs/describe';
 import type { FinishedRecord, RecordedStep, RunningRecord, RunRecord } from '../runs/record';
-import { durationMs } from '../runs/usual-pace';
+import { durationMs, stepNamesOf } from '../runs/usual-pace';
+import { changeUrlOf } from './change';
 import { html } from './html';
 import type { HtmlValue, SafeHtml } from './html';
+import { renderLivePage } from './live-page';
 import { LIVE, messagePage, renderNotFound, renderPage } from './page';
 import type { RenderedPage } from './page';
+import { progressOf } from './progress';
 import type { RunPageData, StepLogView } from './run-data';
 import { listAddress, renderRunList } from './run-list';
 import type { RunList } from './run-list';
-import { activeRun, expectedEnd, laneOf } from './view';
+import { isActive, laneOf } from './view';
 import type { View } from './view';
 import { comparison, duration, fullWhen, repositoryName, sentenceOf, shortSha } from './words';
 
@@ -27,26 +29,6 @@ const LAST_LINES = 40;
 const SHORT_STEP_MS = 5000;
 
 const GIGABYTE = 1024 ** 3;
-const FULL_SHA = /^[0-9a-f]{40}$/u;
-
-/** The repository's page on GitHub, unless it is a local repository. */
-function githubUrlOf(repository: string): string | undefined {
-  return repository.startsWith('local/') || !isRepositoryName(repository)
-    ? undefined
-    : `https://github.com/${repository}`;
-}
-
-/** Where GitHub shows the change a run tested: its pull request, or its commit. */
-function changeUrlOf({ commit, pullRequest, repository }: RunRecord): string | undefined {
-  const url = githubUrlOf(repository);
-  if (url === undefined) {
-    return undefined;
-  }
-  if (pullRequest !== undefined) {
-    return `${url}/pull/${pullRequest.number}`;
-  }
-  return FULL_SHA.test(commit.head) ? `${url}/commit/${commit.head}` : undefined;
-}
 
 function crumbOf(view: View, run: RunRecord): SafeHtml {
   const { commit, pullRequest, repository } = run;
@@ -229,10 +211,13 @@ function timeSection(
   const explaining = explainingStep(run);
   const share = (ms: number) => `${Math.min(100, Math.max(0, (ms / total) * 100)).toFixed(1)}%`;
 
+  const names = stepNamesOf(run.steps);
+
   const stepRow = ({ log, step }: StepRow): SafeHtml => {
     const { label, tone } = outcomeOf(step);
     const took = tookOf(step);
-    const usual = view.paces.ofStep(laneOf(run), step.name, run.startedAt);
+    const name = names[run.steps.indexOf(step)];
+    const usual = name && view.paces.ofStep(laneOf(run), name, run.startedAt);
     const bar =
       step.startedAt !== undefined &&
       took !== undefined &&
@@ -389,41 +374,37 @@ function finishedBody(
   };
 }
 
+/** An unfinished run beside the list, or on its own page when it is not the active one. */
 function runningBody(
   view: View,
   run: RunningRecord,
 ): { readonly heading: string; readonly body: SafeHtml } {
-  const active = activeRun(view) === run || view.state.run?.runId === run.runId;
-  const elapsed = view.now.getTime() - Date.parse(run.startedAt);
-  const end = expectedEnd(view, run);
-  const over = end === undefined ? 0 : view.now.getTime() - end;
-  const heading = active ? 'Running now' : 'Not finished';
-  const lede = active
-    ? 'Its steps and logs show here when it ends.'
-    : 'This is a manual run that may still be going, or a run that was stopped before it could finish. Hugi cannot tell which.';
-  const clock = html`<dl class="clock">
-    <div>
-      <dt data-lost="Had run for">Running for</dt>
-      <dd class="num" data-since="${Date.parse(run.startedAt)}">${duration(elapsed)}</dd>
-    </div>
-    ${
-      end !== undefined &&
-      (over > 0
-        ? html`<div class="over">
-            <dt>Past its usual pace by</dt>
-            <dd class="num">${duration(over)}</dd>
-          </div>`
-        : html`<div>
-            <dt>Expected finish</dt>
-            <dd class="num" data-lost="Unknown">${fullWhen(new Date(end), view.now)}</dd>
-          </div>`)
-    }
-  </dl>`;
+  if (!isActive(view, run.runId)) {
+    const heading = 'Not finished';
+    return {
+      body: html`${crumbOf(view, run)}
+        <h1>${heading}</h1>
+        <p class="lede">
+          This is a manual run that may still be going, or a run that was stopped before it could
+          finish. Hugi cannot tell which.
+        </p>
+        ${githubAction(run)} ${ranSection(view, run)}`,
+      heading,
+    };
+  }
+  const { pace, steps } = progressOf(view, run);
+  const current = steps.find((step) => step.state === 'running');
+  const finish =
+    pace !== undefined &&
+    ` It should finish near ${fullWhen(new Date(pace.expectedEnd), view.now)}.`;
+  const heading = 'Running now';
   return {
     body: html`${crumbOf(view, run)}
       <h1>${heading}</h1>
-      <p class="lede">${lede}</p>
-      ${active && clock} ${githubAction(run)} ${ranSection(view, run)}`,
+      <p class="lede">
+        ${current === undefined ? 'No step is running right now.' : html`It is at <b>${current.name}</b>.`}${finish}
+      </p>
+      <div class="acts"><a class="btn" href="/runs/${run.runId}">Watch the run</a></div>`,
     heading,
   };
 }
@@ -492,6 +473,9 @@ export function renderRunPage(view: View, list: RunList, data: RunPageData): Ren
     case 'finished':
     case 'running': {
       const { record } = data;
+      if (data.kind === 'running' && isActive(view, record.runId)) {
+        return renderLivePage(view, record);
+      }
       const { body, heading } = bodyOf(view, data);
       const live =
         data.kind === 'running' &&

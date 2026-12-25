@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { recordedLane } from './record';
 import type { FinishedRecord, RunRecord } from './record';
 import { sampleRecord } from './testing';
-import { usualPaces } from './usual-pace';
+import { stepNamesOf, usualPaces } from './usual-pace';
 
 const DAY = Date.parse('2026-12-01T00:00:00.000Z');
 const HOUR = 3_600_000;
@@ -99,7 +99,7 @@ const timed = (hour: number, seconds: number, name = 'Build') =>
 const usualStep = (records: RunRecord[]) =>
   usualPaces(records).ofStep(
     { repository: 'o/r', statusName: 'hugi / test' },
-    'Build',
+    { name: 'Build', nth: 0 },
     at(500 * HOUR),
   );
 
@@ -111,5 +111,55 @@ describe('the usual time of a step', () => {
 
   test('is unknown below five', () => {
     expect(usualStep([5, 7, 9, 11].map((seconds, hour) => timed(hour, seconds)))).toBeUndefined();
+  });
+});
+
+const testStep = (from: number, seconds: number, outcome = 'success') => ({
+  endedAt: at((from + seconds) * 1000),
+  index: from,
+  name: 'Test',
+  outcome,
+  startedAt: at(from * 1000),
+});
+
+describe('what else is usual', () => {
+  const LANE = { repository: 'o/r', statusName: 'hugi / test' };
+  /** Five passes of a lane whose first `Test` starts at 20 s and takes 5, and whose second takes 60. */
+  const passes = [1, 2, 3, 4, 5].map(() =>
+    sampleRecord({
+      endedAt: at(100_000),
+      host: {
+        start: {
+          loadAverage: { m1: 2.2, m15: 1, m5: 1 },
+          takenAt: at(0),
+        },
+      },
+      lane: lane('test'),
+      repository: 'o/r',
+      startedAt: at(0),
+      steps: [{ index: 9, name: 'Test', outcome: 'resolved' }, testStep(20, 5), testStep(25, 60)],
+      verdict: 'pass',
+    }),
+  );
+  const paces = usualPaces(passes);
+
+  test('a step is compared with the one in its place among those that share its name', () => {
+    const usual = [0, 1, 2].map((nth) => [
+      paces.ofStep(LANE, { name: 'Test', nth }, at(HOUR)),
+      paces.startOfStep(LANE, { name: 'Test', nth }, at(HOUR)),
+    ]);
+    expect(usual).toEqual([
+      [5000, 20_000],
+      [60_000, 25_000],
+      [undefined, undefined],
+    ]);
+  });
+
+  test('a step resolved before the run takes no place among them', () => {
+    expect(stepNamesOf(passes[0]!.steps).map(({ nth }) => nth)).toEqual([0, 0, 1]);
+  });
+
+  test('the load is the median one-minute load at the start', () => {
+    expect(paces.loadOf(LANE, at(HOUR))).toBe(2.2);
   });
 });

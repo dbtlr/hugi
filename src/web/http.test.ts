@@ -68,6 +68,54 @@ describe('routing', () => {
     expect(await response.text()).toContain('Step 1 (Build) exited 3.');
   });
 
+  test('the output of the active run is a part of a page, and of any other run is not found', async () => {
+    const asked: string[] = [];
+    const { context } = harness({
+      readOutput: async (runId) => {
+        asked.push(runId);
+        return runId === ID
+          ? {
+              output: {
+                cut: false,
+                step: { index: 1, name: 'Build' },
+                text: '<script>alert(1)</script>\n',
+                unreadable: false,
+              },
+              phase: 'steps',
+            }
+          : undefined;
+      },
+    });
+    const response = await answerRunPageRequest(request(`/runs/${ID}/output`), context);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-security-policy')).toBe(CONTENT_SECURITY_POLICY);
+    const body = await response.text();
+    expect(body).toContain('data-step="1 Build"');
+    expect(body).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    const other = ID.replace('abc123', 'zzz999');
+    const status = async (path: string, method = 'GET') =>
+      (await answerRunPageRequest(request(path, { method }), context)).status;
+    expect(await status(`/runs/${other}/output`)).toBe(404);
+    expect(asked).toEqual([ID, other]);
+    expect(await status(`/runs/${ID}/output`, 'POST')).toBe(405);
+    expect(await status(`/runs/${ID}/output/`)).toBe(404);
+    expect(await status(`/runs/x/output`)).toBe(404);
+    expect(asked).toHaveLength(2);
+  });
+
+  test('a browser that is not paired reads no output', async () => {
+    let asked = false;
+    const { context } = harness({
+      readOutput: async () => {
+        asked = true;
+        return undefined;
+      },
+    });
+    const response = await answerRunPageRequest(pageRequest(`/runs/${ID}/output`), context);
+    expect(response.status).toBe(403);
+    expect(asked).toBe(false);
+  });
+
   test('a query string is ignored', async () => {
     const { context } = harness();
     expect((await answerRunPageRequest(request(`/runs/${ID}?x=1`), context)).status).toBe(200);

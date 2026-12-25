@@ -45,7 +45,11 @@ export type ExecOptions = {
   readonly signal?: AbortSignal;
 };
 
-export type ExecResult = { readonly exitCode: number };
+export type ExecResult = {
+  readonly exitCode: number;
+  /** The host-side process outlived SIGKILL, so it may still run. */
+  readonly abandoned?: true;
+};
 
 /** A VM started with `tart run`. */
 export type VmProcess = {

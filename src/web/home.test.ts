@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
+import type { LiveSteps } from '../runs/live-run';
 import type { FinishedRecord, RunRecord } from '../runs/record';
 import { sampleRecord, sampleRunningRecord } from '../runs/testing';
 import type { QueuedLane, ServiceState } from '../service/state';
@@ -54,8 +55,19 @@ const queued = (wait: QueuedLane['wait'], title = 'Add hooks'): QueuedLane => ({
 const queueOf = (...lanes: QueuedLane[]) => ({ candidates: lanes.length, lanes, waiting: 0 });
 
 /** Home as a reader sees it: its words, with one space between them. */
-function words(runs: readonly RunRecord[], state: Partial<ServiceState> = {}, host?: HostNow) {
-  const view = testView({ now: NOW, runs, state, ...(host === undefined ? {} : { host }) });
+function words(
+  runs: readonly RunRecord[],
+  state: Partial<ServiceState> = {},
+  host?: HostNow,
+  live?: LiveSteps,
+) {
+  const view = testView({
+    now: NOW,
+    runs,
+    state,
+    ...(host === undefined ? {} : { host }),
+    ...(live === undefined ? {} : { live }),
+  });
   return renderHome(view)
     .html.replace(/^[\s\S]*<body>/u, '')
     .replace(/<template[\s\S]*$/u, '')
@@ -64,20 +76,126 @@ function words(runs: readonly RunRecord[], state: Partial<ServiceState> = {}, ho
     .replaceAll(' .', '.');
 }
 
+/** The active run, a minute in, thirty seconds into `Test`. */
+const live = (more: Partial<LiveSteps['steps'][number]> = {}): LiveSteps => ({
+  phase: 'steps',
+  runId: active(1).record.runId,
+  steps: [
+    {
+      endedAt: inMinutes(-0.5),
+      index: 1,
+      name: 'Build',
+      outcome: 'success',
+      startedAt: inMinutes(-0.9),
+      state: 'finished',
+      ...more,
+    },
+    { index: 2, name: 'Test', startedAt: inMinutes(-0.5), state: 'running' },
+    { index: 3, name: 'Upload', state: 'waiting' },
+  ],
+});
+/** Passes whose `Test` starts after one minute and takes two. */
+const stepped = PASSES.map((run) => {
+  const after = (minutes: number) =>
+    new Date(Date.parse(run.startedAt) + minutes * MIN).toISOString();
+  return {
+    ...run,
+    steps: [
+      { endedAt: after(1), index: 1, name: 'Build', outcome: 'success', startedAt: after(0) },
+      { endedAt: after(3), index: 2, name: 'Test', outcome: 'success', startedAt: after(1) },
+    ],
+  };
+});
+
 describe('home', () => {
   test('a run in its usual pace shows when it should finish', () => {
     const { record, run } = active(1);
     expect(words([record, ...PASSES], { run })).toContain(
-      'norn platform is running Pull request #542 started at 4:42 pm. It should finish near 4:46 pm. Watch the run',
+      'norn platform is on pace Pull request #542 started at 4:42 pm. It should finish near 4:46 pm. Watch the run',
     );
   });
 
   test('a run past its usual pace says by how much, and gives no finish', () => {
     const { record, run } = active(6);
     const shown = words([record, ...PASSES], { run });
-    expect(shown).toContain('norn platform is 2 minutes past its usual pace');
+    expect(shown).toContain('norn platform is 2 minutes behind its usual pace');
     expect(shown).toContain('It usually takes 4 min 00 s.');
     expect(shown).not.toContain('should finish');
+  });
+
+  test('a run with step times shows how far ahead it is, and its steps on the track', () => {
+    const { record, run } = active(1);
+    const shown = words([record, ...stepped], { run }, undefined, live());
+    expect(shown).toContain('norn platform is 30 seconds ahead of its usual pace');
+    expect(shown).toContain('It should finish near 4:45 pm.');
+    expect(shown).toMatch(/Watch the run Test Build Usual pace/u);
+  });
+
+  test('the track says its step in words too, for a reader that cannot see it', () => {
+    const { record, run } = active(1);
+    const label = (steps: LiveSteps['steps']) => {
+      const view = testView({
+        live: { ...live(), steps },
+        now: NOW,
+        runs: [record, ...stepped],
+        state: { run },
+      });
+      return /role="img" aria-label="(?<label>[^"]*)"/u.exec(renderHome(view).html)?.groups?.label;
+    };
+    const { steps } = live();
+    expect(label(steps)).toBe(
+      'The run is 38 percent of the way through its usual time. The current step is Test.',
+    );
+    expect(label(steps.slice(0, 1))).toBe(
+      'The run is 25 percent of the way through its usual time.',
+    );
+  });
+
+  test('a run that a step has failed names the step, and gives no pace', () => {
+    const { record, run } = active(1);
+    const shown = words([record, ...stepped], { run }, undefined, live({ outcome: 'failure' }));
+    expect(shown).toContain('norn platform failed at Build');
+    expect(shown).toContain('It is at Test.');
+    expect(shown).not.toContain('trying again');
+    expect(shown).not.toContain('should finish');
+    expect(shown).not.toContain('Usual pace');
+  });
+
+  test('a step that is new to the lane is still named', () => {
+    const { record, run } = active(1);
+    const known = live();
+    const [build] = known.steps;
+    const steps = [
+      build!,
+      { index: 9, name: 'Smoke test', startedAt: inMinutes(-0.5), state: 'running' as const },
+    ];
+    const shown = words([record, ...stepped], { run }, undefined, { ...known, steps });
+    expect(shown).toMatch(/Watch the run Smoke test Build Usual pace/u);
+  });
+
+  test('once the steps are over, Hugi cleans up, and a run without a verdict blames no step', () => {
+    const { record, run } = active(1);
+    const over = (verdict: 'fail' | 'none') =>
+      words([record, ...stepped], { run }, undefined, {
+        ...live(),
+        phase: 'over',
+        steps: live({ outcome: 'failure' }).steps.slice(0, 1),
+        verdict,
+      });
+    expect(over('fail')).toContain('norn platform failed at Build');
+    expect(over('fail')).toContain('Hugi is cleaning up.');
+    expect(over('none')).toContain('norn platform ended without a verdict');
+    expect(over('none')).not.toContain('failed at');
+    expect(over('none')).toContain('Hugi is cleaning up.');
+    for (const verdict of ['fail', 'none'] as const) {
+      expect(over(verdict)).not.toContain('still runs');
+      expect(over(verdict)).not.toContain('Usual pace');
+    }
+  });
+
+  test('a run with no usual pace still names its step', () => {
+    const { record, run } = active(1);
+    expect(words([record], { run }, undefined, live())).toContain('It is at Test.');
   });
 
   test('a run with no usual pace makes no guess', () => {

@@ -4,7 +4,7 @@ import type { FinishedRecord, RecordedStep } from '../runs/record';
 import { sampleRecord, sampleRunningRecord } from '../runs/testing';
 import type { ServiceState } from '../service/state';
 import type { RunPageData, StepLogView } from './run-data';
-import { renderRunPage } from './run-page';
+import { renderRunPage, renderRuns } from './run-page';
 import { testView } from './testing';
 
 const NOW = new Date(2026, 10, 19, 10, 10);
@@ -322,7 +322,7 @@ describe('a run in progress', () => {
 
   test('that the service runs shows its time and keeps itself current', () => {
     const markup = page(data, NOW, { run }).html;
-    expect(headingOf(markup)).toBe('Running now');
+    expect(headingOf(markup)).toBe('hugi test');
     expect(markup).toContain('10 min 00 s');
     expect(markup).toContain(`data-refresh="/runs/${record.runId}"`);
     expect(markup).toContain('http-equiv="refresh" content="30"');
@@ -338,7 +338,19 @@ describe('a run in progress', () => {
     }
   });
 
-  test('stops keeping itself current six hours after it started', () => {
+  test('that the service runs keeps itself current for as long as it takes', () => {
+    const late = new Date(STARTED.getTime() + 9 * HOUR);
+    expect(page(data, late, { run }).html).toContain('data-refresh');
+  });
+
+  test('beside the run list is a summary that leads to its page', () => {
+    const view = testView({ now: NOW, runs: [record], state: { run } });
+    const markup = renderRuns(view, { query: { show: 'all', text: '' }, runs: [record] }, data);
+    expect(markup.html).toContain(`href="/runs/${record.runId}">Watch the run</a>`);
+    expect(markup.html).not.toContain('data-output');
+  });
+
+  test('that is not the active one stops keeping itself current six hours after it started', () => {
     const before = page(data, new Date(STARTED.getTime() + 6 * HOUR - 1000)).html;
     const after = page(data, new Date(STARTED.getTime() + 6 * HOUR)).html;
     expect(before).toContain('data-refresh');

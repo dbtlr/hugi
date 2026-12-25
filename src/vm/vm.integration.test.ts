@@ -3,7 +3,8 @@
  * Runs plans in real tart VMs. Skipped unless HUGI_VM_TESTS=1 (Linux CI has no tart).
  * The image comes from HUGI_TEST_IMAGE. The pinned-tools and `tools: mise` cases also need
  * HUGI_GOLDEN_TESTS=1 and a local `hugi-golden` image, which they clone and never change; so does
- * the sweep case, the only other one that clones that image.
+ * the sweep case, the only other one that clones that image. With HUGI_VM_WATCH=1, someone watches
+ * the live output of every run, which must change nothing.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { execFile, execFileSync } from 'node:child_process';
@@ -16,8 +17,11 @@ import { processHandle } from '@loomcli/core';
 import type { Host } from '@loomcli/core';
 
 import type { ActionStep, PlanStep, RunStep, StepPlan } from '../lane/step-plan';
+import { createLiveRun, LIVE_READ_BYTES } from '../runs/live-run';
+import type { LiveOutput } from '../runs/live-run';
 import { openHostSource } from '../source/host-source';
 import type { GuestSource } from '../source/host-source';
+import { isMapping } from '../yaml/strict';
 import { systemClock } from './clock';
 import { withoutToolEnvironment } from './fake-tart';
 import { stepFiles } from './guest-paths';
@@ -31,12 +35,48 @@ import { diskWrittenAt, resolveVmStoreDir } from './vm-store';
 
 /** The run as these tests read it: its steps without the passing "Tool environment" step. */
 const runInVm = async (...args: Parameters<typeof runInVmAsIs>) =>
-  withoutToolEnvironment(await runInVmAsIs(...args));
+  withoutToolEnvironment(
+    watchAll ? (await runWatched(...args)).result : await runInVmAsIs(...args),
+  );
+
+/** How often a page asks for the current step's output. */
+const WATCH_MS = 2000;
+
+/** A run whose live output someone reads all along, as a page does; `seen` is what they saw. */
+async function runWatched(...[request, deps]: Parameters<typeof runInVmAsIs>) {
+  const live = createLiveRun({
+    clock: deps.clock,
+    runId: 'watched',
+    tart: deps.tart,
+    vm: `${deps.vmPrefix ?? VM_NAME_PREFIX}${deps.newId()}`,
+    warn: deps.warn,
+  });
+  const seen: LiveOutput[] = [];
+  const ended = new AbortController();
+  const watch = async () => {
+    // oxlint-disable-next-line no-await-in-loop -- one read after another
+    while (await systemClock.sleep(WATCH_MS, ended.signal)) {
+      // oxlint-disable-next-line no-await-in-loop -- one read after another
+      const output = await live.output();
+      if (output !== undefined) {
+        seen.push(output);
+      }
+    }
+  };
+  const watching = watch();
+  try {
+    return { result: await runInVmAsIs(request, { ...deps, watch: live.watch }), seen };
+  } finally {
+    ended.abort();
+    await watching;
+  }
+}
 
 const DEFAULT_IMAGE =
   'ghcr.io/cirruslabs/macos-sequoia-base@sha256:4947ac5ab1b2fdc46ab856132d2ba958f8e45b5f85192c66370dafc028c514dd';
 const GOLDEN_IMAGE = 'hugi-golden';
 const enabled = process.env.HUGI_VM_TESTS === '1';
+const watchAll = process.env.HUGI_VM_WATCH === '1';
 const goldenEnabled = enabled && process.env.HUGI_GOLDEN_TESTS === '1';
 /** A prefix only the sweep test uses, so it can never match a VM a running service owns. */
 const SWEEP_TEST_PREFIX = 'hugi-sweeptest-';
@@ -96,10 +136,24 @@ async function listVms(): Promise<ListedVm[]> {
   }));
 }
 
-async function hugiVmsRunning(): Promise<string[]> {
-  return (await listVms())
-    .filter((vm) => vm.running && vm.name.startsWith('hugi-'))
-    .map((vm) => vm.name);
+/** Whether a VM runs macOS. One that is gone by now, or that tart cannot describe, counts as such. */
+async function isMacGuest(name: string): Promise<boolean> {
+  try {
+    const { stdout } = await execFileAsync('tart', ['get', name, '--format', 'json'], {
+      encoding: 'utf8',
+      timeout: TART_LIST_TIMEOUT_MS,
+    });
+    const about: unknown = JSON.parse(stdout);
+    return !(isMapping(about) && about.OS === 'linux');
+  } catch {
+    return true;
+  }
+}
+
+async function macGuestsRunning(): Promise<string[]> {
+  const running = (await listVms()).filter((vm) => vm.running).map((vm) => vm.name);
+  const isMac = await Promise.all(running.map(isMacGuest));
+  return running.filter((_, index) => isMac[index]);
 }
 
 /** Fails, naming them, when a VM of the prefix is left over from an earlier run. */
@@ -114,16 +168,17 @@ async function assertNoLeftoverVms(prefix: string): Promise<void> {
 
 /**
  * macOS allows two macOS guests at once. Each test runs one VM and has none
- * running between tests, so wait while any other Hugi VM (an image build,
- * another run) holds a slot. Then require that no VM of the prefix the test will name its own
- * under is left over, so the test's own "leaves no VM" checks mean something.
+ * running between tests, so wait while any other macOS guest runs, whoever's it
+ * is: with both slots taken, the service's lanes cannot boot. Then require that
+ * no VM of the prefix the test will name its own under is left over, so the
+ * test's own "leaves no VM" checks mean something.
  */
 async function waitForFreeSlot(vmPrefix = VM_NAME_PREFIX): Promise<void> {
   const until = Date.now() + SLOT_WAIT_MS;
   // oxlint-disable-next-line no-await-in-loop -- sequential by design
-  while ((await hugiVmsRunning()).length > 0) {
+  while ((await macGuestsRunning()).length > 0) {
     if (Date.now() > until) {
-      throw new Error('gave up waiting for another hugi VM to stop');
+      throw new Error('gave up waiting for another macOS guest to stop');
     }
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
     await new Promise((resolve) => setTimeout(resolve, SLOT_POLL_MS));
@@ -342,6 +397,46 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       const result = await runInVm(req, deps);
       expect(result).toMatchObject({ reason: 'step-failed', verdict: 'fail' });
       expect(result.steps.map((s) => s.outcome)).toEqual(['failure', 'skipped']);
+      expect(await vmRemains(deps.vm)).toBe(false);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
+    'someone who watches sees each step print, a flood too, and changes no result or log',
+    async () => {
+      await waitForFreeSlot();
+      const req = request('watched', [
+        checkout(1),
+        step(2, 'for i in $(seq 1 12); do echo "tick $i"; sleep 1; done'),
+        // 160 MB, far more than the reads take.
+        step(
+          3,
+          `for i in $(seq 1 16); do perl -e 'print "flood-of-output\\n" x 625000'; sleep 0.5; done`,
+        ),
+        step(4, 'sleep 6; echo "last words"; exit 7'),
+      ]);
+      const warnings: string[] = [];
+      const deps = { ...realDeps(), warn: (message: string) => void warnings.push(message) };
+      const { result, seen } = await runWatched(req, deps);
+      expect(result).toMatchObject({ reason: 'step-failed', verdict: 'fail' });
+      expect(result.steps.map((s) => s.outcome).slice(-4)).toEqual([
+        'success',
+        'success',
+        'success',
+        'failure',
+      ]);
+      expect(logOf(req, '02-step-2.log').trim().split('\n')).toHaveLength(12);
+      expect(logOf(req, '04-step-4.log')).toBe('last words\n');
+      const of = (index: number) => seen.filter((output) => output.step.index === index);
+      expect(of(2).map((output) => output.text?.trim().split('\n').length ?? 0)).toSatisfy(
+        (counts: number[]) => counts.length >= 4 && counts.some((count) => count > 0 && count < 12),
+      );
+      for (const output of of(3).filter(({ text }) => text !== undefined && text !== '')) {
+        expect(Buffer.byteLength(output.text ?? '')).toBeLessThanOrEqual(LIVE_READ_BYTES);
+      }
+      expect(seen.filter((output) => output.unreadable)).toEqual([]);
+      expect(warnings).toEqual([]);
       expect(await vmRemains(deps.vm)).toBe(false);
     },
     TEST_TIMEOUT_MS,

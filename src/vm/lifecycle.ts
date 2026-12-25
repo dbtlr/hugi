@@ -27,7 +27,8 @@ import { takeHostSnapshot } from './host-snapshot';
 import type { HostLoad, HostSnapshotSource } from './host-snapshot';
 import { openLogFile } from './logs';
 import type { RunImage, RunReason, RunRequest, RunResult, StepResult } from './run-request';
-import { runSteps } from './step-executor';
+import type { RunWatch } from './run-watch';
+import { performedSteps, runSteps } from './step-executor';
 import type { StepTuning } from './step-executor';
 import type { Clock, Tart, VmProcess } from './tart';
 import { DELETE_RESERVE_MS, teardown, TEARDOWN_BUDGET_MS } from './teardown';
@@ -87,6 +88,8 @@ export type RunDeps = {
   readonly resources?: { readonly cpus: number; readonly memoryMb: number };
   /** Reads the host's load for the run's record, before the clone and after teardown; without one, no host load is recorded. */
   readonly hostSnapshot?: HostSnapshotSource;
+  /** Told how the run goes, for the dashboard. It must not throw. */
+  readonly watch?: RunWatch;
 };
 
 /** What the run did before it ended, for assembling the result and for teardown. */
@@ -293,6 +296,7 @@ async function perform(
       vmLost,
       wallTime,
       warn: deps.warn,
+      ...(deps.watch === undefined ? {} : { watch: deps.watch }),
     },
     state.steps,
   );
@@ -338,7 +342,11 @@ export async function runInVm(request: RunRequest, deps: RunDeps): Promise<RunRe
     steps: [],
     vmCloned: false,
   };
+  deps.watch?.planned(performedSteps(request), state.steps);
   const hostStart = await takeHostSnapshot(deps.hostSnapshot, deps.warn);
+  if (hostStart !== undefined) {
+    deps.watch?.hostRead(hostStart);
+  }
   let ending: Ending;
   try {
     ending = await perform(deps, tuning, request, vm, state, wallTime);
@@ -350,6 +358,7 @@ export async function runInVm(request: RunRequest, deps: RunDeps): Promise<RunRe
           reason: 'infrastructure',
         };
   }
+  deps.watch?.stepsOver(verdictFor(ending.reason));
   const torndown = await teardown(deps, tuning, vm, state);
   const hostEnd = await takeHostSnapshot(deps.hostSnapshot, deps.warn);
   return {

@@ -1,6 +1,7 @@
 /** Test support for the web pages: a pairing with one paired browser, and requests to the pages. */
 import { createGuessLimit } from '../pairing/guess-limit';
 import { createPairingStore } from '../pairing/store';
+import type { LiveSteps } from '../runs/live-run';
 import type { RunRecord } from '../runs/record';
 import { createRunIndex } from '../runs/run-index';
 import { usualPaces } from '../runs/usual-pace';
@@ -57,6 +58,7 @@ export function pageRequest(
 /** A view of these runs, on a quiet Mac whose service does nothing unless `state` says otherwise. */
 export function testView({
   host = { load: 6.3, reading: 'quiet' },
+  live,
   now,
   runs,
   state = {},
@@ -65,6 +67,7 @@ export function testView({
   readonly now: Date;
   readonly state?: Partial<ServiceState>;
   readonly host?: HostNow;
+  readonly live?: LiveSteps;
 }): View {
   return {
     host,
@@ -75,6 +78,7 @@ export function testView({
     pollIntervalSeconds: 60,
     runs,
     state: { pid: 1, start: { kind: 'running' }, startedAt: now.toISOString(), ...state },
+    ...(live === undefined ? {} : { live }),
   };
 }
 
@@ -82,10 +86,11 @@ export function testView({
 export function testReads(
   runsDir: string,
   now: () => Date = () => new Date(),
-): Pick<RunPageContext, 'loadRun' | 'readView' | 'search'> {
+): Pick<RunPageContext, 'loadRun' | 'readOutput' | 'readView' | 'search'> {
   const index = createRunIndex(runsDir);
   return {
     loadRun: (runId) => loadRunPage(runsDir, runId),
+    readOutput: async () => undefined,
     readView: async () => testView({ now: now(), runs: await index.read() }),
     search: createSearch({
       now: () => performance.now(),

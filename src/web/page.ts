@@ -82,12 +82,14 @@ export type PageParts = {
    * current: a reload would clear what someone is typing.
    */
   readonly reloads?: false;
+  /** True on a page that another one replaces when the run ends: the script then loads it whole. */
+  readonly ends?: true;
 };
 
 /** A whole dashboard page. */
 export function renderPage(
   view: View,
-  { body, current, refresh, reloads, title }: PageParts,
+  { body, current, ends, refresh, reloads, title }: PageParts,
 ): RenderedPage {
   const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const live = refresh !== undefined;
@@ -108,6 +110,7 @@ export function renderPage(
             data-now="${view.now.getTime()}"
             data-zone="${zone}"
             ${live && html`data-refresh="${refresh}"`}
+            ${ends && new SafeHtml('data-ends')}
           >
             ${headerOf(view, current, live)} ${body}
           </div>
@@ -172,6 +175,16 @@ export function renderNotFound(): RenderedPage {
       </p>
       <p><a href="/runs">See the runs it has</a></p>`,
   );
+}
+
+/** A part of a page, which the script reads to bring its own up to date. */
+export function renderPart(part: SafeHtml): RenderedPage {
+  return {
+    html: html`<!doctype html>
+      <title>Hugi</title>
+      ${part}`.markup,
+    status: 200,
+  };
 }
 
 export function renderBusy(): RenderedPage {

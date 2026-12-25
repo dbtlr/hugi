@@ -12,9 +12,12 @@ import { BROWSER_IDLE_MS } from '../pairing/store';
 import type { PairingStore } from '../pairing/store';
 import { RUN_DIRECTORY_NAME } from '../runs/store';
 import { renderHome } from './home';
+import { outputSection } from './live-page';
+import type { OutputView } from './live-page';
 import {
   renderBusy,
   renderNotFound,
+  renderPart,
   renderUnexpectedError,
   renderWrongHost,
   renderWrongMethod,
@@ -54,6 +57,7 @@ export const PAIRING_PATH = '/pair';
 
 const HOME_PATH = '/';
 const RUNS_PATH = '/runs';
+const OUTPUT_SUFFIX = '/output';
 
 /** Seconds after which a browser may repeat a search that was one too many. */
 const BUSY_RETRY_SECONDS = 5;
@@ -80,6 +84,8 @@ export type RunPageContext = {
   /** What the pages are drawn from, as it is now. */
   readonly readView: () => Promise<View>;
   readonly search: Search;
+  /** The current step's output of the active run; undefined for any other run. */
+  readonly readOutput: (runId: string) => Promise<OutputView | undefined>;
   readonly now: () => Date;
   readonly log: Readonly<Record<'error' | 'info' | 'warn', (message: string) => void>>;
 };
@@ -94,6 +100,13 @@ export function runIdOfPath(pathname: string): string | undefined {
   const match = /^\/runs\/(?<id>[^/]+)$/u.exec(pathname);
   const id = match?.groups?.id;
   return id !== undefined && RUN_DIRECTORY_NAME.test(id) ? id : undefined;
+}
+
+/** The run whose live output a path names. */
+function outputOfPath(pathname: string): string | undefined {
+  return pathname.endsWith(OUTPUT_SUFFIX)
+    ? runIdOfPath(pathname.slice(0, -OUTPUT_SUFFIX.length))
+    : undefined;
 }
 
 function respond(page: RenderedPage, method: string, extra: Record<string, string> = {}): Response {
@@ -271,13 +284,14 @@ async function answerPaired(
   const { method } = request;
   const pathname = pathnameOf(request);
   const runId = runIdOfPath(pathname);
+  const outputOf = outputOfPath(pathname);
   const isFile = pathname === SCRIPT_PATH || pathname === STYLES_PATH;
   const isPage =
     pathname === HOME_PATH ||
     pathname === PAIRING_PATH ||
     pathname === RUNS_PATH ||
     runId !== undefined;
-  if (!isFile && !isPage) {
+  if (!isFile && !isPage && outputOf === undefined) {
     return respond(renderNotFound(), method, paired);
   }
   if (method === 'POST' && isPage) {
@@ -286,6 +300,12 @@ async function answerPaired(
   }
   if (!isRead(method)) {
     return respond(renderWrongMethod(), method, { Allow: ALLOWED_METHODS, ...paired });
+  }
+  if (outputOf !== undefined) {
+    const output = await context.readOutput(outputOf);
+    const part =
+      output === undefined ? renderNotFound() : renderPart(outputSection(outputOf, output));
+    return respond(part, method, paired);
   }
   switch (pathname) {
     case SCRIPT_PATH: {

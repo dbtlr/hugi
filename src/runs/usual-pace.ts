@@ -4,18 +4,25 @@
  * is found by its repository and status name, so it keeps its pace when its workflow file moves.
  */
 import { statusNameKey } from '../github/status-name';
-import type { FinishedRecord, RunRecord } from './record';
+import type { FinishedRecord, RecordedStep, RunRecord } from './record';
 
 const MOST_PASSES = 30;
 const FEWEST_PASSES = 5;
 
 export type LaneName = { readonly repository: string; readonly statusName: string };
 
+/** A step by its name, and by how many steps of its run with that name come before it. */
+export type StepName = { readonly name: string; readonly nth: number };
+
 export type UsualPaces = {
   /** The usual duration of a run of the lane that starts at `startedAt`, in milliseconds. */
   readonly ofLane: (lane: LaneName, startedAt: string) => number | undefined;
-  /** The usual duration of the lane's step with this name, in milliseconds. */
-  readonly ofStep: (lane: LaneName, step: string, startedAt: string) => number | undefined;
+  /** The usual duration of a step of the lane, in milliseconds. */
+  readonly ofStep: (lane: LaneName, step: StepName, startedAt: string) => number | undefined;
+  /** The usual time from the start of a run of the lane to the start of a step, in milliseconds. */
+  readonly startOfStep: (lane: LaneName, step: StepName, startedAt: string) => number | undefined;
+  /** The usual one-minute load average as a run of the lane starts. */
+  readonly loadOf: (lane: LaneName, startedAt: string) => number | undefined;
 };
 
 /** The time between two ISO 8601 times, in milliseconds. */
@@ -34,11 +41,37 @@ function median(values: readonly number[]): number | undefined {
   return upper === undefined || lower === undefined ? undefined : (lower + upper) / 2;
 }
 
-function stepDuration(run: FinishedRecord, name: string): number | undefined {
-  const step = run.steps.find((each) => each.name === name && each.endedAt !== undefined);
+/**
+ * The names of a run's steps, in order. A step that was resolved before the run never runs, so it
+ * takes no place among the steps that share its name.
+ */
+export function stepNamesOf(
+  steps: readonly { readonly name: string; readonly outcome?: string }[],
+): StepName[] {
+  const seen = new Map<string, number>();
+  return steps.map(({ name, outcome }) => {
+    const nth = seen.get(name) ?? 0;
+    if (outcome !== 'resolved') {
+      seen.set(name, nth + 1);
+    }
+    return { name, nth };
+  });
+}
+
+function stepOf(run: FinishedRecord, { name, nth }: StepName): RecordedStep | undefined {
+  return run.steps.filter((step) => step.name === name && step.outcome !== 'resolved')[nth];
+}
+
+function stepDuration(run: FinishedRecord, name: StepName): number | undefined {
+  const step = stepOf(run, name);
   return step?.startedAt === undefined || step.endedAt === undefined
     ? undefined
     : durationMs(step.startedAt, step.endedAt);
+}
+
+function stepStart(run: FinishedRecord, name: StepName): number | undefined {
+  const startedAt = stepOf(run, name)?.startedAt;
+  return startedAt === undefined ? undefined : durationMs(run.startedAt, startedAt);
 }
 
 /** The usual paces that `records`, in any order, give. */
@@ -83,8 +116,10 @@ export function usualPaces(records: readonly RunRecord[]): UsualPaces {
   };
 
   return {
+    loadOf: (lane, startedAt) => usual(lane, startedAt, (run) => run.host?.start?.loadAverage?.m1),
     ofLane: (lane, startedAt) =>
       usual(lane, startedAt, (run) => durationMs(run.startedAt, run.endedAt)),
     ofStep: (lane, step, startedAt) => usual(lane, startedAt, (run) => stepDuration(run, step)),
+    startOfStep: (lane, step, startedAt) => usual(lane, startedAt, (run) => stepStart(run, step)),
   };
 }

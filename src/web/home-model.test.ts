@@ -73,27 +73,33 @@ describe('the heading', () => {
   test('a run within its usual pace shows how far it is and when it should finish', () => {
     const { record, run } = active(1);
     expect(headlineOf(view([record, ...PASSES], { run }))).toMatchObject({
-      expectedEnd: NOW.getTime() + 3 * MIN,
       kind: 'running',
-      overMs: 0,
-      progress: 0.25,
+      progress: {
+        pace: {
+          behindMs: 0,
+          expectedEnd: NOW.getTime() + 3 * MIN,
+          placeMs: MIN,
+          usualMs: 4 * MIN,
+        },
+      },
     });
   });
 
-  test('a run past its usual pace says by how much, and stops short of the flag', () => {
+  test('a run past its usual pace is behind it, and stops short of the flag', () => {
     const { record, run } = active(6);
     expect(headlineOf(view([record, ...PASSES], { run }))).toMatchObject({
       kind: 'running',
-      overMs: 2 * MIN,
-      progress: 1,
+      progress: {
+        pace: { behindMs: 2 * MIN, expectedEnd: NOW.getTime(), placeMs: 4 * MIN },
+      },
     });
   });
 
   test('a run with no usual pace has neither a finish time nor progress', () => {
     const { record, run } = active(3);
     const headline = headlineOf(view([record], { run }));
-    expect(headline).toMatchObject({ kind: 'running', overMs: 0, progress: 0 });
-    expect(headline).not.toHaveProperty('expectedEnd');
+    expect(headline).toMatchObject({ kind: 'running' });
+    expect(headline).not.toHaveProperty('progress.pace');
   });
 
   test('a run is trying again when the last commit of its pull request failed', () => {

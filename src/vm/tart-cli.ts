@@ -155,7 +155,8 @@ async function execInVm(
   }
   // An exec the caller aborted reports the signal's exit code, as the caller expects.
   if (outcome.kind === 'completed' || outcome.cause === 'abort') {
-    return { exitCode: outcome.exitCode };
+    const abandoned = outcome.kind === 'killed' && outcome.abandoned === true;
+    return { exitCode: outcome.exitCode, ...(abandoned ? { abandoned } : {}) };
   }
   throw overrun(`tart exec ${vm}`, vm, outcome);
 }

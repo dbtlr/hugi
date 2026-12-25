@@ -1,6 +1,7 @@
 import { explainingStep } from '../runs/describe';
 /** Home, drawn (docs/reference/dashboard.md, "Home"). `home-model.ts` works out what it shows. */
 import type { FinishedRecord, RunRecord } from '../runs/record';
+import { placeAtFailure } from '../runs/run-pace';
 import { durationMs } from '../runs/usual-pace';
 import type { LaneName } from '../runs/usual-pace';
 import type { QueuedLane } from '../service/state';
@@ -10,13 +11,16 @@ import { html } from './html';
 import type { HtmlValue, SafeHtml } from './html';
 import { LIVE, renderPage } from './page';
 import type { RenderedPage } from './page';
+import type { Progress } from './progress';
 import { trackOf } from './track';
+import type { TrackStep } from './track';
 import { laneOf } from './view';
 import type { View } from './view';
 import {
   comparison,
   duration,
   fullWhen,
+  ON_PACE_MS,
   repositoryName,
   shortSha,
   spelledDuration,
@@ -41,27 +45,86 @@ function changeOf({ commit, pullRequest }: RunRecord): SafeHtml {
     : html`Pull request <b>#${pullRequest.number}</b>`;
 }
 
-function runningCopy(view: View, headline: Extract<Headline, { kind: 'running' }>) {
-  const { expectedEnd, overMs, run, tryingAgain } = headline;
-  const name = nameOf(view, laneOf(run));
-  const past = overMs >= 1000;
-  const doing = tryingAgain
-    ? ' is trying again after its last commit failed.'
-    : html` started at ${when(view, Date.parse(run.startedAt))}.`;
-  const usual = view.paces.ofLane(laneOf(run), run.startedAt);
-  let finish: HtmlValue = 'Hugi has too few passes of this lane to say when it should finish.';
-  if (expectedEnd !== undefined && usual !== undefined) {
-    finish = past
-      ? html`It usually takes ${duration(usual)}.`
-      : html`It should finish near ${when(view, expectedEnd)}.`;
+/** How a run goes, as the heading says it. */
+function paceHeading(name: string, { failed, pace, verdict }: Progress): string {
+  if (verdict === 'none') {
+    return `${name} ended without a verdict`;
   }
+  if (failed !== undefined) {
+    return `${name} failed at ${failed.name}`;
+  }
+  if (pace === undefined) {
+    return `${name} is running`;
+  }
+  const { behindMs } = pace;
+  if (Math.abs(behindMs) < ON_PACE_MS) {
+    return `${name} is on pace`;
+  }
+  return behindMs > 0
+    ? `${name} is ${spelledDuration(behindMs)} behind its usual pace`
+    : `${name} is ${spelledDuration(-behindMs)} ahead of its usual pace`;
+}
+
+/** When a run should finish, or why Hugi does not say. */
+function finishWords(view: View, { failed, pace, phase, steps, verdict }: Progress): HtmlValue {
+  const current = steps.find((step) => step.state === 'running');
+  const at = current && html` It is at <b>${current.name}</b>.`;
+  if (phase === 'over' && (failed !== undefined || verdict === 'none')) {
+    return 'Hugi is cleaning up.';
+  }
+  if (failed !== undefined) {
+    return html`Hugi still runs the steps that apply after a failure.${at}`;
+  }
+  if (pace === undefined) {
+    return html`Hugi has too few passes of this lane to say when it should finish.${at}`;
+  }
+  return pace.expectedEnd > view.now.getTime()
+    ? html`It should finish near ${when(view, pace.expectedEnd)}.`
+    : html`It usually takes ${duration(pace.usualMs)}.`;
+}
+
+function runningCopy(view: View, headline: Extract<Headline, { kind: 'running' }>) {
+  const { progress, run, tryingAgain } = headline;
+  const doing =
+    tryingAgain && progress.failed === undefined
+      ? ' is trying again after its last commit failed.'
+      : html` started at ${when(view, Date.parse(run.startedAt))}.`;
   return {
     actions: html`<a class="btn" href="${pathOf(run)}">Watch the run</a>`,
-    heading: past
-      ? `${name} is ${spelledDuration(overMs)} past its usual pace`
-      : `${name} is running`,
-    lede: html`${changeOf(run)}${doing} ${finish}`,
+    heading: paceHeading(nameOf(view, laneOf(run)), progress),
+    lede: html`${changeOf(run)}${doing} ${finishWords(view, progress)}`,
   };
+}
+
+/** The run on the track: where it is, where its usual pace would be, and its steps. */
+function runningTrack(view: View, { progress, run }: Extract<Headline, { kind: 'running' }>) {
+  const { failed, pace, steps } = progress;
+  const usualMs = view.paces.ofLane(laneOf(run), run.startedAt);
+  if (usualMs === undefined) {
+    return trackOf(undefined, 'A run is on the track.');
+  }
+  const elapsedMs = view.now.getTime() - Date.parse(run.startedAt);
+  // Without a verdict, the run stands where its last step left it.
+  const last = failed ?? steps.findLast((step) => step.state === 'finished');
+  const placeMs =
+    pace?.placeMs ?? (last === undefined ? 0 : placeAtFailure(steps, last, run.startedAt));
+  const share = Math.min(1, placeMs / usualMs);
+  const current = steps.find((step) => step.state === 'running');
+  return trackOf(
+    {
+      place: share,
+      steps: steps.flatMap(({ name, state, usualMs: takes, usualStartMs: from }): TrackStep[] => {
+        const isCurrent = state === 'running';
+        if (from !== undefined && takes !== undefined) {
+          return [{ current: isCurrent, from: from / usualMs, name, to: (from + takes) / usualMs }];
+        }
+        // A step that is new to the lane has no stretch of its own. Its name goes with the runner.
+        return isCurrent ? [{ current: true, name }] : [];
+      }),
+      ...(pace === undefined ? {} : { usual: elapsedMs / usualMs }),
+    },
+    `The run is ${Math.round(share * 100)} percent of the way through its usual time.${current === undefined ? '' : ` The current step is ${current.name}.`}`,
+  );
 }
 
 /** Why the Mac holds the lane, from its load and the limit when the load is what holds it. */
@@ -103,12 +166,7 @@ function heroOf(view: View): Hero {
   const headline = headlineOf(view);
   switch (headline.kind) {
     case 'running': {
-      const { expectedEnd, progress } = headline;
-      const label =
-        expectedEnd === undefined
-          ? 'A run is on the track.'
-          : `The run has used ${Math.round(progress * 100)} percent of its usual time.`;
-      return { ...runningCopy(view, headline), track: trackOf(progress, label) };
+      return { ...runningCopy(view, headline), track: runningTrack(view, headline) };
     }
     case 'preparing': {
       return {

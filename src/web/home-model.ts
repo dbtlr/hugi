@@ -2,8 +2,10 @@
 import type { FinishedRecord, RunRecord } from '../runs/record';
 import { durationMs } from '../runs/usual-pace';
 import type { QueuedLane, ServiceRun } from '../service/state';
+import { lastTryFailed, progressOf } from './progress';
+import type { Progress } from './progress';
 import type { View } from './view';
-import { activeRun, expectedEnd, laneOf } from './view';
+import { activeRun, laneOf } from './view';
 import { midnightOf } from './words';
 
 /** The time between two marks on today's axis. */
@@ -15,12 +17,7 @@ export type Headline =
   | {
       readonly kind: 'running';
       readonly run: RunRecord;
-      /** The elapsed time as a share of the usual pace, 1 at most; 0 with no usual pace. */
-      readonly progress: number;
-      /** How long the run is past its usual pace; 0 when it is not. */
-      readonly overMs: number;
-      /** Epoch milliseconds; absent with no usual pace. */
-      readonly expectedEnd?: number;
+      readonly progress: Progress;
       /** Whether the last run of this lane for the pull request was of another commit, and failed. */
       readonly tryingAgain: boolean;
     }
@@ -39,40 +36,15 @@ function lastFinished(runs: readonly RunRecord[]): FinishedRecord[] {
     .toSorted((left, right) => Date.parse(right.endedAt) - Date.parse(left.endedAt));
 }
 
-function isRetryAfterFailure({ runs }: View, run: RunRecord): boolean {
-  const last = runs.find(
-    (each) =>
-      isFinished(each) &&
-      run.pullRequest !== undefined &&
-      each.pullRequest?.number === run.pullRequest.number &&
-      each.repository === run.repository &&
-      each.lane.statusName === run.lane.statusName &&
-      each.startedAt < run.startedAt,
-  );
-  return (
-    last !== undefined &&
-    isFinished(last) &&
-    last.verdict === 'fail' &&
-    last.commit.head !== run.commit.head
-  );
-}
-
 export function headlineOf(view: View): Headline {
-  const { now, state } = view;
+  const { state } = view;
   const run = activeRun(view);
   if (run !== undefined) {
-    const end = expectedEnd(view, run);
-    const startedAt = Date.parse(run.startedAt);
     return {
       kind: 'running',
-      overMs: end === undefined ? 0 : Math.max(0, now.getTime() - end),
-      progress:
-        end === undefined
-          ? 0
-          : Math.min(1, Math.max(0, (now.getTime() - startedAt) / (end - startedAt))),
+      progress: progressOf(view, run),
       run,
-      tryingAgain: isRetryAfterFailure(view, run),
-      ...(end === undefined ? {} : { expectedEnd: end }),
+      tryingAgain: lastTryFailed(view, run) !== undefined,
     };
   }
   if (state.run !== undefined) {
@@ -130,8 +102,9 @@ export type UpNext = {
 
 export function upNextOf(view: View): UpNext[] {
   const run = activeRun(view);
-  const end = run === undefined ? undefined : expectedEnd(view, run);
-  let free = end !== undefined && end >= view.now.getTime() ? end : undefined;
+  const end = run === undefined ? undefined : progressOf(view, run).pace?.expectedEnd;
+  // A run that should have ended by now gives no time for the next one.
+  let free = end !== undefined && end > view.now.getTime() ? end : undefined;
   return (view.state.queue?.lanes ?? []).map((lane) => {
     const usualMs = view.paces.ofLane(lane, view.now.toISOString());
     const startsAt = lane.wait.kind === 'turn' ? free : undefined;

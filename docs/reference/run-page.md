@@ -57,12 +57,79 @@ and any [wait for a quiet host](records.md#host-wait). **How it ran** shows the
 tool choice, the [image](records.md#image), and the version of Hugi. The page
 leaves out each fact that an older record lacks.
 
-A running record has no steps yet. The page shows the lane, commit, and start time.
-For the coordinator's [active run](coordinator.md#service-state), it adds the
-elapsed time and, with a usual pace, the expected finish. For the first six hours it
-[updates itself](dashboard.md#updates). A killed process can leave an unfinished
-record. If the run is not the active one, the page says that the run is a manual one
-or did not finish. It cannot tell which.
+The coordinator's [active run](coordinator.md#service-state) has a [live page](#live-run).
+Any other unfinished record shows only the lane, commit, and start time, because a
+[running record](records.md#record-contents) has no steps. The page says that the
+run is a manual one or did not finish. It cannot tell which. A killed process can
+leave such a record.
+
+The page of the active run [updates itself](dashboard.md#updates) until the run ends.
+The page of any other unfinished run does so for the first six hours after it started.
+
+## Live run
+
+The page of the active run fills the width, without the run list. Its heading is the
+lane. Below it are the pull request, the head commit, and the tested merge, as on the
+page of a finished run. The page then shows the elapsed time, the
+[pace](dashboard.md#pace-of-a-run-in-progress), the expected finish, and the Mac's load
+at the start beside the load that is usual for the lane. It leaves out each fact that it
+does not have. **How it ran** and the link to GitHub appear once the run ends. The page
+then loads again as the page of a finished run.
+
+**Splits** lists the steps in the order they run. Steps that Hugi
+[resolved before the run](../supported-actions.md) are not in it.
+
+| Step | What its row shows |
+| --- | --- |
+| Passed | Its duration, its usual time, and the difference. |
+| Failed or timed out | Its duration, its usual time, and its outcome in place of the difference. |
+| Current | Its time so far, its usual time, and `running`. |
+| Not started | Its name and its usual time. A condition can still skip it. |
+| Skipped | `did not run`. |
+
+A step stays current until Hugi has read its command files and copied its log. Before
+the first step, the page says that Hugi is preparing the VM. After the last one, the steps are over, and
+it says that Hugi is cleaning up. No step is current then, and there is no output.
+
+If the last run of the lane for the same pull request tested another commit and
+failed, the page names the [step that explains it](records.md#which-step-explains-a-run)
+and says when that step usually starts. It stops once that step ends or is skipped in
+this run. The page says nothing if this run has no such step.
+
+The steps and the load at the start are in the coordinator's memory only. This page drops
+them when the finished record replaces them. Home drops them once Hugi has also posted
+the status. The page of a manual run never has them.
+
+### Live output
+
+Beside the steps, under the name of the current step, the page shows the end of its log:
+the last 200 lines within its last 64 KiB, as [log text](#log-text). Each answer replaces
+the one before. The page follows the output while the end is in view. If someone scrolls
+up or selects text, the page leaves the output as it is until the end is in view again.
+
+An answer names its step. If that is not the step that the page shows as current, the
+page asks for the steps at once, and shows the output only under its own step.
+
+Watching a run never changes its verdict.
+
+- Hugi reads the log only when a page asks. A page asks every two seconds while it is visible. No page asks when nobody has one open.
+- Hugi makes one read at a time, however many pages ask. A page that asks within one second of the last read of the same step gets that answer.
+- A read takes at most 64 KiB. If a step prints faster than that, the page misses the output in between.
+- A read in the VM has five seconds. Hugi starts no other read until that one's process is gone.
+- A read that fails or takes too long never counts toward the check that the VM still answers, and the step does not wait for it. Hugi logs the first one of each run as a warning.
+- Hugi abandons a read when its step ends, and shows nothing from it. The [step log](records.md) stays the record of what the step printed.
+
+Hugi performs some steps from the Mac: the checkout, **Tool environment**,
+**Install tools from mise config**, and `jdx/mise-action`. It writes their log on the Mac
+as they run, so it reads that file and not the VM. The other rules above still apply.
+
+If Hugi cannot read the output, the page says so and keeps the last output it has. A
+step that has printed nothing yet has a message of its own. If the output's address
+answers 404, the run has ended, and the page loads again. A browser that runs no script
+shows the steps and a note that live output needs one.
+
+If the page [loses contact](dashboard.md#updates), the current step's row says `last seen`
+in place of `running`. The output stays, and says when it stopped.
 
 ## Log text
 
@@ -112,6 +179,8 @@ A paired request gets the first answer that applies.
 | 303 | POST on `/`, `/pair`, `/runs`, or `/runs/<run id>`. The browser goes to the same address. A second tab that still shows the pairing page sends one. The code stays unused. |
 | 404 | A path that this table does not name. A trailing slash or partial ID is invalid. Only the [run list's queries](dashboard.md#run-list) have an effect. |
 | 405 | Another method. The response includes `Allow: GET, HEAD`. |
+| 200 | `/runs/<run id>/output` for the active run: the [live output](#live-output) and its step, as a part of a page. Before the first step and after the last, it says that no step runs. |
+| 404 | `/runs/<run id>/output` for any other run. |
 | 503 | A [search](dashboard.md#search) on `/runs` or `/runs/<run id>` while four others wait. The response includes `Retry-After: 5`. |
 | 200 | `/` or `/runs`. |
 | 404 | The run does not exist or retention removed it. A run must be a real direct child of the runs directory. |

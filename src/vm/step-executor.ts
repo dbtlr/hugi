@@ -27,6 +27,8 @@
  * until `ALWAYS_GRACE_MS` has passed. The run then ends as a `timeout`, whatever
  * those steps did; only an interrupt still turns it into a run without a verdict.
  */
+import { join } from 'node:path';
+
 import { messageOf } from '../errors';
 import type { ActionStep, PlanStep, RunStep, StepWhen } from '../lane/step-plan';
 import type { MiseActionResolution } from '../toolchain/types';
@@ -62,6 +64,7 @@ import type { GuestCall } from './housekeeping';
 import { openLogFile, stepLogName } from './logs';
 import { runMiseActionStep } from './mise-action-step';
 import type { RunRequest, StepResult } from './run-request';
+import type { RunWatch, WatchedStep } from './run-watch';
 import { shellQuote } from './shell';
 import { buildStepLauncher } from './step-launcher';
 import type { Clock, Tart } from './tart';
@@ -70,6 +73,7 @@ import {
   runMiseConfigStep,
   runToolEnvironment,
   MISE_CONFIG_STEP_NAME,
+  TOOL_ENVIRONMENT_STEP_NAME,
   workflowEnvironment,
 } from './tool-steps';
 
@@ -96,6 +100,8 @@ export type StepRunContext = {
   /** Clock time (ms) at which the job timeout expires. */
   readonly jobDeadline: number;
   readonly tuning: StepTuning;
+  /** Told which step runs. */
+  readonly watch?: RunWatch;
   readonly warn: (message: string) => void;
 };
 
@@ -496,6 +502,7 @@ async function runOneStep(
       waitForWork: true,
     },
   );
+  ctx.watch?.stepExited();
   if (!watched.ok) {
     throw new Error(`could not watch step ${step.index} "${step.name}" (${watched.why})`);
   }
@@ -621,6 +628,17 @@ function hostContext(ctx: StepRunContext): HostStepContext {
   };
 }
 
+/** Tell the watcher that a step starts, and where its output goes while it runs. */
+function announce(ctx: StepRunContext, step: WatchedStep, runsInGuest: boolean): void {
+  ctx.watch?.stepStarted(
+    { index: step.index, name: step.name },
+    ctx.wallTime(ctx.clock.now()),
+    runsInGuest
+      ? { kind: 'guest', path: stepFiles(step.index).log }
+      : { kind: 'host', path: join(ctx.request.logDir, stepLogName(step.index, step.name)) },
+  );
+}
+
 type Walk = {
   carried: CarriedState;
   failed: boolean;
@@ -688,6 +706,27 @@ function stepsOf(
   return install ? [install, ...planned] : planned;
 }
 
+/** Whether the runner performs the step, or it is an action that was resolved before the run. */
+function isPerformed(request: RunRequest, step: PlanStep | MiseConfigStep): boolean {
+  return (
+    step.kind !== 'action' ||
+    step.index === checkoutStepIndex(request.plan) ||
+    request.miseActions?.some((action) => action.index === step.index) === true
+  );
+}
+
+/** The steps the runner can perform for the request, in order. */
+export function performedSteps(request: RunRequest): WatchedStep[] {
+  const install = installToolsStep(request.tools);
+  return [
+    ...(install === undefined ? [] : [install]),
+    TOOL_ENVIRONMENT_STEP,
+    ...stepsOf(request, undefined).filter((step) => isPerformed(request, step)),
+  ].map(({ index, name }) => ({ index, name }));
+}
+
+const TOOL_ENVIRONMENT_STEP: WatchedStep = { index: 0, name: TOOL_ENVIRONMENT_STEP_NAME };
+
 /**
  * Compute the tool environment before the first plan step, after "Install tools" has passed when the
  * lane has one. It is recorded as a step whether it passes or fails, so its log is reachable; a
@@ -703,8 +742,10 @@ async function computeToolEnvironment(
   if (walk.stop || walk.jobTimeout || walk.failed || remainingMs <= 0) {
     return;
   }
+  announce(ctx, TOOL_ENVIRONMENT_STEP, false);
   const run = await runToolEnvironment(hostContext(ctx), ctx.request, ctx.pins, remainingMs);
   results.push(run.result);
+  ctx.watch?.stepSettled();
   if (run.end === 'exited' && run.result.outcome === 'success' && run.value) {
     walk.carried = { ...walk.carried, toolEnvironment: run.value };
     return;
@@ -926,7 +967,6 @@ export async function runSteps(ctx: StepRunContext, results: StepResult[]): Prom
     stop: undefined,
     toolEnvironmentTried: false,
   };
-  const checkoutIndex = checkoutStepIndex(ctx.request.plan);
   const install = installToolsStep(ctx.request.tools);
   const miseActions = new Map(ctx.request.miseActions?.map((action) => [action.index, action]));
   const conditionHolds = (when: StepWhen): boolean =>
@@ -938,10 +978,8 @@ export async function runSteps(ctx: StepRunContext, results: StepResult[]): Prom
       await computeToolEnvironment(ctx, walk, results);
     }
     const miseAction = step.kind === 'action' ? miseActions.get(step.index) : undefined;
-    const performed =
-      step.kind !== 'action' || step.index === checkoutIndex || miseAction !== undefined;
     const wanted = step.kind === 'mise-config' ? walk.checkedOut : true;
-    if (walk.stop || !performed || !wanted || !conditionHolds(step.when)) {
+    if (walk.stop || !isPerformed(ctx.request, step) || !wanted || !conditionHolds(step.when)) {
       results.push(skipped(step));
       continue;
     }
@@ -965,8 +1003,10 @@ export async function runSteps(ctx: StepRunContext, results: StepResult[]): Prom
       results.push(skipped(step));
       continue;
     }
+    announce(ctx, step, step.kind === 'run');
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
     await performWithinJob(ctx, step, miseAction, walk, results);
+    ctx.watch?.stepSettled();
   }
   return outcomeOf(ctx, walk);
 }
