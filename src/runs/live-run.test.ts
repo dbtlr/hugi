@@ -244,10 +244,7 @@ describe('the output of a step', () => {
   });
 
   test('may be bytes that are not UTF-8', async () => {
-    const bytes = Buffer.concat([
-      Buffer.alloc(LIVE_READ_BYTES, 0xe9),
-      Buffer.from('\nlast line\n'),
-    ]);
+    const bytes = Buffer.concat([Buffer.alloc(LIVE_READ_BYTES, 233), Buffer.from('\nlast line\n')]);
     const { answer, warnings } = await readBack(bytes);
     expect(answer).toMatchObject({ cut: true, unreadable: false });
     expect(answer?.text?.endsWith('\uFFFD\nlast line\n')).toBe(true);
