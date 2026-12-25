@@ -17,6 +17,8 @@ under `$XDG_STATE_HOME/hugi/runs`. This example uses the default location.
 Hugi writes a `running` record before boot. It replaces that record with
 a `finished` record when the run ends. Each write is atomic. A source,
 workflow, or tool resolution error before this stage leaves no record.
+Hugi does not write to the record in between, so a `running` record has no steps.
+The [live page](run-page.md#live-run) gets them from the coordinator's memory.
 
 | Stage | Information |
 | --- | --- |

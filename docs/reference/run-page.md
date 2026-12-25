@@ -57,12 +57,62 @@ and any [wait for a quiet host](records.md#host-wait). **How it ran** shows the
 tool choice, the [image](records.md#image), and the version of Hugi. The page
 leaves out each fact that an older record lacks.
 
-A running record has no steps yet. The page shows the lane, commit, and start time.
-For the coordinator's [active run](coordinator.md#service-state), it adds the
-elapsed time and, with a usual pace, the expected finish. For the first six hours it
-[updates itself](dashboard.md#updates). A killed process can leave an unfinished
-record. If the run is not the active one, the page says that the run is a manual one
-or did not finish. It cannot tell which.
+The coordinator's [active run](coordinator.md#service-state) has a [live page](#live-run).
+Any other unfinished record shows only the lane, commit, and start time, because a
+[running record](records.md#record-contents) has no steps. The page says that the
+run is a manual one or did not finish. It cannot tell which. A killed process can
+leave such a record.
+
+For the first six hours after a run starts, the page of an unfinished run
+[updates itself](dashboard.md#updates).
+
+## Live run
+
+The page of the active run fills the width, without the run list. It shows the
+elapsed time, the [pace](dashboard.md#pace-of-a-run-in-progress), the expected
+finish, and the Mac's load at the start beside the load that is usual for the lane.
+It leaves out each fact that it does not have. When the run ends, the page loads
+again as the page of a finished run.
+
+**Splits** lists the steps in the order they run. Steps that Hugi
+[resolved before the run](../supported-actions.md) are not in it.
+
+| Step | What its row shows |
+| --- | --- |
+| Finished | Its outcome, its duration, its usual time, and the difference. |
+| Current | Its time so far, its usual time, and `running`. |
+| Not started | Its name and its usual time. A condition can still skip it. |
+| Skipped | `did not run`. |
+
+Before the first step, the page says that Hugi is preparing the VM.
+
+If the last run of the lane for the same pull request tested another commit and
+failed, the page names the [step that explains it](records.md#which-step-explains-a-run)
+and says when that step usually starts. It stops once that step ends in this run. The
+page says nothing if this run has no step with that name.
+
+The steps are in the coordinator's memory only. They are gone when the run ends,
+and the finished record replaces them. The page of a manual run never has them.
+
+### Live output
+
+Beside the steps, the page shows the end of the current step's log: the last 200
+lines within its last 64 KiB, as [log text](#log-text). It follows the output while the
+end is in view. If someone scrolls up or selects text, the page leaves the view where
+it is.
+
+Watching a run never changes its verdict.
+
+- Hugi reads the log only when a page asks. A page asks every two seconds while it is visible. No page asks when nobody has one open.
+- Hugi makes one read at a time, however many pages ask. A page that asks within one second of the last read gets that answer.
+- A read takes at most 64 KiB. Hugi stops one that brings more. If a step prints faster than that, the page misses the output in between.
+- A read has five seconds. Hugi starts no other read until that one's process is gone.
+- A read that fails or takes too long never counts toward the check that the VM still answers, and the step does not wait for it. Hugi logs the first one of each run as a warning.
+- Hugi abandons a read when its step ends. The [step log](records.md), which Hugi copies after the step ends, stays the record of what the step printed.
+
+If Hugi cannot read the output, the page says so and keeps the last output it has. A
+step that has printed nothing yet has a message of its own. A browser that runs no
+script shows the steps and a note that live output needs one.
 
 ## Log text
 
@@ -109,6 +159,8 @@ A paired request gets the first answer that applies.
 | --- | --- |
 | 200 | GET or HEAD on `/hugi.js`, or on `/hugi.css`, the pages' styles. |
 | 303 | GET or HEAD on `/pair`. The browser goes to `/`. |
+| 404 | `/runs/<run id>/output` for a run that is not the active one, with any method. |
+| 200 | GET or HEAD on `/runs/<run id>/output`: the [live output](#live-output) as a part of a page. |
 | 303 | POST on `/`, `/pair`, `/runs`, or `/runs/<run id>`. The browser goes to the same address. A second tab that still shows the pairing page sends one. The code stays unused. |
 | 404 | A path that this table does not name. A trailing slash or partial ID is invalid. Only the [run list's queries](dashboard.md#run-list) have an effect. |
 | 405 | Another method. The response includes `Allow: GET, HEAD`. |
