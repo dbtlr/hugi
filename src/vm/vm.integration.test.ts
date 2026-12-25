@@ -21,6 +21,7 @@ import { createLiveRun, LIVE_READ_BYTES } from '../runs/live-run';
 import type { LiveOutput } from '../runs/live-run';
 import { openHostSource } from '../source/host-source';
 import type { GuestSource } from '../source/host-source';
+import { isMapping } from '../yaml/strict';
 import { systemClock } from './clock';
 import { withoutToolEnvironment } from './fake-tart';
 import { stepFiles } from './guest-paths';
@@ -135,8 +136,24 @@ async function listVms(): Promise<ListedVm[]> {
   }));
 }
 
-async function vmsRunning(): Promise<string[]> {
-  return (await listVms()).filter((vm) => vm.running).map((vm) => vm.name);
+/** Whether a VM runs macOS. One that is gone by now, or that tart cannot describe, counts as such. */
+async function isMacGuest(name: string): Promise<boolean> {
+  try {
+    const { stdout } = await execFileAsync('tart', ['get', name, '--format', 'json'], {
+      encoding: 'utf8',
+      timeout: TART_LIST_TIMEOUT_MS,
+    });
+    const about: unknown = JSON.parse(stdout);
+    return !(isMapping(about) && about.OS === 'linux');
+  } catch {
+    return true;
+  }
+}
+
+async function macGuestsRunning(): Promise<string[]> {
+  const running = (await listVms()).filter((vm) => vm.running).map((vm) => vm.name);
+  const isMac = await Promise.all(running.map(isMacGuest));
+  return running.filter((_, index) => isMac[index]);
 }
 
 /** Fails, naming them, when a VM of the prefix is left over from an earlier run. */
@@ -151,16 +168,17 @@ async function assertNoLeftoverVms(prefix: string): Promise<void> {
 
 /**
  * macOS allows two macOS guests at once. Each test runs one VM and has none
- * running between tests, so wait while any other VM runs, whoever's it is: with
- * both slots taken, the service's lanes cannot boot. Then require that no VM of the prefix the test will name its own
- * under is left over, so the test's own "leaves no VM" checks mean something.
+ * running between tests, so wait while any other macOS guest runs, whoever's it
+ * is: with both slots taken, the service's lanes cannot boot. Then require that
+ * no VM of the prefix the test will name its own under is left over, so the
+ * test's own "leaves no VM" checks mean something.
  */
 async function waitForFreeSlot(vmPrefix = VM_NAME_PREFIX): Promise<void> {
   const until = Date.now() + SLOT_WAIT_MS;
   // oxlint-disable-next-line no-await-in-loop -- sequential by design
-  while ((await vmsRunning()).length > 0) {
+  while ((await macGuestsRunning()).length > 0) {
     if (Date.now() > until) {
-      throw new Error('gave up waiting for another VM to stop');
+      throw new Error('gave up waiting for another macOS guest to stop');
     }
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
     await new Promise((resolve) => setTimeout(resolve, SLOT_POLL_MS));
