@@ -343,7 +343,15 @@ function serviceGitHub(ports: ServePorts, config: HugiConfig, setup: ServeSetup)
     rateLimit,
     reporter,
     requiredLanes: createRequiredLanes({ clock, github, log, rateLimit }),
-    runAgain: createRunAgain({ clock, github, log, now, rateLimit, reporter }),
+    runAgain: createRunAgain({
+      allowlist: config.allowlist,
+      clock,
+      github,
+      log,
+      now,
+      rateLimit,
+      reporter,
+    }),
   };
 }
 

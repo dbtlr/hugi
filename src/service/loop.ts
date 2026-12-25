@@ -464,18 +464,17 @@ export async function runCoordinator(
       if (rateLimit.holds()) {
         continue;
       }
-      // oxlint-disable-next-line no-await-in-loop -- one post at a time
-      const failure = await runAgain.inOrder(key, async () =>
-        unposted.has(key)
-          ? await post(key, `the ${verdict.status.state} status of ${describeLane(verdict)}`, () =>
-              reporter.reportLane(verdict.target, verdict.lane, verdict.status),
-            )
-          : 'replaced',
-      );
-      if (failure === 'replaced') {
-        // Someone asked to run the lane again meanwhile, so it is a candidate like any other.
+      if (runAgain.posts.isBusy(key)) {
+        // Someone asks to run the lane again, which replaces this status. The poll does not wait
+        // for that. If GitHub refuses it, a later poll posts this one.
         continue;
       }
+      // oxlint-disable-next-line no-await-in-loop -- one post at a time
+      const failure = await runAgain.posts.run(key, () =>
+        post(key, `the ${verdict.status.state} status of ${describeLane(verdict)}`, () =>
+          reporter.reportLane(verdict.target, verdict.lane, verdict.status),
+        ),
+      );
       if (failure === undefined) {
         unposted.delete(key);
         posted.add(key);
@@ -623,7 +622,7 @@ export async function runCoordinator(
     }
     waits.delete(key);
     log.info(`${describeLane(candidate)}: ${status.state === 'error' ? 'canceled' : status.state}`);
-    const failure = await runAgain.inOrder(key, () =>
+    const failure = await runAgain.posts.run(key, () =>
       post(key, `the ${status.state} status of ${describeLane(candidate)}`, () =>
         reporter.reportLane(target, lane, status),
       ),
@@ -728,14 +727,19 @@ export async function runCoordinator(
               runId: start.runId,
               vmId: start.vmId,
             });
-            await postPending(candidate, 'the pending status', 'the run goes ahead', () =>
-              runAgain.inOrder(laneKey(candidate), () =>
+            const isBusy = runAgain.posts.isBusy(laneKey(candidate));
+            const posted = postPending(candidate, 'the pending status', 'the run goes ahead', () =>
+              runAgain.posts.run(laneKey(candidate), () =>
                 reporter.reportLane(start.target, start.lane, {
                   runId: start.runId,
                   state: 'pending',
                 }),
               ),
             );
+            // Behind a person's request the status takes its turn, and the VM boots meanwhile.
+            if (!isBusy) {
+              await posted;
+            }
           },
         },
         background,
@@ -855,10 +859,12 @@ export async function runCoordinator(
   let polledAt: number | undefined;
   while (!signal.aborted) {
     if (polledAt !== undefined) {
-      const due = nextPollAt(polledAt) - clock.now();
-      if (due > 0) {
+      // A request of the dashboard can meet a rate limit meanwhile, which puts the poll off.
+      while (!signal.aborted && nextPollAt(polledAt) > clock.now()) {
         // oxlint-disable-next-line no-await-in-loop -- the loop waits for its next poll
-        await clock.sleep(due, signal);
+        await reportHold();
+        // oxlint-disable-next-line no-await-in-loop -- the loop waits for its next poll
+        await clock.sleep(nextPollAt(polledAt) - clock.now(), signal);
       }
       if (signal.aborted) {
         return;

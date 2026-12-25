@@ -20,8 +20,8 @@ function status(overrides: Partial<PostedStatus> = {}): PostedStatus {
 }
 
 /** The entries of `SHA`, a commit on the default branch unless told otherwise. */
-function entriesOf(statuses: readonly PostedStatus[], onDefaultBranch = true) {
-  return laneEntries({ botLogin: BOT, commit: SHA, onDefaultBranch }, statuses);
+function entriesOf(statuses: readonly PostedStatus[], onlyPushed = true) {
+  return laneEntries({ botLogin: BOT, commit: SHA, onlyPushed }, statuses);
 }
 
 /** A status posted at `minute` past noon. */

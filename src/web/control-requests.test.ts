@@ -167,6 +167,18 @@ test('a browser that is not paired does nothing, and learns nothing of the run',
   expect(cancel.asked()).toBeUndefined();
 });
 
+test('a control of a browser that is no longer paired is not a wrong code', async () => {
+  const { send } = await service();
+  for (let press = 0; press < 12; press += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- one request at a time
+    const response = await send(CANCEL, { cookie: '' });
+    expect(response.status).toBe(403);
+    // oxlint-disable-next-line no-await-in-loop -- one request at a time
+    expect(await response.text()).not.toContain('wrong');
+  }
+  expect(pairing.limit.stoppedForMs()).toBe(0);
+});
+
 test('a pairing page left open at a control only leads to the run', async () => {
   const { asked, cancel, send } = await service();
   for (const [path, page] of [

@@ -35,11 +35,13 @@ export async function compareRepository(deps: ComparisonDeps): Promise<Compariso
   const { reader, repository, window } = deps;
   const collected = await collectCommits(reader, repository, window);
   const entries: LaneEntry[] = [];
+  const pullRequestHeads = new Set(collected.pullRequestRuns.map((run) => run.headSha));
   for (const commit of collected.commits) {
     // oxlint-disable-next-line no-await-in-loop -- one request at a time keeps the reserve exact
     const statuses = await reader.statusList(repository, commit);
-    const onDefaultBranch = collected.branchCommits.has(commit);
-    entries.push(...laneEntries({ botLogin: deps.botLogin, commit, onDefaultBranch }, statuses));
+    // A merge puts a pull request's head on the default branch too, so the pull request decides.
+    const onlyPushed = collected.branchCommits.has(commit) && !pullRequestHeads.has(commit);
+    entries.push(...laneEntries({ botLogin: deps.botLogin, commit, onlyPushed }, statuses));
   }
   const readEvidence = createEvidenceReader({
     defaultBranch: collected.defaultBranch,

@@ -12,7 +12,7 @@ import { upNextOf } from './home-model';
 import { html } from './html';
 import type { HtmlValue, SafeHtml } from './html';
 import { LIVE } from './page';
-import { laneOf } from './view';
+import { isCanceling, laneOf } from './view';
 import type { View } from './view';
 import { duration, fullWhen, repositoryName, sentenceOf, shortSha } from './words';
 
@@ -43,13 +43,14 @@ function cancelQuestion(view: View, run: RunRecord): SafeHtml {
       : html`It is
           <span data-since="${started}">${duration(view.now.getTime() - started)}</span> in, and
           that work is lost.`;
-  return html`<details class="ask" id="ask">
-    <summary class="ghostbtn" id="ask-toggle">
+  // The ids name the run, so that an open question never moves to the next one.
+  return html`<details class="ask" id="ask-${run.runId}">
+    <summary class="ghostbtn" id="toggle-${run.runId}">
       <span class="shut">Cancel run</span><span class="open">Keep running</span>
     </summary>
     <p class="msg">Cancel this run? ${cost}</p>
     <form method="post" action="/runs/${run.runId}/cancel" data-once>
-      <button class="btn" id="ask-cancel">Cancel run</button>
+      <button class="btn" id="cancel-${run.runId}">Cancel run</button>
     </form>
   </details>`;
 }
@@ -60,17 +61,18 @@ export function cancelControl(view: View, run: RunRecord): HtmlValue {
   if (cancel?.runId !== run.runId) {
     return undefined;
   }
+  if (isCanceling(view, run.runId)) {
+    return html`<div class="ask">
+      <button class="ghostbtn" disabled>Canceling…</button>
+      <p class="msg" role="status">Stopping the VM. This can take a minute.</p>
+    </div>`;
+  }
   if (cancel.isOver) {
-    const verdict = run.state === 'finished' ? run.verdict : view.live?.verdict;
+    const verdict = view.live?.verdict;
     const isLate = cancel.isAsked || problem?.kind === 'too-late';
     return isLate && verdict !== 'none' ? tooLate(verdict) : undefined;
   }
-  return cancel.isAsked
-    ? html`<div class="ask">
-        <button class="ghostbtn" disabled>Canceling…</button>
-        <p class="msg" role="status">Stopping the VM. This can take a minute.</p>
-      </div>`
-    : cancelQuestion(view, run);
+  return cancelQuestion(view, run);
 }
 
 /** The last run of the lane on another commit of the same change. */
@@ -85,7 +87,6 @@ function runOn(view: View, run: RunRecord, commit: string): RunRecord | undefine
 
 /** Why the lane cannot run again from this run. */
 function refusalWords(view: View, run: RunRecord, why: AgainRefusal): HtmlValue {
-  const number = run.pullRequest && `#${run.pullRequest.number}`;
   switch (why.kind) {
     case 'not-polled': {
       return 'Hugi has not read GitHub since it started. Try again in a minute.';
@@ -100,20 +101,23 @@ function refusalWords(view: View, run: RunRecord, why: AgainRefusal): HtmlValue 
       const latest = runOn(view, run, why.commit);
       const link =
         latest && html`<a href="/runs/${latest.runId}">Go to ${shortSha(why.commit)}</a>`;
-      return html`${number ?? 'The branch'} has a newer commit, and Hugi only runs the latest.
-      ${link}`;
+      return html`${why.pullRequest === undefined ? 'The branch' : `#${why.pullRequest}`} has a
+      newer commit, and Hugi only runs the latest. ${link}`;
     }
     case 'gone': {
-      return `Hugi does not run ${number} now. It is closed, or its author is not on the allowlist.`;
+      return `Hugi does not run #${why.pullRequest} now. It is closed, or its author is not on the allowlist.`;
     }
     case 'no-merge': {
-      return `${number} has no current merge commit, as when it conflicts with its base. Hugi runs the lane at the merge.`;
+      return `#${why.pullRequest} has no current merge commit, as when it conflicts with its base. Hugi runs the lane at the merge.`;
     }
     case 'unselected': {
       return 'Hugi does not run this lane for this commit now. The workflow or .github/hugi.yaml leaves it out, or Hugi refuses the declaration.';
     }
     case 'settled': {
       return 'Another Hugi status on this commit settles the lane, so only a new commit can run it.';
+    }
+    case 'settling': {
+      return 'Hugi is finishing this run. The lane can run again once its status is on GitHub.';
     }
     case 'running': {
       return html`This lane runs now.
@@ -189,10 +193,25 @@ function againWords(view: View, run: RunRecord, state: AgainState): AgainWords {
   }
 }
 
-/** Whether the lane of this finished run waits to run again, so the page keeps itself current. */
-export function waitsToRun(view: View): boolean {
+/** Whether the lane of this finished run waits to run again. */
+function waitsToRun(view: View): boolean {
   const kind = view.controls?.again?.kind;
   return kind === 'asked' || kind === 'queued';
+}
+
+/** Whether what the page of a finished run says of its lane will change soon by itself. */
+export function changesSoon(view: View): boolean {
+  const again = view.controls?.again;
+  return waitsToRun(view) || (again?.kind === 'refused' && again.why.kind === 'settling');
+}
+
+/** Whether the run's commit no longer decides anything: the pull request or the branch moved on. */
+function isPast(view: View): boolean {
+  const { again, problem } = view.controls ?? {};
+  const whys = new Set(
+    [again, problem].flatMap((each) => (each?.kind === 'refused' ? [each.why.kind] : [])),
+  );
+  return whys.has('moved') || whys.has('gone');
 }
 
 /** What a person can do from a run's page: run its lane again, and open the change on GitHub. */
@@ -204,12 +223,12 @@ export function runActions(view: View, run: RunRecord): HtmlValue {
     return github && html`<div class="acts">${github}</div>`;
   }
   const { bad, enabled, words } = againWords(view, run, again);
-  return html`<div id="again" ${waitsToRun(view) && LIVE}>
+  return html`<div id="again-${run.runId}" ${changesSoon(view) && LIVE}>
     <div class="acts">
       ${
         enabled
           ? html`<form method="post" action="/runs/${run.runId}/again" data-once>
-              <button class="btn" id="ask-again">Run again</button>
+              <button class="btn" id="run-again-${run.runId}">Run again</button>
             </form>`
           : html`<button class="btn" disabled>Run again</button>`
       }
@@ -245,9 +264,11 @@ export function cancelNote(view: View, run: FinishedRecord): HtmlValue {
     cause !== undefined && `The run had ended without a verdict: ${cause}.`,
     later === undefined
       ? !waitsToRun(view) &&
+        !isPast(view) &&
         `It stays canceled until you run it again or push a new commit to ${place}.`
       : html`The lane ran again after that. <a href="/runs/${later.runId}">See that run</a>`,
     later === undefined &&
+      !isPast(view) &&
       run.pullRequest !== undefined &&
       required !== undefined &&
       (required

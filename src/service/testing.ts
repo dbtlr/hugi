@@ -8,6 +8,7 @@ const never = () => Promise.reject(new Error('nobody asks to run a lane again'))
 /** The loop's side of requests to run a lane again, when nobody makes one. */
 export function nobodyAsks(): RunAgain['loop'] {
   return createRunAgain({
+    allowlist: [],
     clock: { now: () => 0 },
     github: { defaultBranchHead: never, pullRequest: never },
     log: { info: () => {}, warn: () => {} },

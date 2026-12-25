@@ -77,6 +77,7 @@ function pullAt(read: CommitRead, commit = PR_HEAD): CommitSnapshot {
 
 /** Pull request 7 as GitHub gives it now. */
 const PULL: PullRequestFacts = {
+  author: 'octocat',
   baseRef: 'main',
   headRef: 'feature',
   headSha: PR_HEAD,
@@ -140,6 +141,10 @@ type Setup = {
   readonly answerPost?: (attempt: number) => Response | undefined;
   /** The host at a time on the fake clock; quiet by default. */
   readonly host?: (at: number) => HostSnapshot | undefined;
+  /** Holds a post up, once GitHub has it. */
+  readonly slowPost?: (post: Post) => Promise<void>;
+  /** Called as the loop goes to sleep. */
+  readonly whileAsleep?: () => Promise<void>;
   /** The longest the host holds lanes. */
   readonly maxWaitMs?: number;
 };
@@ -261,6 +266,7 @@ async function coordinate(setup: Setup) {
   const clock = {
     now: () => now,
     sleep: async (milliseconds: number) => {
+      await setup.whileAsleep?.();
       now += milliseconds;
       return true;
     },
@@ -283,12 +289,18 @@ async function coordinate(setup: Setup) {
   const reporter: StatusReporter = {
     reportLane: async (target, lane, status) => {
       posted.push({ at: now, state: status.state });
-      record({ kind: 'lane', lane, status, target });
+      const sent = { kind: 'lane', lane, status, target } as const;
+      record(sent);
+      await setup.slowPost?.(sent);
       await real.reportLane(target, lane, status);
+      if (setup.slowPost !== undefined) {
+        timeline.push(`taken ${status.state} ${lane.job}`);
+      }
     },
     reportRefusal: async (target, cause) => record({ cause, kind: 'refusal', target }),
   };
   const again = createRunAgain({
+    allowlist: ['octocat'],
     clock,
     github: {
       defaultBranchHead: async () => ({ branch: 'main', message: 'a change', sha: HEAD }),
@@ -1972,6 +1984,7 @@ describe('a request to run a lane again', () => {
     const taken: string[] = [];
     let attempts = 0;
     const again = createRunAgain({
+      allowlist: ['octocat'],
       clock: systemClock,
       github: {
         defaultBranchHead: async () => ({ branch: 'main', message: 'a change', sha: HEAD }),
@@ -2033,5 +2046,98 @@ describe('a request to run a lane again', () => {
     );
     await asked;
     expect(taken.slice(0, 3)).toEqual(['pending', 'success', 'asked pending']);
+  });
+
+  test('that is on its way to GitHub holds up no poll and no run', async () => {
+    const taken = Promise.withResolvers<void>();
+    let asked: Promise<unknown> | undefined;
+    let takenAtBoot = 0;
+    let takenPosts = 0;
+    const { backgrounds, events, runs, timeline } = await coordinate({
+      polls: [
+        pushPoll(['build', 'test'], { ...failed, 'hugi / test': 'success' }),
+        async ({ again, state }) => {
+          asked = again.ask(RUN, ASKED, state);
+          await Bun.sleep(1);
+          // GitHub has taken the status, and its answer is still on the way.
+          return pushPoll(['build'], pending);
+        },
+      ],
+      runs: {
+        build: async (candidate, hooks) => {
+          const outcome = await passing('build')(candidate, hooks);
+          // `started` is over, so the VM would boot now.
+          takenAtBoot = takenPosts;
+          taken.resolve();
+          return outcome;
+        },
+      },
+      slowPost: async (post) => {
+        if (post.kind === 'lane' && post.status.cause !== undefined) {
+          await taken.promise;
+        }
+        takenPosts += 1;
+      },
+    });
+    await asked;
+    expect(events.filter((event) => event.kind === 'poll-ended')).toHaveLength(2);
+    expect(runs).toHaveLength(1);
+    expect(backgrounds).toEqual([{ again: ASKED }]);
+    expect(takenAtBoot).toBe(0);
+    expect(timeline.filter((each) => each.startsWith('taken'))).toEqual([
+      'taken pending build',
+      'taken pending build',
+      'taken success build',
+    ]);
+  });
+
+  test('a poll does not wait for a request on a lane whose verdict it would post again', async () => {
+    const taken = Promise.withResolvers<void>();
+    let asked: Promise<unknown> | undefined;
+    let endedBefore = false;
+    const { posts } = await coordinate({
+      failPost: (_post, attempt) => (attempt === 2 ? postError() : undefined),
+      polls: [
+        pushPoll(['build']),
+        async ({ again, state }) => {
+          asked = again.ask(RUN, ASKED, state);
+          await Bun.sleep(1);
+          return pushPoll(['build'], pending);
+        },
+        ({ state, wallNow }) => {
+          const ended = Date.parse(state().lastPoll?.endedAt ?? '');
+          endedBefore = ended === wallNow().getTime() - INTERVAL_MS;
+          taken.resolve();
+          return pushPoll(['build'], pending);
+        },
+      ],
+      slowPost: async (post) => {
+        if (post.kind === 'lane' && post.status.cause !== undefined) {
+          await taken.promise;
+        }
+      },
+    });
+    await asked;
+    expect(endedBefore).toBe(true);
+    expect(laneStates(posts).slice(0, 3)).toEqual(['pending', 'success', 'pending']);
+  });
+
+  test('that meets a rate limit puts the next poll off', async () => {
+    const RETRY_SECONDS = 600;
+    let ask: (() => Promise<unknown>) | undefined;
+    const { pollStarts } = await coordinate({
+      answerPost: () => refusal({ 'retry-after': String(RETRY_SECONDS) }),
+      polls: [
+        ({ again, state }) => {
+          ask = () => again.ask(RUN, ASKED, state);
+          return pushPoll(['build'], failed);
+        },
+      ],
+      whileAsleep: async () => {
+        await ask?.();
+        ask = undefined;
+      },
+    });
+    expect(pollStarts).toEqual([0, RETRY_SECONDS * 1000]);
   });
 });

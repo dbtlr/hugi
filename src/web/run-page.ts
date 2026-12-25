@@ -12,7 +12,7 @@ import type {
 } from '../runs/record';
 import { durationMs, stepNamesOf } from '../runs/usual-pace';
 import { changeUrlOf } from './change';
-import { canceledHeading, cancelNote, runActions, waitsToRun } from './controls';
+import { canceledHeading, cancelNote, changesSoon, runActions } from './controls';
 import { html } from './html';
 import type { HtmlValue, SafeHtml } from './html';
 import { renderLivePage } from './live-page';
@@ -503,7 +503,7 @@ export function renderRunPage(view: View, list: RunList, data: RunPageData): Ren
         selected: record.runId,
         title: `${name}: ${heading}`,
         // Without the search, which the script would otherwise run again each time.
-        ...(live || (data.kind === 'finished' && waitsToRun(view))
+        ...(live || (data.kind === 'finished' && changesSoon(view))
           ? { refresh: `/runs/${record.runId}` }
           : {}),
       });

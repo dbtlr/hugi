@@ -47,16 +47,12 @@ function isLaneContext(context: string): boolean {
  * The event a status stands for. A merge id marks a pull request. A lane that has not started
  * names neither a run nor a merge, so only its commit can tell.
  */
-function eventOf(
-  status: PostedStatus,
-  facts: DescriptionFacts,
-  onDefaultBranch: boolean,
-): EntryEvent {
+function eventOf(status: PostedStatus, facts: DescriptionFacts, onlyPushed: boolean): EntryEvent {
   if (facts.mergePrefix !== undefined) {
     return 'pull_request';
   }
   const notStarted = status.state === 'pending' && facts.runId === undefined;
-  return notStarted && !onDefaultBranch ? 'pull_request' : 'push';
+  return notStarted && !onlyPushed ? 'pull_request' : 'push';
 }
 
 /**
@@ -81,8 +77,8 @@ function earlierStatuses(latest: PostedStatus, older: readonly PostedStatus[]): 
 export type StatusSource = {
   readonly commit: string;
   readonly botLogin: string;
-  /** Whether the default branch lists the commit. */
-  readonly onDefaultBranch: boolean;
+  /** Whether the comparison knows the commit from the default branch alone. */
+  readonly onlyPushed: boolean;
 };
 
 /** An entry from the statuses of one context, newest first. */
@@ -92,7 +88,7 @@ function entryOf(source: StatusSource, latest: PostedStatus, older: PostedStatus
     commit: source.commit,
     description: latest.description,
     earlier: earlierStatuses(latest, older),
-    event: eventOf(latest, facts, source.onDefaultBranch),
+    event: eventOf(latest, facts, source.onlyPushed),
     key: statusNameKey(latest.context),
     postedAt: latest.createdAt,
     state: latest.state,

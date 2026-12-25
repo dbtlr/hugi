@@ -133,7 +133,7 @@ With the reason `canceled`, the run stopped because of the request and has no ve
 without a verdict, `detail` keeps that cause. With another reason, the run ended first.
 
 ```text
-canceled; the run ended without a verdict: the guest agent stopped answering
+canceled; the run ended without a verdict: the guest agent stopped answering while the step ran (during step 5 "Test")
 ```
 
 ## Run again

@@ -228,7 +228,11 @@ async function answerCode(request: Request, context: RunPageContext): Promise<Re
   if (origin === undefined) {
     return respond(await renderPairingPage(403), request.method, PAIRING_HEADERS);
   }
-  const typed = new URLSearchParams(await request.text()).get('code') ?? '';
+  const typed = new URLSearchParams(await request.text()).get('code');
+  if (typed === null) {
+    // A control of a page that was paired when it loaded. Nobody tried a code.
+    return respond(await renderPairingPage(403), request.method, PAIRING_HEADERS);
+  }
   const code = readCode(typed);
   const name = browserNameOf(request.headers.get('user-agent') ?? '');
   const attempt = await limit.attempt(async () =>

@@ -10,7 +10,14 @@ import { rateLimitOf } from '../github/request';
 import { laneStatusName, statusNameKey } from '../github/status-name';
 import type { StatusReporter } from '../github/statuses';
 import { candidateIfPending } from '../queue/derive';
-import type { Candidate, CommitSnapshot, RepositorySnapshot, Snapshot } from '../queue/types';
+import { admitted } from '../queue/poll';
+import type {
+  Candidate,
+  CommitEvent,
+  CommitSnapshot,
+  RepositorySnapshot,
+  Snapshot,
+} from '../queue/types';
 import type { AskedBy, RunRecord } from '../runs/record';
 import type { Clock } from '../vm/tart';
 import { createKeyedQueue } from './keyed-queue';
@@ -29,15 +36,17 @@ export type AgainRefusal =
   | { readonly kind: 'not-enrolled' }
   /** The last poll could not read the repository, or this commit of it. */
   | { readonly kind: 'unread' }
-  /** The branch or the pull request is at another commit. */
-  | { readonly kind: 'moved'; readonly commit: string }
+  /** The pull request, or without one the default branch, is at another commit. */
+  | { readonly kind: 'moved'; readonly commit: string; readonly pullRequest?: number }
   /** The pull request is not open, or the allowlist does not admit it. */
-  | { readonly kind: 'gone' }
+  | { readonly kind: 'gone'; readonly pullRequest: number }
   /** The pull request has no current merge commit, as when it conflicts with its base. */
-  | { readonly kind: 'no-merge' }
+  | { readonly kind: 'no-merge'; readonly pullRequest: number }
   | { readonly kind: 'unselected' }
   /** Another status of the commit settles the lane, so `pending` would not queue it. */
   | { readonly kind: 'settled' }
+  /** The run is over, and Hugi has not finished with it: its status may still be on the way. */
+  | { readonly kind: 'settling' }
   | { readonly kind: 'running'; readonly runId?: string };
 
 export type AgainState =
@@ -72,8 +81,11 @@ export type RunAgain = {
     readonly askedBy: (lane: LaneIdentity) => AskedBy | undefined;
     /** The lane's run has a record, which tells who asked. */
     readonly started: (lane: LaneIdentity) => void;
-    /** Posts for one lane go one at a time, so that a slow one cannot replace a later one. */
-    readonly inOrder: KeyedQueue;
+    /**
+     * Posts for one lane go one at a time, so that a slow one cannot replace a later one. While a
+     * request to run the lane again is on its way, the lane is busy, and the loop does not wait.
+     */
+    readonly posts: KeyedQueue;
   };
 };
 
@@ -81,6 +93,8 @@ export type RunAgainDeps = {
   readonly github: Pick<GitHubReader, 'defaultBranchHead' | 'pullRequest'>;
   readonly reporter: Pick<StatusReporter, 'reportLane'>;
   readonly rateLimit: Pick<RateLimitWait, 'holds' | 'notBefore'>;
+  /** The logins whose pull requests Hugi runs. */
+  readonly allowlist: readonly string[];
   readonly clock: Pick<Clock, 'now'>;
   readonly now: () => Date;
   readonly log: Pick<CoordinatorLog, 'info' | 'warn'>;
@@ -89,8 +103,8 @@ export type RunAgainDeps = {
 type Request = {
   readonly lane: LaneIdentity;
   readonly by: AskedBy;
-  /** How many polls had started when GitHub took the status. A later one has seen it. */
-  readonly polls: number;
+  /** How many polls had started when GitHub took the status, once it has. A later one has seen it. */
+  polls?: number;
   /** Whether such a poll has read the repository. */
   seen: boolean;
 };
@@ -105,21 +119,22 @@ const laneOfRun = ({ commit, lane, repository }: RunRecord): LaneIdentity => ({
   statusName: lane.statusName,
 });
 
+const numberOf = ({ event }: CommitSnapshot): number | undefined =>
+  event.kind === 'pull_request' ? event.pullRequest.number : undefined;
+
 /** Why the last poll has nothing at the run's commit. */
 function refusalOffHead(repository: ReadRepository, run: RunRecord): AgainRefusal {
   const number = run.pullRequest?.number;
   if (number === undefined) {
     return { commit: repository.defaultBranch.commit, kind: 'moved' };
   }
-  const now = repository.pullRequests.find(
-    ({ event }) => event.kind === 'pull_request' && event.pullRequest.number === number,
-  );
+  const now = repository.pullRequests.find((each) => numberOf(each) === number);
   if (now !== undefined) {
-    return { commit: now.commit, kind: 'moved' };
+    return { commit: now.commit, kind: 'moved', pullRequest: number };
   }
   return repository.pullRequestFailures.some((failure) => failure.number === number)
     ? { kind: 'unread' }
-    : { kind: 'gone' };
+    : { kind: 'gone', pullRequest: number };
 }
 
 /** Whether the event starts the lane, whatever the statuses say. */
@@ -133,8 +148,11 @@ function selects({ read }: CommitSnapshot, statusName: string): boolean {
   );
 }
 
-/** The candidate that `pending` would make of the run's lane, or why it would make none. */
-function selectionOf(snapshot: Snapshot | undefined, run: RunRecord): Candidate | AgainRefusal {
+/** A lane that can run again: what the queue would hold, and the event that keeps the commit there. */
+type Selection = { readonly candidate: Candidate; readonly event: CommitEvent };
+
+/** What `pending` would make of the run's lane, or why it would make nothing. */
+function selectionOf(snapshot: Snapshot | undefined, run: RunRecord): Selection | AgainRefusal {
   if (snapshot === undefined) {
     return { kind: 'not-polled' };
   }
@@ -154,7 +172,14 @@ function selectionOf(snapshot: Snapshot | undefined, run: RunRecord): Candidate 
   }
   const candidate = candidateIfPending(repository, lane);
   if (candidate !== undefined) {
-    return candidate;
+    // Several events can share the commit. The page speaks of the run's own, if that selects the lane.
+    const own = at.find(
+      (each) =>
+        run.pullRequest !== undefined &&
+        numberOf(each) === run.pullRequest.number &&
+        selects(each, lane.statusName),
+    );
+    return { candidate, event: own?.event ?? candidate.event };
   }
   if (at.some((each) => selects(each, lane.statusName))) {
     return { kind: 'settled' };
@@ -163,10 +188,14 @@ function selectionOf(snapshot: Snapshot | undefined, run: RunRecord): Candidate 
   if (learned.length === 0) {
     return { kind: 'unread' };
   }
-  return {
-    kind: learned.every(({ read }) => read.kind === 'no-merge') ? 'no-merge' : 'unselected',
-  };
+  const [conflicted] = learned.flatMap((each) => numberOf(each) ?? []);
+  return conflicted !== undefined && learned.every(({ read }) => read.kind === 'no-merge')
+    ? { kind: 'no-merge', pullRequest: conflicted }
+    : { kind: 'unselected' };
 }
+
+const isRefusal = (selected: Selection | AgainRefusal): selected is AgainRefusal =>
+  'kind' in selected;
 
 /** What the service does with the lane now, if that rules out another run. */
 function placeOf(service: ServiceState, lane: LaneIdentity): AgainState | undefined {
@@ -204,64 +233,100 @@ function reasonOf(answer: Exclude<AgainAnswer, { kind: 'asked' }>): string {
 }
 
 export function createRunAgain(deps: RunAgainDeps): RunAgain {
-  const { clock, github, log, rateLimit, reporter } = deps;
+  const { allowlist, clock, github, log, rateLimit, reporter } = deps;
   const requests = new Map<string, Request>();
   /** The requests that have no answer yet, so that two at the same moment post once. */
   const asking = new Map<string, Promise<AgainAnswer>>();
-  const inOrder = createKeyedQueue();
+  const posts = createKeyedQueue();
   let forget: ((lane: LaneIdentity) => void) | undefined;
   let last: Snapshot | undefined;
   let polls = 0;
 
-  const isAsked = (key: string) => requests.get(key)?.seen === false;
+  /** Whether GitHub has taken a request that no poll has seen. */
+  const isAsked = (key: string) => {
+    const request = requests.get(key);
+    return request?.polls !== undefined && !request.seen;
+  };
 
   const stateOf = (run: RunRecord, service: ServiceState): AgainState => {
+    if (service.run?.runId === run.runId) {
+      return refused({ kind: 'settling' });
+    }
     const lane = laneOfRun(run);
     const place = placeOf(service, lane);
     if (isAsked(laneKey(lane)) && place?.kind !== 'refused') {
       return { kind: 'asked' };
     }
     const selected = selectionOf(last, run);
-    return 'kind' in selected ? refused(selected) : (place ?? { kind: 'ready' });
+    return isRefusal(selected) ? refused(selected) : (place ?? { kind: 'ready' });
   };
 
   /** Why GitHub, asked now, no longer has the commit where the last poll saw it. */
   const refusalNow = async ({
-    commit,
+    candidate: { commit, repository },
     event,
-    repository,
-  }: Candidate): Promise<AgainRefusal | undefined> => {
+  }: Selection): Promise<AgainRefusal | undefined> => {
     if (event.kind === 'push') {
       const head = await github.defaultBranchHead(repository);
       return head.sha === commit ? undefined : { commit: head.sha, kind: 'moved' };
     }
-    const pull = await github.pullRequest(repository, event.pullRequest.number);
-    if (pull.state !== 'open') {
-      return { kind: 'gone' };
+    const { number } = event.pullRequest;
+    const pull = await github.pullRequest(repository, number);
+    const opener = { authorLogin: pull.author ?? null, number };
+    if (pull.state !== 'open' || admitted([opener], allowlist).length === 0) {
+      return { kind: 'gone', pullRequest: number };
     }
-    return pull.headSha === commit ? undefined : { commit: pull.headSha, kind: 'moved' };
+    return pull.headSha === commit
+      ? undefined
+      : { commit: pull.headSha, kind: 'moved', pullRequest: number };
   };
 
   const limitedUntil = () => new Date(deps.now().getTime() + rateLimit.notBefore() - clock.now());
 
+  /** Post `pending`. The request is known from before, so a run that starts meanwhile names it. */
   const post = async (
-    candidate: Candidate,
+    { commit, lane, repository, statusName }: Candidate,
+    by: AskedBy,
+  ): Promise<AgainAnswer> => {
+    const identity = { commit, repository, statusName };
+    const key = laneKey(identity);
+    const earlier = requests.get(key);
+    const request: Request = { by, lane: identity, seen: false };
+    requests.set(key, request);
+    try {
+      await reporter.reportLane({ repository, sha: commit }, lane, {
+        cause: 'not started, asked to run again',
+        state: 'pending',
+      });
+    } catch (error) {
+      if (requests.get(key) === request) {
+        requests.delete(key);
+        if (earlier !== undefined) {
+          requests.set(key, earlier);
+        }
+      }
+      throw error;
+    }
+    request.polls = polls;
+    forget?.(identity);
+    return { kind: 'asked' };
+  };
+
+  /** Read GitHub once more and post, once no other post for the lane is on its way. */
+  const readAndPost = async (
+    selection: Selection,
     by: AskedBy,
     service: () => ServiceState,
   ): Promise<AgainAnswer> => {
-    const place = placeOf(service(), candidate);
+    const why = await refusalNow(selection);
+    if (why !== undefined) {
+      return refused(why);
+    }
+    const place = placeOf(service(), selection.candidate);
     if (place !== undefined) {
       return place.kind === 'refused' ? place : { kind: 'queued' };
     }
-    const { commit, lane, repository, statusName } = candidate;
-    await reporter.reportLane({ repository, sha: commit }, lane, {
-      cause: 'not started, asked to run again',
-      state: 'pending',
-    });
-    const identity = { commit, repository, statusName };
-    forget?.(identity);
-    requests.set(laneKey(identity), { by, lane: identity, polls, seen: false });
-    return { kind: 'asked' };
+    return post(selection.candidate, by);
   };
 
   const answerTo = async (
@@ -276,15 +341,14 @@ export function createRunAgain(deps: RunAgainDeps): RunAgain {
     if (rateLimit.holds()) {
       return { kind: 'rate-limited', until: limitedUntil() };
     }
-    const candidate = selectionOf(last, run);
-    if ('kind' in candidate) {
-      return refused(candidate);
+    const selection = selectionOf(last, run);
+    if (isRefusal(selection)) {
+      return refused(selection);
     }
     try {
-      const why = await refusalNow(candidate);
-      return why === undefined
-        ? await inOrder(laneKey(candidate), () => post(candidate, by, service))
-        : refused(why);
+      return await posts.run(laneKey(selection.candidate), () =>
+        readAndPost(selection, by, service),
+      );
     } catch (error) {
       return rateLimitOf(error) === undefined
         ? { cause: messageOf(error), kind: 'failed' }
@@ -322,7 +386,6 @@ export function createRunAgain(deps: RunAgainDeps): RunAgain {
       connect: (listener) => {
         forget = listener;
       },
-      inOrder,
       pollStarted: () => {
         polls += 1;
       },
@@ -332,12 +395,13 @@ export function createRunAgain(deps: RunAgainDeps): RunAgain {
           const read = snapshot.some(
             (each) => each.kind === 'read' && each.repository === request.lane.repository,
           );
-          request.seen ||= read && request.polls < polls;
+          request.seen ||= read && request.polls !== undefined && request.polls < polls;
           if (request.seen && isDone(request.lane)) {
             requests.delete(key);
           }
         }
       },
+      posts,
       started: (lane) => void requests.delete(laneKey(lane)),
     },
     stateOf,

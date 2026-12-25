@@ -56,7 +56,8 @@ the page says why.
 2. The run's head commit is the head of an open pull request that the [allowlist](configuration.md) admits, or the tip of the default branch. If the pull request has a newer commit, the page links to its last run of the lane.
 3. The last poll selected the lane for that commit. A refused declaration selects none, and neither does a pull request without a current merge commit.
 4. With `pending` on the lane's status, the next poll would queue the lane. It would not if the commit's `hugi` status has a verdict, even one from a declaration that is fixed since, or if another event of the commit comes first and settles it.
-5. The lane does not run now, and does not wait in the [queue](coordinator.md#queue-order) for its turn or for a quiet host.
+5. Hugi has finished with this run: its status is posted, or kept to be posted later.
+6. The lane does not run now, and does not wait in the [queue](coordinator.md#queue-order) for its turn or for a quiet host.
 
 When someone asks, Hugi reads the pull request or the branch from GitHub once more. It
 posts nothing unless the pull request is still open and admitted with that commit as its
@@ -71,6 +72,9 @@ The next poll queues the lane, in its usual place.
 Hugi remembers the request in memory, with the browser that asked. Until that poll, a
 second request posts nothing. The lane's next run records the browser. A restart
 forgets the request, but `pending` is on GitHub, so the lane still runs.
+
+Posts for one lane go one at a time. No poll and no run waits for a request that is on
+its way to GitHub.
 
 If GitHub cannot be read or does not take the status, the page says that the lane did
 not start, and why. During a [rate-limit wait](coordinator.md#rate-limit-waits), it

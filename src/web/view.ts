@@ -125,10 +125,20 @@ export function createViewReader(deps: ViewDeps): () => Promise<View> {
 export const isActive = ({ state }: Pick<View, 'state'>, runId: string) =>
   state.run?.runId === runId;
 
-/** Whether the run is being canceled now. */
-export function isCanceling({ controls }: Pick<View, 'controls'>, runId: string): boolean {
+/**
+ * Whether the run in flight is being canceled, until its status is out. A verdict that it had first
+ * stands.
+ */
+export function isCanceling(
+  { controls, live }: Pick<View, 'controls' | 'live'>,
+  runId: string,
+): boolean {
   const cancel = controls?.cancel;
-  return cancel?.runId === runId && cancel.isAsked && !cancel.isOver;
+  if (cancel?.runId !== runId || !cancel.isAsked) {
+    return false;
+  }
+  const verdict = live?.runId === runId ? live.verdict : undefined;
+  return !cancel.isOver || verdict === undefined || verdict === 'none';
 }
 
 /** The run in flight, when it has a record. */

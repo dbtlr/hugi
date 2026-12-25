@@ -9,6 +9,7 @@ import type { CommitRead, CommitSnapshot, RepositorySnapshot, Snapshot } from '.
 import { recordedLane } from '../runs/record';
 import type { FinishedRecord } from '../runs/record';
 import { sampleRecord } from '../runs/testing';
+import { laneKey } from './lane-key';
 import { createRunAgain } from './run-again';
 import type { AgainRefusal, RunAgainDeps } from './run-again';
 import type { LaneWait, ServiceState } from './state';
@@ -100,6 +101,7 @@ const waiting = (wait: LaneWait, others = 0): ServiceState => {
 };
 
 const FACTS: PullRequestFacts = {
+  author: 'octocat',
   baseRef: 'main',
   headRef: 'feature',
   headSha: HEAD,
@@ -113,6 +115,7 @@ function setup(snapshot?: Snapshot, over: Partial<RunAgainDeps> = {}) {
   const posts: LaneStatus[] = [];
   const logs: string[] = [];
   const again = createRunAgain({
+    allowlist: ['Octocat'],
     clock: { now: () => 1000 },
     github: {
       defaultBranchHead: async () => ({ branch: 'main', message: 'a change', sha: TIP }),
@@ -170,7 +173,7 @@ test.each<[string, Snapshot | undefined, FinishedRecord, AgainRefusal]>([
     'on an older commit of a pull request',
     repository([pullAt(lanes(), { commit: NEWER })]),
     PULL_RUN,
-    { commit: NEWER, kind: 'moved' },
+    { commit: NEWER, kind: 'moved', pullRequest: 7 },
   ],
   [
     'on an older commit of the default branch',
@@ -178,12 +181,17 @@ test.each<[string, Snapshot | undefined, FinishedRecord, AgainRefusal]>([
     PUSH_RUN,
     { commit: NEWER, kind: 'moved' },
   ],
-  ['when the pull request is closed or not admitted', repository([]), PULL_RUN, { kind: 'gone' }],
+  [
+    'when the pull request is closed or not admitted',
+    repository([]),
+    PULL_RUN,
+    { kind: 'gone', pullRequest: 7 },
+  ],
   [
     'when the pull request conflicts with its base',
     repository([pullAt({ cause: 'a conflict', kind: 'no-merge' })]),
     PULL_RUN,
-    { kind: 'no-merge' },
+    { kind: 'no-merge', pullRequest: 7 },
   ],
   [
     'when the lane is left out now',
@@ -283,8 +291,13 @@ test('a poll that started before the request does not end it', async () => {
 });
 
 test.each<[string, Partial<PullRequestFacts>, AgainRefusal]>([
-  ['closed, with the same head', { state: 'closed' }, { kind: 'gone' }],
-  ['moved to a newer commit', { headSha: NEWER }, { commit: NEWER, kind: 'moved' }],
+  ['closed, with the same head', { state: 'closed' }, { kind: 'gone', pullRequest: 7 }],
+  [
+    'whose author is not on the allowlist any more,',
+    { author: 'renamed' },
+    { kind: 'gone', pullRequest: 7 },
+  ],
+  ['moved to a newer commit', { headSha: NEWER }, { commit: NEWER, kind: 'moved', pullRequest: 7 }],
 ])('a pull request %s since the poll gets no status', async (_name, change, why) => {
   const { again, posts } = setup(ready, {
     github: {
@@ -374,4 +387,73 @@ test('a rate limit is answered with its end, whether it holds already or starts 
     kind: 'rate-limited',
     until,
   });
+});
+
+test('a run that Hugi has not finished with waits for that, and does not claim that its lane runs', () => {
+  const run = { commit: HEAD, repository: REPOSITORY, startedAt: '2026-11-20T09:59:00.000Z' };
+  const state = { ...idle, run: { ...run, runId: PULL_RUN.runId, statusName: NAME } };
+  expect(setup(ready).again.stateOf(PULL_RUN, state)).toEqual({
+    kind: 'refused',
+    why: { kind: 'settling' },
+  });
+});
+
+test('of two pull requests at one commit, a request asks GitHub about the one of the run', async () => {
+  const shared = repository([pullAt(lanes(), { number: 5 }), pullAt(lanes(), { number: 7 })]);
+  const read: number[] = [];
+  const { again } = setup(shared, {
+    github: {
+      defaultBranchHead: () => Promise.reject(new Error('not this one')),
+      pullRequest: async (_repository, number) => {
+        read.push(number);
+        return { ...FACTS, number, state: number === 5 ? 'closed' : 'open' };
+      },
+    },
+  });
+  expect(await again.ask(PULL_RUN, ASKED, () => idle)).toEqual({ kind: 'asked' });
+  expect(read).toEqual([7]);
+});
+
+test('a commit that moves while the request waits for another post of the lane gets no status', async () => {
+  let head = HEAD;
+  const { again, posts } = setup(ready, {
+    github: {
+      defaultBranchHead: () => Promise.reject(new Error('not this one')),
+      pullRequest: async () => ({ ...FACTS, headSha: head }),
+    },
+  });
+  const other = Promise.withResolvers<void>();
+  const key = laneKey({ commit: HEAD, repository: REPOSITORY, statusName: NAME });
+  const before = again.loop.posts.run(key, () => other.promise);
+  const answer = again.ask(PULL_RUN, ASKED, () => idle);
+  await Bun.sleep(1);
+  head = NEWER;
+  other.resolve();
+  await before;
+  expect(await answer).toMatchObject({ kind: 'refused', why: { kind: 'moved' } });
+  expect(posts).toEqual([]);
+});
+
+test('a run that starts while GitHub takes the request names the browser, and ends the request', async () => {
+  const taken = Promise.withResolvers<void>();
+  const { again } = setup(ready, { reporter: { reportLane: () => taken.promise } });
+  const lane = { commit: HEAD, repository: REPOSITORY, statusName: NAME };
+  const answer = again.ask(PULL_RUN, ASKED, () => idle);
+  await Bun.sleep(1);
+  expect(again.loop.posts.isBusy(laneKey(lane))).toBe(true);
+  expect(again.loop.askedBy(lane)).toEqual(ASKED);
+  again.loop.started(lane);
+  taken.resolve();
+  expect(await answer).toEqual({ kind: 'asked' });
+  expect(again.stateOf(PULL_RUN, idle)).toEqual({ kind: 'ready' });
+});
+
+test('a request that GitHub refuses leaves nobody as the one who asked', async () => {
+  const { again } = setup(ready, {
+    reporter: { reportLane: () => Promise.reject(new Error('no')) },
+  });
+  await again.ask(PULL_RUN, ASKED, () => idle);
+  expect(
+    again.loop.askedBy({ commit: HEAD, repository: REPOSITORY, statusName: NAME }),
+  ).toBeUndefined();
 });

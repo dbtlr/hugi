@@ -109,7 +109,7 @@ describe('Run again', () => {
     expect(text).toContain('The lane joins the queue at its next read of GitHub.');
     expect(html).toContain(`data-refresh="/runs/${RUN_ID}"`);
     expect(html).toContain('<noscript><meta http-equiv="refresh"');
-    expect(main).toMatch(/id="again" data-live/u);
+    expect(main).toContain(`id="again-${RUN_ID}" data-live`);
   });
 
   test('once asked while a run goes, says that Hugi reads GitHub after it', () => {
@@ -144,7 +144,10 @@ describe('Run again', () => {
       commit: { head: NEWER },
       runId: '2026-12-23T164300Z-ccccccccc-Abc123',
     });
-    const moved = again({ kind: 'refused', why: { commit: NEWER, kind: 'moved' } });
+    const moved = again({
+      kind: 'refused',
+      why: { commit: NEWER, kind: 'moved', pullRequest: 542 },
+    });
     const { main, text } = finishedPage(failed, moved, { runs: [newer, failed] });
     expect(text).toContain('#542 has a newer commit, and Hugi only runs the latest. Go to ccccccc');
     expect(main).toContain(`href="/runs/${newer.runId}"`);
@@ -155,8 +158,9 @@ describe('Run again', () => {
     [{ kind: 'not-polled' }, 'Hugi has not read GitHub since it started.'],
     [{ kind: 'not-enrolled' }, 'The service does not run lanes of example/norn.'],
     [{ kind: 'unread' }, 'Hugi could not read this commit on GitHub the last time.'],
-    [{ kind: 'gone' }, 'Hugi does not run #542 now.'],
-    [{ kind: 'no-merge' }, '#542 has no current merge commit'],
+    [{ kind: 'gone', pullRequest: 542 }, 'Hugi does not run #542 now.'],
+    [{ kind: 'settling' }, 'Hugi is finishing this run.'],
+    [{ kind: 'no-merge', pullRequest: 542 }, '#542 has no current merge commit'],
     [{ kind: 'unselected' }, 'Hugi does not run this lane for this commit now.'],
     [{ kind: 'settled' }, 'only a new commit can run it'],
     [{ kind: 'running', runId: 'the-run' }, 'This lane runs now. Watch the run'],
@@ -165,6 +169,25 @@ describe('Run again', () => {
     expect(main).not.toContain(FORM);
     expect(main).toContain('disabled>Run again</button>');
     expect(text).toContain(words);
+  });
+
+  test('of a branch run never names a pull request that it has not', () => {
+    const { pullRequest: _none, ...push } = failed;
+    const moved = again({ kind: 'refused', why: { commit: NEWER, kind: 'moved' } });
+    expect(finishedPage(push, moved).text).toContain('The branch has a newer commit');
+    for (const kind of ['gone', 'no-merge'] as const) {
+      const { text } = finishedPage(
+        push,
+        again({ kind: 'refused', why: { kind, pullRequest: 9 } }),
+      );
+      expect(text).toContain('#9');
+      expect(text).not.toContain('undefined');
+    }
+  });
+
+  test('keeps the page current while Hugi finishes the run', () => {
+    const { html } = finishedPage(failed, again({ kind: 'refused', why: { kind: 'settling' } }));
+    expect(html).toContain(`data-refresh="/runs/${RUN_ID}"`);
   });
 
   test('says when to try again after a rate limit, and leaves the button', () => {
@@ -214,6 +237,17 @@ describe('the page of a canceled run', () => {
     [false, 'norn does not require this lane, so #542 can still merge.'],
   ])('says whether merging requires the lane: %p', (required, words) => {
     expect(finishedPage(canceled, { ...again(ready), required }).text).toContain(words);
+  });
+
+  test.each<AgainRefusal>([
+    { commit: NEWER, kind: 'moved', pullRequest: 542 },
+    { kind: 'gone', pullRequest: 542 },
+  ])('says nothing of merging once the pull request went on: $kind', (why) => {
+    const past = { ...again({ kind: 'refused', why }), required: true };
+    const { text } = finishedPage(canceled, past);
+    expect(text).toContain('This run has no result');
+    expect(text).not.toContain('It stays canceled');
+    expect(text).not.toContain('cannot merge');
   });
 
   test('says when no step ran, and why a run had already ended', () => {
@@ -272,7 +306,8 @@ describe('Cancel run', () => {
   test('asks first, on home and on the live page, without a script', () => {
     for (const html of pages({ cancel })) {
       expect(html).toContain(ACTION);
-      expect(html).toContain('<details class="ask" id="ask">');
+      // The run's id keeps an open question from moving to the next run's page.
+      expect(html).toContain(`<details class="ask" id="ask-${RUN_ID}">`);
       expect(textOf(html)).toContain(
         'Cancel this run? It is 5 min 00 s in, and that work is lost.',
       );
@@ -296,6 +331,13 @@ describe('Cancel run', () => {
     expect(textOf(pages({ cancel: { ...cancel, isAsked: true } })[0])).toContain(
       'norn platform is being canceled',
     );
+  });
+
+  test('goes on saying that the run is being canceled until its status is out', () => {
+    const over = { cancel: { isAsked: true, isOver: true, runId: RUN_ID } };
+    const [home, live] = pages(over, 'none');
+    expect(textOf(home)).toContain('norn platform is being canceled');
+    expect(live).toContain('disabled>Canceling…</button>');
   });
 
   test('is gone once the run has its verdict, which stands', () => {

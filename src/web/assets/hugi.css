@@ -186,6 +186,7 @@ h2 {
 
 .acts {
   display: flex;
+  align-items: flex-start;
   gap: 12px;
   margin-top: 20px;
   flex-wrap: wrap;

@@ -28,8 +28,9 @@ in the description marks a pull request. Otherwise the entry represents a defaul
 branch push.
 
 A `pending` status with neither a run ID nor a merge ID is of a lane that has not
-started. It names no tested commit. Its entry represents a push if the commit is among
-the default branch commits that the comparison lists, and a pull request if not.
+started. It names no tested commit. Its entry represents a pull request if the commit is the
+head of a hosted `pull_request` run that the comparison lists, or is not among the
+default branch commits that it lists. Otherwise it represents a push.
 
 ### Lanes that ran again
 

@@ -300,8 +300,11 @@ test('a commit with only another writer’s statuses has no entries', async () =
   expect((await report).entries).toEqual([]);
 });
 
-/** A commit whose lane has not started, listed by the default branch or only as a pull request head. */
-async function waitingRoutes(commit: string, onBranch: boolean): Promise<Routes> {
+/** A commit whose lane has not started, and what lists it: the default branch, a pull request, or both. */
+async function waitingRoutes(
+  commit: string,
+  { onBranch, ofPullRequest }: { readonly onBranch: boolean; readonly ofPullRequest: boolean },
+): Promise<Routes> {
   const statuses = JSON.parse(await github('commit-statuses.json'));
   const [first] = statuses;
   const waiting = {
@@ -314,17 +317,28 @@ async function waitingRoutes(commit: string, onBranch: boolean): Promise<Routes>
   return {
     ...(await baseRoutes(
       onBranch ? [commit] : [],
-      onBranch ? NO_RUNS : await fixture('pr-runs.json'),
+      ofPullRequest ? await fixture('pr-runs.json') : NO_RUNS,
     )),
     [`${API}/commits/${commit}/statuses?per_page=100`]: { body: JSON.stringify([waiting]) },
   };
 }
 
 test.each([
-  ['a default branch commit', PUSH, true, 'push'],
-  ['a pull request head', HEAD, false, 'pull_request'],
-])('a lane not started on %s is of that event', async (_name, commit, onBranch, kind) => {
-  const { report } = compare(await waitingRoutes(commit, onBranch));
+  ['a default branch commit is a push', PUSH, { ofPullRequest: false, onBranch: true }, 'push'],
+  [
+    "a pull request's head is the pull request's",
+    HEAD,
+    { ofPullRequest: true, onBranch: false },
+    'pull_request',
+  ],
+  [
+    "a merged pull request's head is still the pull request's",
+    HEAD,
+    { ofPullRequest: true, onBranch: true },
+    'pull_request',
+  ],
+] as const)('a lane not started on %s', async (_name, commit, listed, kind) => {
+  const { report } = compare(await waitingRoutes(commit, listed));
   const [entry] = (await report).entries;
   expect(entry?.reason).toBe('hugi_no_verdict');
   expect(entry?.event.kind).toBe(kind === 'push' ? 'push' : 'pull_request');
