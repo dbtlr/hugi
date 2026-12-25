@@ -106,6 +106,9 @@ function refusalWords(view: View, run: RunRecord, why: AgainRefusal): HtmlValue 
     case 'gone': {
       return `Hugi does not run ${number} now. It is closed, or its author is not on the allowlist.`;
     }
+    case 'no-merge': {
+      return `${number} has no current merge commit, as when it conflicts with its base. Hugi runs the lane at the merge.`;
+    }
     case 'unselected': {
       return 'Hugi does not run this lane for this commit now. The workflow or .github/hugi.yaml leaves it out, or Hugi refuses the declaration.';
     }

@@ -54,7 +54,7 @@ the page says why.
 
 1. Hugi has polled since it started, and its last poll read the repository.
 2. The run's head commit is the head of an open pull request that the [allowlist](configuration.md) admits, or the tip of the default branch. If the pull request has a newer commit, the page links to its last run of the lane.
-3. The last poll selected the lane for that commit. A refused declaration selects none.
+3. The last poll selected the lane for that commit. A refused declaration selects none, and neither does a pull request without a current merge commit.
 4. With `pending` on the lane's status, the next poll would queue the lane. It would not if the commit's `hugi` status has a verdict, even one from a declaration that is fixed since, or if another event of the commit comes first and settles it.
 5. The lane does not run now, and does not wait in the [queue](coordinator.md#queue-order) for its turn or for a quiet host.
 

@@ -180,6 +180,12 @@ test.each<[string, Snapshot | undefined, FinishedRecord, AgainRefusal]>([
   ],
   ['when the pull request is closed or not admitted', repository([]), PULL_RUN, { kind: 'gone' }],
   [
+    'when the pull request conflicts with its base',
+    repository([pullAt({ cause: 'a conflict', kind: 'no-merge' })]),
+    PULL_RUN,
+    { kind: 'no-merge' },
+  ],
+  [
     'when the lane is left out now',
     repository([pullAt(lanes({}, 'left-out'))]),
     PULL_RUN,

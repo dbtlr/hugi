@@ -33,6 +33,8 @@ export type AgainRefusal =
   | { readonly kind: 'moved'; readonly commit: string }
   /** The pull request is not open, or the allowlist does not admit it. */
   | { readonly kind: 'gone' }
+  /** The pull request has no current merge commit, as when it conflicts with its base. */
+  | { readonly kind: 'no-merge' }
   | { readonly kind: 'unselected' }
   /** Another status of the commit settles the lane, so `pending` would not queue it. */
   | { readonly kind: 'settled' }
@@ -157,7 +159,13 @@ function selectionOf(snapshot: Snapshot | undefined, run: RunRecord): Candidate 
   if (at.some((each) => selects(each, lane.statusName))) {
     return { kind: 'settled' };
   }
-  return { kind: at.every(({ read }) => read.kind === 'failed') ? 'unread' : 'unselected' };
+  const learned = at.filter(({ read }) => read.kind !== 'failed');
+  if (learned.length === 0) {
+    return { kind: 'unread' };
+  }
+  return {
+    kind: learned.every(({ read }) => read.kind === 'no-merge') ? 'no-merge' : 'unselected',
+  };
 }
 
 /** What the service does with the lane now, if that rules out another run. */

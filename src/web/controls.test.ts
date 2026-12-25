@@ -156,6 +156,7 @@ describe('Run again', () => {
     [{ kind: 'not-enrolled' }, 'The service does not run lanes of example/norn.'],
     [{ kind: 'unread' }, 'Hugi could not read this commit on GitHub the last time.'],
     [{ kind: 'gone' }, 'Hugi does not run #542 now.'],
+    [{ kind: 'no-merge' }, '#542 has no current merge commit'],
     [{ kind: 'unselected' }, 'Hugi does not run this lane for this commit now.'],
     [{ kind: 'settled' }, 'only a new commit can run it'],
     [{ kind: 'running', runId: 'the-run' }, 'This lane runs now. Watch the run'],
