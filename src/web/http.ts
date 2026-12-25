@@ -2,21 +2,25 @@
  * How Hugi's pages answer a request (docs/reference/run-page.md). The Host check comes first, then
  * the pairing: a browser that is not paired gets the pairing page at every path but the script's, so
  * what it gets says nothing about a run. Only a paired browser's request reaches the path, the
- * method, and last the runs, so a path that is not a page's is answered before any run is read.
+ * method, and last the runs, so a path that is not a page's is answered before any run is read. A
+ * control acts only on a POST from one of Hugi's own pages.
  */
 import { messageOf } from '../errors';
 import { browserNameOf } from '../pairing/browser-name';
 import { readCode } from '../pairing/code';
 import type { GuessLimit } from '../pairing/guess-limit';
 import { BROWSER_IDLE_MS } from '../pairing/store';
-import type { PairingStore } from '../pairing/store';
+import type { PairedBrowser, PairingStore } from '../pairing/store';
+import type { RunRecord } from '../runs/record';
 import { RUN_DIRECTORY_NAME } from '../runs/store';
+import type { ControlRequests } from './control-requests';
 import { renderHome } from './home';
 import { outputSection } from './live-page';
 import type { OutputView } from './live-page';
 import {
   renderBusy,
   renderNotFound,
+  renderOtherOrigin,
   renderPart,
   renderUnexpectedError,
   renderWrongHost,
@@ -29,10 +33,11 @@ import {
 import type { RenderedPage } from './page';
 import { renderPairingPage } from './pairing-page';
 import type { RunPageData } from './run-data';
-import { listQueryOf, readRunList } from './run-list';
+import { listQueryOf, newestRuns, readRunList } from './run-list';
 import { renderRunPage, renderRuns } from './run-page';
 import type { Search } from './search';
-import type { View } from './view';
+import { activeRun } from './view';
+import type { ControlProblem, View } from './view';
 
 /**
  * A page loads its script, styles, and updates from Hugi and nothing from elsewhere. No inline
@@ -45,12 +50,11 @@ export const CONTENT_SECURITY_POLICY =
 const PAIRING_HEADERS = {
   'Content-Security-Policy':
     "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-  // Under `no-referrer` a browser sends the form with `Origin: null`, which is refused.
-  'Referrer-Policy': 'same-origin',
 };
 
 const ALLOWED_METHODS = 'GET, HEAD';
-const ALLOWED_UNPAIRED_METHODS = 'GET, HEAD, POST';
+/** What the addresses of the controls take, and every address of a browser that is not paired. */
+const ALLOWED_WITH_POST = 'GET, HEAD, POST';
 
 /** Where `hugi pair` sends a person. A paired browser goes on from there to home. */
 export const PAIRING_PATH = '/pair';
@@ -58,6 +62,8 @@ export const PAIRING_PATH = '/pair';
 const HOME_PATH = '/';
 const RUNS_PATH = '/runs';
 const OUTPUT_SUFFIX = '/output';
+const CANCEL_SUFFIX = '/cancel';
+const AGAIN_SUFFIX = '/again';
 
 /** Seconds after which a browser may repeat a search that was one too many. */
 const BUSY_RETRY_SECONDS = 5;
@@ -83,6 +89,7 @@ export type RunPageContext = {
   readonly loadRun: (runId: string) => Promise<RunPageData>;
   /** What the pages are drawn from, as it is now. */
   readonly readView: () => Promise<View>;
+  readonly controls: ControlRequests;
   readonly search: Search;
   /** The current step's output of the active run; undefined for any other run. */
   readonly readOutput: (runId: string) => Promise<OutputView | undefined>;
@@ -102,11 +109,21 @@ export function runIdOfPath(pathname: string): string | undefined {
   return id !== undefined && RUN_DIRECTORY_NAME.test(id) ? id : undefined;
 }
 
-/** The run whose live output a path names. */
-function outputOfPath(pathname: string): string | undefined {
-  return pathname.endsWith(OUTPUT_SUFFIX)
-    ? runIdOfPath(pathname.slice(0, -OUTPUT_SUFFIX.length))
-    : undefined;
+/** The run of a path below its page, such as its live output's. */
+function runIdBefore(suffix: string, pathname: string): string | undefined {
+  return pathname.endsWith(suffix) ? runIdOfPath(pathname.slice(0, -suffix.length)) : undefined;
+}
+
+/** A control of a run: the address its form sends to. */
+type Control = { readonly kind: 'again' | 'cancel'; readonly runId: string };
+
+function controlOfPath(pathname: string): Control | undefined {
+  const canceled = runIdBefore(CANCEL_SUFFIX, pathname);
+  if (canceled !== undefined) {
+    return { kind: 'cancel', runId: canceled };
+  }
+  const again = runIdBefore(AGAIN_SUFFIX, pathname);
+  return again === undefined ? undefined : { kind: 'again', runId: again };
 }
 
 function respond(page: RenderedPage, method: string, extra: Record<string, string> = {}): Response {
@@ -114,7 +131,8 @@ function respond(page: RenderedPage, method: string, extra: Record<string, strin
     'Cache-Control': 'no-store',
     'Content-Security-Policy': CONTENT_SECURITY_POLICY,
     'Content-Type': 'text/html; charset=utf-8',
-    'Referrer-Policy': 'no-referrer',
+    // Under `no-referrer` a browser sends a form with `Origin: null`, which is refused.
+    'Referrer-Policy': 'same-origin',
     'X-Content-Type-Options': 'nosniff',
     ...extra,
   };
@@ -143,9 +161,10 @@ function pathnameOf(request: Request): string {
   return URL.parse(request.url)?.pathname ?? '';
 }
 
-/** The origins the pairing form is accepted from: the addresses the page itself is served at. */
-function ownOrigins({ origin, port }: RunPageContext): readonly string[] {
-  return [origin, `http://127.0.0.1:${port}`, `http://localhost:${port}`];
+/** The origin a form came from, if it is one of the addresses the pages are served at. */
+function ownOriginOf(request: Request, { origin, port }: RunPageContext): string | undefined {
+  const own = [origin, `http://127.0.0.1:${port}`, `http://localhost:${port}`];
+  return own.find((each) => each === request.headers.get('origin'));
 }
 
 type SessionCookie = { readonly name: string; readonly token: string };
@@ -165,16 +184,22 @@ function setCookie({ name, token }: SessionCookie): Record<string, string> {
   };
 }
 
-/** The headers a paired browser's answer adds, or undefined when the request has no paired browser. */
-async function pairedHeaders(
+/** The paired browser that sent a request, and the headers that keep it paired. */
+type Paired = {
+  readonly browser: PairedBrowser;
+  readonly headers: Record<string, string>;
+};
+
+/** The request's paired browser, or undefined when it has none. */
+async function pairedOf(
   request: Request,
   { pairing }: RunPageContext,
-): Promise<Record<string, string> | undefined> {
+): Promise<Paired | undefined> {
   for (const cookie of sessionCookies(request)) {
     // oxlint-disable-next-line no-await-in-loop -- a browser sends one or two, and the first that is paired decides
     const browser = await pairing.store.browserOf(cookie.token);
     if (browser !== undefined) {
-      return browser.renewed ? setCookie(cookie) : {};
+      return { browser, headers: browser.renewed ? setCookie(cookie) : {} };
     }
   }
   return undefined;
@@ -199,7 +224,7 @@ async function answerStopped(method: string, context: RunPageContext): Promise<R
 /** Try the code a form sent, and send a browser it pairs back to the address the form was at. */
 async function answerCode(request: Request, context: RunPageContext): Promise<Response> {
   const { limit, store } = context.pairing;
-  const origin = ownOrigins(context).find((own) => own === request.headers.get('origin'));
+  const origin = ownOriginOf(request, context);
   if (origin === undefined) {
     return respond(await renderPairingPage(403), request.method, PAIRING_HEADERS);
   }
@@ -239,7 +264,7 @@ async function answerUnpaired(request: Request, context: RunPageContext): Promis
     return respondFile('javascript', scriptText, method);
   }
   if (!isRead(method) && method !== 'POST') {
-    return respond(renderWrongMethod(), method, { Allow: ALLOWED_UNPAIRED_METHODS });
+    return respond(renderWrongMethod(), method, { Allow: ALLOWED_WITH_POST });
   }
   if (context.pairing.limit.stoppedForMs() > 0) {
     return answerStopped(method, context);
@@ -249,12 +274,16 @@ async function answerUnpaired(request: Request, context: RunPageContext): Promis
     : respond(await renderPairingPage(403), method, PAIRING_HEADERS);
 }
 
-/** A page with runs on it: home, the run list, or the run `runId`. */
+/** The run of a page's data, when it has a usable record. */
+const recordOf = (data: RunPageData | undefined): RunRecord | undefined =>
+  data?.kind === 'finished' || data?.kind === 'running' ? data.record : undefined;
+
+/** The run list, or the run `runId` beside it. */
 async function answerRuns(
   request: Request,
   context: RunPageContext,
   runId: string | undefined,
-  paired: Record<string, string>,
+  { browser, headers: paired }: Paired,
 ): Promise<Response> {
   const { method } = request;
   const view = await context.readView();
@@ -267,32 +296,110 @@ async function answerRuns(
     // Nobody is there to read an answer.
     return new Response(null, { status: 499 });
   }
-  if (runId !== undefined) {
-    return respond(renderRunPage(view, list, await context.loadRun(runId)), method, paired);
-  }
-  const [first] = list.runs;
-  const run = first === undefined ? undefined : await context.loadRun(first.runId);
-  return respond(renderRuns(view, list, run), method, paired);
+  const shown = runId ?? list.runs[0]?.runId;
+  const run = shown === undefined ? undefined : await context.loadRun(shown);
+  const controls = await context.controls.read(recordOf(run), browser.id);
+  const page =
+    runId !== undefined && run !== undefined
+      ? renderRunPage({ ...view, controls }, list, run)
+      : renderRuns({ ...view, controls }, list, run);
+  return respond(page, method, paired);
 }
 
-/** What a paired browser gets; `paired` are the headers that keep it paired. */
+/** What a request that a control refused is answered with. The page says why. */
+function refusalOf(
+  problem: ControlProblem | undefined,
+  now: Date,
+): { readonly status: number; readonly headers: Record<string, string> } {
+  if (problem?.kind === 'rate-limited') {
+    const seconds = Math.max(1, Math.ceil((problem.until.getTime() - now.getTime()) / 1000));
+    return { headers: { 'Retry-After': String(seconds) }, status: 503 };
+  }
+  return { headers: {}, status: problem?.kind === 'failed' ? 502 : 409 };
+}
+
+/** Do what a control of a run asks, and send the browser to the run's page, or say why not. */
+async function answerControl(
+  request: Request,
+  context: RunPageContext,
+  { kind, runId }: Control,
+  { browser, headers }: Paired,
+): Promise<Response> {
+  const { method } = request;
+  const { controls, now } = context;
+  if (new URLSearchParams(await request.text()).has('code')) {
+    // A second tab that still showed the pairing page at this address. It asks for nothing else.
+    return redirect(`/runs/${runId}`, headers);
+  }
+  if (ownOriginOf(request, context) === undefined) {
+    return respond(renderOtherOrigin(), method, headers);
+  }
+  const before = recordOf(await context.loadRun(runId));
+  const by = {
+    askedAt: now().toISOString(),
+    browser: { id: browser.id, name: browser.name },
+  };
+  let problem: ControlProblem | undefined;
+  if (before !== undefined && kind === 'cancel') {
+    problem = controls.cancel(before, by);
+  } else if (before?.state === 'finished') {
+    problem = await controls.runAgain(before, by);
+  } else if (before !== undefined) {
+    problem = { kind: 'refused', why: { kind: 'running' } };
+  }
+  if (before !== undefined && problem === undefined) {
+    return redirect(`/runs/${runId}`, headers);
+  }
+  const run = await context.loadRun(runId);
+  if (run.kind === 'not-found') {
+    return respond(renderNotFound(), method, headers);
+  }
+  const view = await context.readView();
+  const said = await controls.read(recordOf(run), browser.id);
+  const refusal = refusalOf(problem, now());
+  const page = renderRunPage(
+    { ...view, controls: { ...said, ...(problem === undefined ? {} : { problem }) } },
+    newestRuns(view.runs),
+    run,
+  );
+  return respond({ ...page, status: refusal.status }, method, { ...refusal.headers, ...headers });
+}
+
+/** Home, with a control for the active run. */
+async function answerHome(context: RunPageContext, { browser }: Paired): Promise<RenderedPage> {
+  const view = await context.readView();
+  const controls = await context.controls.read(activeRun(view), browser.id);
+  return renderHome({ ...view, controls });
+}
+
+/** What a paired browser gets. */
 async function answerPaired(
   request: Request,
   context: RunPageContext,
-  paired: Record<string, string>,
+  by: Paired,
 ): Promise<Response> {
   const { method } = request;
+  const { headers: paired } = by;
   const pathname = pathnameOf(request);
   const runId = runIdOfPath(pathname);
-  const outputOf = outputOfPath(pathname);
+  const outputOf = runIdBefore(OUTPUT_SUFFIX, pathname);
+  const control = controlOfPath(pathname);
   const isFile = pathname === SCRIPT_PATH || pathname === STYLES_PATH;
   const isPage =
     pathname === HOME_PATH ||
     pathname === PAIRING_PATH ||
     pathname === RUNS_PATH ||
     runId !== undefined;
-  if (!isFile && !isPage && outputOf === undefined) {
+  if (!isFile && !isPage && outputOf === undefined && control === undefined) {
     return respond(renderNotFound(), method, paired);
+  }
+  if (control !== undefined) {
+    if (method === 'POST') {
+      return answerControl(request, context, control, by);
+    }
+    return isRead(method)
+      ? redirect(`/runs/${control.runId}`, paired)
+      : respond(renderWrongMethod(), method, { Allow: ALLOWED_WITH_POST, ...paired });
   }
   if (method === 'POST' && isPage) {
     // A second tab that still showed the pairing page. Its code stays unused.
@@ -318,10 +425,10 @@ async function answerPaired(
       return redirect(HOME_PATH, paired);
     }
     case HOME_PATH: {
-      return respond(renderHome(await context.readView()), method, paired);
+      return respond(await answerHome(context, by), method, paired);
     }
     default: {
-      return answerRuns(request, context, runId, paired);
+      return answerRuns(request, context, runId, by);
     }
   }
 }
@@ -333,7 +440,7 @@ async function answer(request: Request, context: RunPageContext): Promise<Respon
   if (!allowedHosts(context.port, context.origin).has(host)) {
     return respond(renderWrongHost(), method);
   }
-  const paired = await pairedHeaders(request, context);
+  const paired = await pairedOf(request, context);
   if (paired === undefined) {
     return answerUnpaired(request, context);
   }

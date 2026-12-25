@@ -17,6 +17,7 @@ export const describeInterrupt = (step: StepRef): string =>
 
 const INTERRUPTED = 'interrupted';
 const CANCELED = 'canceled';
+const ENDED_BEFORE = `${CANCELED}; the run ended without a verdict: `;
 
 /** `canceled during step 2 "Test"`. */
 const describeCancel = (step: StepRef): string =>
@@ -32,12 +33,16 @@ export const canceledDuring = (detail: string, step: StepRef): boolean =>
  */
 export function cancelDetail(reason: string, detail: string | undefined): string {
   if (reason !== INTERRUPTED) {
-    return `${CANCELED}; the run ended without a verdict: ${detail ?? reason}`;
+    return `${ENDED_BEFORE}${detail ?? reason}`;
   }
   return detail?.startsWith(INTERRUPTED)
     ? `${CANCELED}${detail.slice(INTERRUPTED.length)}`
     : CANCELED;
 }
+
+/** The cause that `cancelDetail` kept: why the run had no verdict before the cancel; undefined for none. */
+export const causeBeforeCancel = (detail: string): string | undefined =>
+  detail.startsWith(ENDED_BEFORE) ? detail.slice(ENDED_BEFORE.length) : undefined;
 
 /** `job timed out after 30 minutes`, plus ` during step 2 "Test"` when a step was running. */
 export function describeJobTimeout(minutes: number, step?: StepRef): string {

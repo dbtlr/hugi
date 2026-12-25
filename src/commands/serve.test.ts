@@ -13,9 +13,11 @@ import type { InstallationTokens } from '../github/app-auth';
 import { GitHubReadError } from '../github/client';
 import { createPairingStore } from '../pairing/store';
 import { createLiveRunSlot } from '../runs/live-run';
+import { createRunCancel } from '../runs/run-cancel';
 import { rejectionOf } from '../runs/testing';
 import { acquireServeLock, ServeLockError } from '../service/lock';
 import type { CoordinatorEvent } from '../service/loop';
+import { ASKED } from '../service/testing';
 import { openHostSource } from '../source/host-source';
 import { resolveRunsDir } from '../source/locations';
 import { githubRepositorySpec } from '../source/repository-spec';
@@ -470,6 +472,7 @@ async function runFirstCandidate(
   const seen: { request: RunRequest; deps: RunDeps }[] = [];
   const runInVm = async (request: RunRequest, deps: RunDeps): Promise<RunResult> => {
     seen.push({ deps, request });
+    expect(deps.interrupt.aborted).toBe(false);
     stop.abort();
     if (options.failure !== undefined) {
       throw options.failure;
@@ -514,7 +517,6 @@ async function runFirstCandidate(
     // What the run started, the poll's calls left out: each program, its PATH, and its arguments.
     runArgs: argvs.slice(polled).map((args) => gitCommandOf(args)),
     runStarted: started.slice(polled),
-    signal: stop.signal,
     started,
   };
 }
@@ -534,7 +536,7 @@ describe("a candidate's run, through the coordinator", () => {
       for (const each of gits) {
         expect(each).toEqual({ command: join(bin, 'git'), path: bin });
       }
-      expect(run.first.deps.interrupt).toBe(run.signal);
+      expect(run.first.deps.interrupt.aborted).toBe(true);
       const before = run.started.length;
       await run.first.deps.tart.list();
       expect(run.started.slice(before)).toEqual([{ command: join(bin, 'tart'), path: bin }]);
@@ -744,7 +746,11 @@ const PASSED: RunResult = {
 };
 
 /** The deps a candidate's run hands the VM runner, through the service's binding. */
-async function vmDepsOf(ports: ServePorts, withConfig: HugiConfig): Promise<RunDeps> {
+async function vmDepsOf(
+  ports: ServePorts,
+  withConfig: HugiConfig,
+  cancel = createRunCancel('2026-12-25T100000Z-aaaaaaaaa-Abc123'),
+): Promise<RunDeps> {
   const seen: RunDeps[] = [];
   const runInVm = async (_request: RunRequest, deps: RunDeps): Promise<RunResult> => {
     seen.push(deps);
@@ -752,7 +758,12 @@ async function vmDepsOf(ports: ServePorts, withConfig: HugiConfig): Promise<RunD
   };
   const withRunner = { ...ports, runInVm };
   const setup = await serveDeps(withRunner).checkSetup(withConfig);
-  await serviceRunInVm(withRunner, withConfig, setup, createLiveRunSlot())(REQUEST, 'c0ffee12');
+  await serviceRunInVm(
+    withRunner,
+    withConfig,
+    setup,
+    createLiveRunSlot(),
+  )(REQUEST, 'c0ffee12', cancel);
   const [deps] = seen;
   if (deps === undefined) {
     throw new Error('runInVm was not called');
@@ -767,6 +778,27 @@ describe("a candidate's VM", () => {
     const deps = await vmDepsOf(portsOf().ports, sized);
     expect(`${deps.vmPrefix}${deps.newId()}`).toBe('hugi-svc-c0ffee12');
     expect(deps.resources).toEqual({ cpus: 3, memoryMb: 6144 });
+  });
+
+  test('stops when someone cancels its run, and the service goes on', async () => {
+    const { ports } = portsOf();
+    const cancel = createRunCancel('2026-12-25T100000Z-aaaaaaaaa-Abc123');
+    const deps = await vmDepsOf(ports, config, cancel);
+    expect(deps.interrupt.aborted).toBe(false);
+    cancel.ask(ASKED);
+    expect(deps.interrupt.aborted).toBe(true);
+    expect(ports.signal.aborted).toBe(false);
+  });
+
+  test.each([
+    ['pass', false],
+    ['fail', false],
+    ['none', true],
+  ] as const)('whose steps ended with the verdict %s can be canceled: %p', async (verdict, can) => {
+    const cancel = createRunCancel('2026-12-25T100000Z-aaaaaaaaa-Abc123');
+    const deps = await vmDepsOf(portsOf().ports, config, cancel);
+    deps.watch?.stepsOver(verdict);
+    expect(cancel.ask(ASKED)).toBe(can);
   });
 
   test('is driven by the tart the setup check found, with `path` as its PATH', async () => {

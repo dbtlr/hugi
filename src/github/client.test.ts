@@ -518,3 +518,54 @@ test('a read whose token GitHub refused for a rate limit carries the named time'
   );
   expect(failure.rateLimit).toEqual({ retryAt: new Date(60_000) });
 });
+
+/** A branch whose classic protection requires these statuses. */
+const checks = (contexts: string[]) => ({
+  protected: true,
+  protection: { required_status_checks: { contexts } },
+});
+
+describe('the statuses a branch requires', () => {
+  const BRANCH = `${API}/repos/${REPO}/branches/main`;
+  const RULES = `${API}/repos/${REPO}/rules/branches/main?per_page=100`;
+  const read = (branch: unknown, rules: unknown) =>
+    reader(
+      serving({
+        [BRANCH]: { body: JSON.stringify(branch) },
+        [RULES]: { body: JSON.stringify(rules) },
+      }).fetch,
+    ).requiredStatuses(REPO, 'main');
+
+  test('come from classic protection and from rulesets', async () => {
+    const rules = [
+      { type: 'deletion' },
+      {
+        parameters: { required_status_checks: [{ context: 'hugi / test', integration_id: 7 }] },
+        type: 'required_status_checks',
+      },
+    ];
+    expect(await read(checks(['hugi / build']), rules)).toEqual(
+      new Set(['hugi / build', 'hugi / test']),
+    );
+  });
+
+  test('are none on a branch without protection', async () => {
+    expect(await read({ protected: false }, [])).toEqual(new Set());
+  });
+
+  test.each<[string, unknown, unknown]>([
+    ['a branch', {}, []],
+    ['a list of contexts', { protected: true, protection: { required_status_checks: {} } }, []],
+    ['a list of rules', { protected: false }, {}],
+    [
+      'a rule with contexts',
+      { protected: false },
+      [{ parameters: { required_status_checks: [{}] }, type: 'required_status_checks' }],
+    ],
+  ])(
+    'an answer that is not %s fails, so nobody is told that nothing is required',
+    async (_n, a, b) => {
+      expect(await failureOf(read(a, b))).toBeInstanceOf(GitHubReadError);
+    },
+  );
+});

@@ -9,12 +9,14 @@ import { GitHubReadError } from '../github/client';
 import type { PullRequestFacts } from '../github/pull-request';
 import type { Candidate } from '../queue/types';
 import { readRunRecord } from '../runs/record';
+import { createRunCancelSlot } from '../runs/run-cancel';
 import { NoCurrentMergeError, SourceError } from '../source/host-source';
 import type { OpenedSource } from '../source/host-source';
 import { VERSION } from '../version';
 import type { RunRequest, RunResult } from '../vm';
 import { createRunCandidate } from './run-candidate';
 import type { CandidateRunStart, RunCandidateDeps } from './run-candidate';
+import { ASKED } from './testing';
 
 const HEAD = 'c'.repeat(40);
 const MERGE = 'd'.repeat(40);
@@ -116,7 +118,9 @@ function harness(overrides: Overrides = {}) {
   const vmCalls: { request: RunRequest; vmId: string }[] = [];
   const starts: CandidateRunStart[] = [];
   const opened: string[] = [];
+  const cancels = createRunCancelSlot();
   const deps: RunCandidateDeps = {
+    beginCancel: cancels.begin,
     configPath: join(runsDir, 'no-config.yaml'),
     fault: () => {},
     newVmId: () => 'vm123456',
@@ -142,7 +146,7 @@ function harness(overrides: Overrides = {}) {
       starts.push(start);
     },
   };
-  return { deps, events, hooks, opened, starts, vmCalls };
+  return { cancels, deps, events, hooks, opened, starts, vmCalls };
 }
 
 test('a push candidate runs its lane at its commit on its branch, and its verdict carries the run id', async () => {
@@ -230,7 +234,7 @@ test("a run's record says how it waited for a quiet host, while it runs and afte
         during.push(await readRunRecord(join(runsDir, start.runId)));
       },
     },
-    hostWait,
+    { hostWait },
   );
   expect(during).toEqual([expect.objectContaining({ hostWait, state: 'running' })]);
   const record = await readRunRecord(join(runsDir, starts[0]!.runId));
@@ -542,4 +546,103 @@ test("the run itself gets the pull request facts read at run start, not the poll
   await createRunCandidate(deps)(candidate, hooks);
   const [call] = vmCalls;
   expect(call?.request.event).toMatchObject({ pullRequest: { baseRef: 'main' } });
+});
+
+const interrupted: RunResult = {
+  ...passed,
+  detail: 'interrupted during step 1 "Run echo"',
+  reason: 'interrupted',
+  steps: [{ index: 1, name: 'Run echo', outcome: 'failure', seconds: 1 }],
+  verdict: 'none',
+};
+
+test('a canceled run posts error, and its record says who canceled it and during which step', async () => {
+  const { deps, hooks, starts } = harness({
+    runInVm: async (_request, _vmId, cancel) => {
+      expect(cancel.ask(ASKED)).toBe(true);
+      expect(cancel.signal.aborted).toBe(true);
+      return interrupted;
+    },
+  });
+  const outcome = await createRunCandidate(deps)(pushCandidate(), hooks);
+  const { runId } = starts[0]!;
+  expect(outcome).toMatchObject({ kind: 'finished', status: { runId, state: 'error' } });
+  expect(await readRunRecord(join(runsDir, runId))).toMatchObject({
+    cancel: ASKED,
+    detail: 'canceled during step 1 "Run echo"',
+    reason: 'canceled',
+    verdict: 'none',
+  });
+});
+
+test('a run can be canceled before its VM boots', async () => {
+  const { cancels, deps, starts } = harness({
+    runInVm: async (_request, _vmId, cancel) => {
+      expect(cancel.signal.aborted).toBe(true);
+      return { ...interrupted, detail: 'interrupted before the run started', steps: [] };
+    },
+  });
+  const started = async (start: CandidateRunStart) => {
+    starts.push(start);
+    cancels.current()?.ask(ASKED);
+  };
+  const outcome = await createRunCandidate(deps)(pushCandidate(), { started });
+  expect(outcome).toMatchObject({ status: { state: 'error' } });
+  expect(await readRunRecord(join(runsDir, starts[0]!.runId))).toMatchObject({
+    detail: 'canceled before the run started',
+    reason: 'canceled',
+  });
+});
+
+test('a verdict that lands first stands, and the record still says who asked', async () => {
+  const { deps, hooks, starts } = harness({
+    runInVm: async (_request, _vmId, cancel) => {
+      cancel.ask(ASKED);
+      return passed;
+    },
+  });
+  const outcome = await createRunCandidate(deps)(pushCandidate(), hooks);
+  expect(outcome).toMatchObject({ status: { state: 'success' } });
+  expect(await readRunRecord(join(runsDir, starts[0]!.runId))).toMatchObject({
+    cancel: ASKED,
+    reason: 'passed',
+    verdict: 'pass',
+  });
+});
+
+test('a cancel during the cleanup after a lost VM cancels the lane, and the record keeps the cause', async () => {
+  const { deps, hooks, starts } = harness({
+    runInVm: async (_request, _vmId, cancel) => {
+      cancel.ask(ASKED);
+      return { ...passed, detail: 'the VM went away', reason: 'infrastructure', verdict: 'none' };
+    },
+  });
+  const outcome = await createRunCandidate(deps)(pushCandidate(), hooks);
+  expect(outcome).toMatchObject({ status: { state: 'error' } });
+  expect(await readRunRecord(join(runsDir, starts[0]!.runId))).toMatchObject({
+    detail: 'canceled; the run ended without a verdict: the VM went away',
+    reason: 'canceled',
+  });
+});
+
+test('once the run is over nobody can cancel it', async () => {
+  const { cancels, deps, hooks, starts } = harness();
+  await createRunCandidate(deps)(pushCandidate(), hooks);
+  expect(cancels.current()?.runId).toBe(starts[0]!.runId);
+  expect(cancels.current()?.ask(ASKED)).toBe(false);
+});
+
+test("a run's record says who asked to run the lane again, while it runs and after", async () => {
+  const during: unknown[] = [];
+  const { deps, hooks, starts } = harness();
+  const started = async (start: CandidateRunStart) => {
+    await hooks.started(start);
+    during.push(await readRunRecord(join(runsDir, start.runId)));
+  };
+  await createRunCandidate(deps)(pushCandidate(), { started }, { again: ASKED });
+  expect(during).toEqual([expect.objectContaining({ again: ASKED, state: 'running' })]);
+  expect(await readRunRecord(join(runsDir, starts[0]!.runId))).toMatchObject({
+    again: ASKED,
+    state: 'finished',
+  });
 });

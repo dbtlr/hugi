@@ -3,7 +3,8 @@
  * at a time, and post each lane's status (docs/reference/coordinator.md). The queue is derived
  * from GitHub's state at each poll; what the loop keeps between polls lives in memory only, so a
  * restart clears it: the waits after runs with no verdict, the wait on GitHub's rate limit, the
- * wait for a quiet host, the verdicts it could not post, and the failures it has logged. Every
+ * wait for a quiet host, the final statuses it could not post, and the failures it has logged. A
+ * request to run a lane again reaches it through `runAgain`, and the next poll queues the lane. Every
  * collaborator is injected, so the loop runs on a fake clock.
  */
 import type { HugiConfig } from '../config/schema';
@@ -15,13 +16,13 @@ import type { LaneStatus, StatusReporter, StatusTarget } from '../github/statuse
 import type { LaneRef } from '../lane/step-plan';
 import { deriveQueue } from '../queue/derive';
 import type { Candidate, Queue, RepositoryFailure, RunInFlight, Snapshot } from '../queue/types';
-import type { HostWait } from '../runs/record';
 import type { Clock } from '../vm/tart';
 import { laneKey } from './lane-key';
 import type { LaneIdentity } from './lane-key';
 import type { HostCheck, QuietHostWait } from './quiet-host-wait';
 import type { RateLimitWait } from './rate-limit-wait';
-import type { CandidateOutcome, RunCandidate } from './run-candidate';
+import type { RunAgain } from './run-again';
+import type { CandidateOutcome, RunBackground, RunCandidate } from './run-candidate';
 import type { LaneWait, QueuedLane } from './state';
 
 /** The first wait after a run with no verdict; it doubles after each further one. */
@@ -85,6 +86,8 @@ export type CoordinatorDeps = {
   /** The wait for a quiet host, checked before each start. */
   readonly quietHost: QuietHostWait;
   readonly reporter: StatusReporter;
+  /** The requests to run a lane again. */
+  readonly runAgain: RunAgain['loop'];
   /**
    * The clock the interval and the waits are measured on: monotonic in production, so a step of
    * the wall clock neither stalls polling nor cuts a wait short.
@@ -294,7 +297,7 @@ export async function runCoordinator(
   deps: CoordinatorDeps,
 ): Promise<void> {
   const intervalMs = config.pollIntervalSeconds * 1000;
-  const { clock, log, quietHost, rateLimit, reporter, signal } = deps;
+  const { clock, log, quietHost, rateLimit, reporter, runAgain, signal } = deps;
 
   /** A time on `clock` as the wall clock would show it, for the log and the state. */
   const wallTimeOf = (at: number) =>
@@ -302,6 +305,12 @@ export async function runCoordinator(
   const waits = new Map<string, Waiting>();
   const unposted = new Map<string, UnpostedVerdict>();
   const postFailures = new Map<string, string>();
+  runAgain.connect((lane) => {
+    const key = laneKey(lane);
+    waits.delete(key);
+    unposted.delete(key);
+    postFailures.delete(key);
+  });
   let readFailures: ReadonlyMap<string, LoggedFailure> = new Map();
   /** The lanes the quiet-host wait keeps state for, until a run has a record or the lane is gone. */
   const hostHeld = new Map<string, HeldLane>();
@@ -456,11 +465,17 @@ export async function runCoordinator(
         continue;
       }
       // oxlint-disable-next-line no-await-in-loop -- one post at a time
-      const failure = await post(
-        key,
-        `the ${verdict.status.state} status of ${describeLane(verdict)}`,
-        () => reporter.reportLane(verdict.target, verdict.lane, verdict.status),
+      const failure = await runAgain.inOrder(key, async () =>
+        unposted.has(key)
+          ? await post(key, `the ${verdict.status.state} status of ${describeLane(verdict)}`, () =>
+              reporter.reportLane(verdict.target, verdict.lane, verdict.status),
+            )
+          : 'replaced',
       );
+      if (failure === 'replaced') {
+        // Someone asked to run the lane again meanwhile, so it is a candidate like any other.
+        continue;
+      }
       if (failure === undefined) {
         unposted.delete(key);
         posted.add(key);
@@ -507,6 +522,7 @@ export async function runCoordinator(
    */
   const pollOnce = async (): Promise<Candidate[]> => {
     const refusalsBefore = rateLimit.refusals();
+    runAgain.pollStarted();
     const { failures, queue, snapshot } = await readQueue();
     if (signal.aborted) {
       return [];
@@ -535,6 +551,8 @@ export async function runCoordinator(
     const held = [...hostHeld].filter(([key, { started }]) => !started && !queued.has(key));
     const lanes = [...candidates, ...held.map(([, { candidate }]) => candidate)];
     await publishQueue(lanes);
+    // The pages read the queue, so what they say of a request changes only once it is out.
+    runAgain.polled(snapshot, (lane) => isForgotten(snapshot, queue.candidates, lane));
     return lanes;
   };
 
@@ -604,11 +622,11 @@ export async function runCoordinator(
       return;
     }
     waits.delete(key);
-    log.info(`${describeLane(candidate)}: ${status.state}`);
-    const failure = await post(
-      key,
-      `the ${status.state} status of ${describeLane(candidate)}`,
-      () => reporter.reportLane(target, lane, status),
+    log.info(`${describeLane(candidate)}: ${status.state === 'error' ? 'canceled' : status.state}`);
+    const failure = await runAgain.inOrder(key, () =>
+      post(key, `the ${status.state} status of ${describeLane(candidate)}`, () =>
+        reporter.reportLane(target, lane, status),
+      ),
     );
     if (failure !== undefined) {
       const { commit, repository, statusName } = candidate;
@@ -689,7 +707,7 @@ export async function runCoordinator(
   const runOne = async (
     candidate: Candidate,
     rest: readonly Candidate[],
-    hostWait: HostWait | undefined,
+    background: RunBackground,
   ): Promise<CandidateOutcome | undefined> => {
     const { commit, repository, statusName } = candidate;
     const identity = { commit, repository, statusName };
@@ -703,6 +721,7 @@ export async function runCoordinator(
           started: async (start) => {
             // The run's record exists and carries the lane's wait.
             forgetHeld(laneKey(candidate));
+            runAgain.started(identity);
             await emit({
               kind: 'run-started',
               ...identity,
@@ -710,14 +729,16 @@ export async function runCoordinator(
               vmId: start.vmId,
             });
             await postPending(candidate, 'the pending status', 'the run goes ahead', () =>
-              reporter.reportLane(start.target, start.lane, {
-                runId: start.runId,
-                state: 'pending',
-              }),
+              runAgain.inOrder(laneKey(candidate), () =>
+                reporter.reportLane(start.target, start.lane, {
+                  runId: start.runId,
+                  state: 'pending',
+                }),
+              ),
             );
           },
         },
-        hostWait,
+        background,
       );
     } catch (error) {
       log.error(`the run of ${describeLane(candidate)} failed unexpectedly: ${messageOf(error)}`);
@@ -799,6 +820,7 @@ export async function runCoordinator(
       const candidate = eligible.find((each) => laneKey(each) === check.capped) ?? next;
       const key = laneKey(candidate);
       const hostWait = quietHost.waitOf(key, check);
+      const again = runAgain.askedBy(candidate);
       const heldLane = hostHeld.get(key);
       if (heldLane !== undefined) {
         hostHeld.set(key, { ...heldLane, candidate, started: true });
@@ -807,7 +829,10 @@ export async function runCoordinator(
       delayed = delayed.filter((each) => each !== candidate);
       logWaiting(pending);
       // oxlint-disable-next-line no-await-in-loop -- one lane at a time
-      const outcome = await runOne(candidate, queueOf(delayed, pending), hostWait);
+      const outcome = await runOne(candidate, queueOf(delayed, pending), {
+        ...(again === undefined ? {} : { again }),
+        ...(hostWait === undefined ? {} : { hostWait }),
+      });
       if (outcome?.kind === 'declaration-refused') {
         // The refusal settles every lane of the commit that has no verdict (ADR-0005).
         const ofAnother = (each: Candidate) =>

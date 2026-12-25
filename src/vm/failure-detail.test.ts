@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 
 import {
+  cancelDetail,
+  canceledDuring,
   describeFailure,
   describeInterrupt,
   describeJobTimeout,
@@ -79,5 +81,23 @@ test('a job timeout cause is recovered only from a detail that is exactly one', 
   );
   expect(failureCause('job timed out after 30 minutes later during step 2 "Test"', step)).toBe(
     'job timed out after 30 minutes later during step 2 "Test"',
+  );
+});
+
+test('a cancel is told from an interrupt, and names the step that ran', () => {
+  const detail = cancelDetail('interrupted', describeInterrupt(step));
+  expect(detail).toBe('canceled during step 2 "Test"');
+  expect(canceledDuring(detail, step)).toBe(true);
+  expect(canceledDuring(detail, { ...step, index: 3 })).toBe(false);
+  expect(namesStep(detail, step)).toBe(true);
+});
+
+test('a cancel before any step, and one after an end without a verdict, say so', () => {
+  expect(cancelDetail('interrupted', 'interrupted while the VM booted')).toBe(
+    'canceled while the VM booted',
+  );
+  expect(cancelDetail('interrupted', undefined)).toBe('canceled');
+  expect(cancelDetail('infrastructure', describeVmLoss(step, 'the VM exited'))).toBe(
+    'canceled; the run ended without a verdict: the VM exited (during step 2 "Test")',
   );
 });

@@ -3,7 +3,7 @@ import type { LiveSteps } from '../runs/live-run';
 import type { FinishedRecord, RunRecord } from '../runs/record';
 import { failedStep, paceOf, pacedSteps } from '../runs/run-pace';
 import type { PacedStep, RunPace } from '../runs/run-pace';
-import { laneOf } from './view';
+import { isCanceling, laneOf } from './view';
 import type { View } from './view';
 
 export type Progress = {
@@ -12,9 +12,11 @@ export type Progress = {
   readonly loadAtStart?: number;
   /** The run's verdict, once its steps are over. */
   readonly verdict?: LiveSteps['verdict'];
+  /** Someone canceled the run, and Hugi is stopping it. */
+  readonly canceling?: true;
   /** The step that failed the run. A run that ends without a verdict has none. */
   readonly failed?: PacedStep;
-  /** Absent with no usual pace, once a step has failed the run, and with no verdict. */
+  /** Absent with no usual pace, once a step has failed the run, with no verdict, and in a cancel. */
   readonly pace?: RunPace;
 };
 
@@ -28,13 +30,15 @@ export function progressOf(view: View, run: RunRecord): Progress {
   const usualMs = paces.ofLane(lane, run.startedAt);
   const verdict = known?.verdict;
   const pace = paceOf({ startedAt: run.startedAt, usualMs }, { phase, steps, verdict }, now);
+  const canceling = isCanceling(view, run.runId);
   const failed = verdict === 'none' ? undefined : failedStep(steps);
   return {
     phase,
     steps,
     ...(known?.loadAtStart === undefined ? {} : { loadAtStart: known.loadAtStart }),
     ...(failed === undefined ? {} : { failed }),
-    ...(pace === undefined ? {} : { pace }),
+    ...(canceling ? { canceling } : {}),
+    ...(pace === undefined || canceling ? {} : { pace }),
     ...(verdict === undefined ? {} : { verdict }),
   };
 }

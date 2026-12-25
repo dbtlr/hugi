@@ -205,6 +205,15 @@ export type GitHubReader = {
   ) => Promise<ReadonlyMap<string, CommitStatusState>>;
 };
 
+/** What the dashboard reads to say whether merging a pull request requires a lane. */
+export type RequirementsReader = {
+  /**
+   * The statuses that merging into the branch requires, in classic protection and in rulesets.
+   * Neither read needs a permission beyond the ones the App has.
+   */
+  readonly requiredStatuses: (repository: string, branch: string) => Promise<ReadonlySet<string>>;
+};
+
 export type GitHubReaderOptions = {
   readonly fetch: Fetch;
   /** The installation token's provider; absent, every request is anonymous, on GitHub's anonymous limit. */
@@ -638,6 +647,38 @@ function branchHeadOf(body: unknown, branch: string): Parsed<BranchHead> {
   return { branch, message: commit.commit.message, sha: commit.sha };
 }
 
+/** The statuses a branch's classic protection requires; none when the branch has no protection. */
+function protectedStatusesOf(body: unknown): Parsed<string[]> {
+  if (!isMapping(body) || typeof body.protected !== 'boolean') {
+    return new Malformed('it does not say whether the branch is protected');
+  }
+  const { protection } = body;
+  const checks = isMapping(protection) ? protection.required_status_checks : undefined;
+  if (!isMapping(checks)) {
+    // A ruleset protects a branch too, and leaves this part out or empty.
+    return [];
+  }
+  return Array.isArray(checks.contexts) && checks.contexts.every(nonEmptyString)
+    ? checks.contexts
+    : new Malformed('its required status checks have no list of contexts');
+}
+
+/** The statuses one rule of a branch requires; none for a rule of another type. */
+function ruleStatusesOf(entry: unknown): Parsed<string[]> {
+  if (!isMapping(entry) || typeof entry.type !== 'string') {
+    return new Malformed('a rule has no type');
+  }
+  if (entry.type !== 'required_status_checks') {
+    return [];
+  }
+  const checks = isMapping(entry.parameters) ? entry.parameters.required_status_checks : undefined;
+  return eachOf(checks, 'required status checks', (check) =>
+    isMapping(check) && nonEmptyString(check.context)
+      ? check.context
+      : new Malformed('a required status check has no context'),
+  );
+}
+
 /** A user's login, or `undefined` when the user has none. */
 function loginOf(user: unknown): string | undefined {
   return isMapping(user) && nonEmptyString(user.login) ? user.login : undefined;
@@ -905,7 +946,9 @@ function runQueryString(query: WorkflowRunQuery): string {
  * A reader of GitHub's API that sends the provider's token with every request to api.github.com,
  * or, with no provider, reads anonymously.
  */
-export function createGitHubReader(options: GitHubReaderOptions): GitHubReader & ComparisonReader {
+export function createGitHubReader(
+  options: GitHubReaderOptions,
+): GitHubReader & ComparisonReader & RequirementsReader {
   const at = (repository: string, path: string) => {
     const full = `/repos/${repository}${path}`;
     return { endpoint: new Endpoint(options, repository, full), url: `${API}${full}` };
@@ -975,6 +1018,18 @@ export function createGitHubReader(options: GitHubReaderOptions): GitHubReader &
         const facts = factsOf(body, number);
         return typeof facts === 'string' ? new Malformed(facts) : facts;
       });
+    },
+    requiredStatuses: async (repository, branch) => {
+      const name = encodeURIComponent(branch);
+      const classic = at(repository, `/branches/${name}`);
+      const rules = at(repository, `/rules/branches/${name}`);
+      const [contexts, byRule] = await Promise.all([
+        classic.endpoint.read(classic.url, protectedStatusesOf),
+        rules.endpoint.readAll(`${rules.url}?per_page=${PER_PAGE}`, (body) =>
+          eachOf(body, 'rules', ruleStatusesOf),
+        ),
+      ]);
+      return new Set([...contexts, ...byRule.flat()]);
     },
     runJobs: async (repository, runId) => {
       const { endpoint, url } = at(repository, `/actions/runs/${runId}/jobs`);

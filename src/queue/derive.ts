@@ -232,3 +232,38 @@ export function deriveQueue(snapshot: Snapshot, inFlight: readonly RunInFlight[]
     failures: snapshot.flatMap(failuresOf),
   };
 }
+
+/**
+ * The candidate a lane of `commit` would be if its status were `pending`, or undefined when the
+ * queue would still not hold it: no event of the commit selects the lane, or another status settles
+ * it, as the commit's own `hugi` status does.
+ */
+export function candidateIfPending(
+  repository: Extract<RepositorySnapshot, { kind: 'read' }>,
+  { commit, statusName }: Pick<Candidate, 'commit' | 'statusName'>,
+): Candidate | undefined {
+  const key = statusNameKey(statusName);
+  const commits = [repository.defaultBranch, ...repository.pullRequests];
+  // The name GitHub would get, which can differ from the given one in case.
+  const pending = commits.flatMap(({ commit: at, read }) =>
+    at === commit && read.kind === 'lanes'
+      ? read.lanes
+          .map(({ lane }) => laneStatusName(lane))
+          .filter((name) => statusNameKey(name) === key)
+          .map((name) => [name, 'pending'] as const)
+      : [],
+  );
+  const asPending = (each: CommitSnapshot): CommitSnapshot => {
+    const { read } = each;
+    return each.commit === commit && (read.kind === 'lanes' || read.kind === 'refused')
+      ? { ...each, read: { ...read, statuses: new Map([...read.statuses, ...pending]) } }
+      : each;
+  };
+  return deriveQueue([
+    {
+      ...repository,
+      defaultBranch: asPending(repository.defaultBranch),
+      pullRequests: repository.pullRequests.map(asPending),
+    },
+  ]).candidates.find((each) => each.commit === commit && statusNameKey(each.statusName) === key);
+}

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { describeStatus } from '../github/statuses';
-import { explainingStep, laneStatusOf } from './describe';
+import { canceledStep, explainingStep, laneStatusOf } from './describe';
 import type { FinishedRecord } from './record';
 import { sampleRecord, sampleRunningRecord } from './testing';
 
@@ -257,4 +257,27 @@ describe('a run that ended without a verdict for a fault during a step', () => {
   test('posts no status', () => {
     expect(laneStatusOf(faulted(unread))).toBeUndefined();
   });
+});
+
+test('a canceled run stands for an error with its run id, and nothing of its steps', () => {
+  const record = sampleRecord({
+    detail: 'canceled during step 1 "Build"',
+    reason: 'canceled',
+    verdict: 'none',
+  });
+  expect(laneStatusOf(record)).toEqual({ runId: RUN_ID, state: 'error' });
+  expect(descriptionOf(record, 'd'.repeat(40))).toBe(
+    `Canceled [run ${RUN_ID}] (merge dddddddddddd)`,
+  );
+  expect(canceledStep(record)?.name).toBe('Build');
+});
+
+test('a run that nobody canceled has no canceled step', () => {
+  expect(canceledStep(sampleRecord({ detail: 'canceled during step 1 "Build"' }))).toBeUndefined();
+  const early = {
+    detail: 'canceled while the VM booted',
+    reason: 'canceled',
+    verdict: 'none',
+  } as const;
+  expect(canceledStep(sampleRecord({ ...early, steps: [] }))).toBeUndefined();
 });

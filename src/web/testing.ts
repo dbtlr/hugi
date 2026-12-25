@@ -6,11 +6,12 @@ import type { RunRecord } from '../runs/record';
 import { createRunIndex } from '../runs/run-index';
 import { usualPaces } from '../runs/usual-pace';
 import type { ServiceState } from '../service/state';
+import type { ControlRequests } from './control-requests';
 import type { PairingGate, RunPageContext } from './http';
 import { loadRunPage, readLogText } from './run-data';
 import { createSearch } from './search';
 import { laneOf } from './view';
-import type { HostNow, View } from './view';
+import type { Controls, HostNow, View } from './view';
 import { laneNamer } from './words';
 
 export const TEST_PORT = 8470;
@@ -57,6 +58,7 @@ export function pageRequest(
 
 /** A view of these runs, on a quiet Mac whose service does nothing unless `state` says otherwise. */
 export function testView({
+  controls,
   host = { load: 6.3, reading: 'quiet' },
   live,
   now,
@@ -68,6 +70,7 @@ export function testView({
   readonly state?: Partial<ServiceState>;
   readonly host?: HostNow;
   readonly live?: LiveSteps;
+  readonly controls?: Partial<Controls>;
 }): View {
   return {
     host,
@@ -79,16 +82,25 @@ export function testView({
     runs,
     state: { pid: 1, start: { kind: 'running' }, startedAt: now.toISOString(), ...state },
     ...(live === undefined ? {} : { live }),
+    ...(controls === undefined ? {} : { controls: { browserId: 'ab12cd34', ...controls } }),
   };
 }
+
+/** Controls that refuse everything, for a test of something else. */
+const NO_CONTROLS: ControlRequests = {
+  cancel: () => ({ kind: 'too-late' }),
+  read: async (_run, browserId) => ({ browserId }),
+  runAgain: async () => ({ kind: 'refused', why: { kind: 'not-polled' } }),
+};
 
 /** What the pages read, from the runs in `runsDir`. */
 export function testReads(
   runsDir: string,
   now: () => Date = () => new Date(),
-): Pick<RunPageContext, 'loadRun' | 'readOutput' | 'readView' | 'search'> {
+): Pick<RunPageContext, 'controls' | 'loadRun' | 'readOutput' | 'readView' | 'search'> {
   const index = createRunIndex(runsDir);
   return {
+    controls: NO_CONTROLS,
     loadRun: (runId) => loadRunPage(runsDir, runId),
     readOutput: async () => undefined,
     readView: async () => testView({ now: now(), runs: await index.read() }),

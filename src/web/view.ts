@@ -8,6 +8,7 @@ import type { RunIndex } from '../runs/run-index';
 import { usualPaces } from '../runs/usual-pace';
 import type { LaneName, UsualPaces } from '../runs/usual-pace';
 import type { HostReading } from '../service/quiet-host-wait';
+import type { AgainRefusal, AgainState } from '../service/run-again';
 import type { ServiceState } from '../service/state';
 import { laneNamer } from './words';
 import type { LaneNamer } from './words';
@@ -17,6 +18,35 @@ export type HostNow = {
   readonly reading: HostReading['kind'];
   /** The one-minute load average, when it could be read. */
   readonly load?: number;
+};
+
+/** Why a control did not do what someone asked. */
+export type ControlProblem =
+  /** The run had its verdict before the cancel. */
+  | { readonly kind: 'too-late' }
+  /** The lane cannot run again. */
+  | { readonly kind: 'refused'; readonly why: AgainRefusal }
+  | { readonly kind: 'rate-limited'; readonly until: Date }
+  /** GitHub could not be read, or did not take the status. */
+  | { readonly kind: 'failed'; readonly cause: string };
+
+/** What the controls of one page need (docs/reference/controls.md). */
+export type Controls = {
+  /** The browser that asked for the page. */
+  readonly browserId: string;
+  /** The cancel of the run in flight, or of the last one: its id says which. */
+  readonly cancel?: {
+    readonly runId: string;
+    readonly isAsked: boolean;
+    /** The run has its verdict or its record, so nobody can cancel it any more. */
+    readonly isOver: boolean;
+  };
+  /** Whether the lane of the finished run that the page shows can run again. */
+  readonly again?: AgainState;
+  /** Whether merging requires the lane of the run that the page shows; absent when not known. */
+  readonly required?: boolean;
+  /** What went wrong with the request that this page answers. */
+  readonly problem?: ControlProblem;
 };
 
 export type View = {
@@ -32,6 +62,7 @@ export type View = {
   readonly pollIntervalSeconds: number;
   readonly now: Date;
   readonly laneName: LaneNamer;
+  readonly controls?: Controls;
 };
 
 /** How many of the newest runs decide whether a lane's job name is enough to tell it apart. */
@@ -93,6 +124,12 @@ export function createViewReader(deps: ViewDeps): () => Promise<View> {
 /** Whether the coordinator runs this run now. */
 export const isActive = ({ state }: Pick<View, 'state'>, runId: string) =>
   state.run?.runId === runId;
+
+/** Whether the run is being canceled now. */
+export function isCanceling({ controls }: Pick<View, 'controls'>, runId: string): boolean {
+  const cancel = controls?.cancel;
+  return cancel?.runId === runId && cancel.isAsked && !cancel.isOver;
+}
 
 /** The run in flight, when it has a record. */
 export function activeRun({ runs, state }: View): RunRecord | undefined {
