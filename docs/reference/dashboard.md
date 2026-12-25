@@ -38,8 +38,8 @@ gives it.
 | State | Place |
 | --- | --- |
 | The current step has a usual time and a usual start. | The usual start, plus the time in the step up to its usual time. |
-| No other step will run, and a step that ran has both. | The usual start plus the usual time of the last such step, plus the time since the last step that ran ended. |
-| An earlier step has both. | The usual start plus the usual time of the last such step. |
+| The [steps are over](run-page.md#live-run), and a step that ran has both. | The usual start plus the usual time of the last such step, plus the time since the last step that ran ended. |
+| An earlier step that ran has both. | The usual start plus the usual time of the last such step. |
 | No step has started, and the first one has a usual start. | The elapsed time, up to that usual start. |
 | Otherwise | The elapsed time. |
 
@@ -51,7 +51,8 @@ So a slow start of the VM counts as time behind, and a run past its usual pace i
 always behind.
 
 Without a usual pace for the lane, the pages show no pace and no expected finish. Nor do
-they once a step has failed the run, while Hugi runs the steps that still apply.
+they once a step has failed the run, while Hugi runs the steps that still apply, or
+once the steps are over without a [verdict](run.md#exit-codes).
 
 If a lane has several steps with one name, Hugi compares the first with the first, the
 second with the second, and so on.
@@ -76,8 +77,9 @@ Without a usual pace, home shows no finish time and leaves the runner at the sta
 Once a step has failed the run, the heading names that step, the runner stays where it
 was, and the line is gone. Home still names the current step in both states.
 
-If Hugi loses the VM or is interrupted, the run ends without a verdict. While Hugi
-cleans up, the heading says so and names no step, and home shows no pace.
+If the steps are over without a [verdict](run.md#exit-codes), the heading says so while
+Hugi cleans up. It then names no step, even if one failed. The runner stays where the
+last step that ran left it, or at the start if none ran, and the line is gone.
 
 **Today on the Mac** covers the runs that started since midnight. It has one
 row per repository. It counts manual runs too. A run that crosses midnight

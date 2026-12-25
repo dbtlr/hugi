@@ -88,17 +88,17 @@ then loads again as the page of a finished run.
 | Skipped | `did not run`. |
 
 A step stays current until Hugi has read its command files and copied its log. Before
-the first step, the page says that Hugi is preparing the VM. After the last one, it says
-that Hugi is cleaning up. No step is current then, and there is no output.
+the first step, the page says that Hugi is preparing the VM. After the last one, the steps are over, and
+it says that Hugi is cleaning up. No step is current then, and there is no output.
 
 If the last run of the lane for the same pull request tested another commit and
 failed, the page names the [step that explains it](records.md#which-step-explains-a-run)
 and says when that step usually starts. It stops once that step ends or is skipped in
 this run. The page says nothing if this run has no such step.
 
-The steps and the load at the start are in the coordinator's memory only. No page shows
-them once the run ends: the finished record replaces them. The page of a manual run never
-has them.
+The steps and the load at the start are in the coordinator's memory only. This page drops
+them when the finished record replaces them. Home drops them once Hugi has also posted
+the status. The page of a manual run never has them.
 
 ### Live output
 
