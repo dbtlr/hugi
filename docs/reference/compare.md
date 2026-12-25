@@ -36,6 +36,7 @@ default branch, and a pull request if not.
 A lane can have several final statuses on one commit, because someone
 [ran it again](controls.md#run-again). The entry keeps the latest, and lists the earlier
 `success`, `failure`, and `error` statuses with their run IDs as `earlier`, newest first.
+A status with the run ID of a newer one is the same run, posted twice, and is not listed.
 The class comes from the latest alone. The counts have a column, `ran again`, for the
 entries with an earlier status.
 

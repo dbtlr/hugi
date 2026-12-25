@@ -159,8 +159,8 @@ when. It keeps what it last showed, stops counting time, and keeps trying. An an
 with a status below 500 is not a failure, even if it says that something is missing.
 A browser that is no longer paired gets the pairing page.
 
-In a browser that runs no script, home and an unfinished run's page reload every 30
-seconds. The run list does not, because a reload would clear a search that someone
+In a browser that runs no script, home, an unfinished run's page, and the page of a run
+whose lane waits to run again reload every 30 seconds. The run list does not, because a reload would clear a search that someone
 is typing.
 
 [Pair a browser](../guides/pair.md) · [Run page](run-page.md) · [Run records](records.md)

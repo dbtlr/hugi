@@ -25,7 +25,7 @@ coordinator's memory.
 | --- | --- |
 | Running | ID, repository, lane, status name, full matrix row, event, head SHA, tested merge and [pull request](#pull-request) for pull requests, start time, [tool source](tools.md), and `hugiVersion`, the version of Hugi that ran the lane. |
 | Finished | End time, verdict, reason, step numbers, names, outcomes, [times](#step-times), and log file names. A run without a verdict records the cause. |
-| Optional | `cancel` says that someone asked to [cancel](#cancel) the run. `image` names the [image](#image) that the run cloned. `leakedVm` names a VM that cleanup left behind. `host` describes load. `hostWait` describes a [wait for a quiet host](#host-wait). Older records can omit these fields, `tools`, `hugiVersion`, `pullRequest`, and step times. |
+| Optional | `cancel` says that someone asked to [cancel](#cancel) the run, and `again` that someone asked [for it](#run-again). `image` names the [image](#image) that the run cloned. `leakedVm` names a VM that cleanup left behind. `host` describes load. `hostWait` describes a [wait for a quiet host](#host-wait). Older records can omit these fields, `tools`, `hugiVersion`, `pullRequest`, and step times. |
 
 Times use ISO 8601 UTC in the form from `Date.prototype.toISOString`.
 Step logs use `NN-<slug>.log`. A reader refuses invalid times or names,
@@ -129,8 +129,18 @@ A run that someone asked to [cancel](controls.md#cancel) has `cancel`.
 | `browser` | `id` and `name` of the [paired browser](pairing.md#paired-browsers) that asked. |
 
 With the reason `canceled`, the run stopped because of the request and has no verdict.
-`detail` names the step that ran, as for an interruption. With another reason, the run
-ended first.
+`detail` names the step that ran, as for an interruption. If the steps were already over
+without a verdict, `detail` keeps that cause. With another reason, the run ended first.
+
+```text
+canceled after the run ended without a verdict: the guest agent stopped answering
+```
+
+## Run again
+
+A run has `again` if someone asked to [run its lane again](controls.md#run-again). It has
+the same fields as `cancel`. It is absent if the service restarted between the request
+and the run.
 
 ## Host wait
 

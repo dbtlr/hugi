@@ -36,27 +36,31 @@ pull request, start time, and duration. It compares a pass with the lane's
 | Pass | `Passed` and the duration. |
 | Fail, with a step that explains it | The step's name and `failed` or `timed out`. |
 | Fail, without one | `detail` or, if absent, `reason`. |
-| Canceled | `Canceled`, and the step that ran then. |
+| Canceled | `Canceled during` and the step that ran then, or `Canceled` if none did. |
 | No verdict | `No verdict:` and the cause. |
 
-Below the heading, a failure that a step explains shows its full cause. In the last
-two rows, the heading is the full cause.
+Below the heading, a failure that a step explains shows its full cause. For a
+failure without such a step, and for no verdict, the heading is the full cause.
 
-A canceled run's page says which browser canceled it, and when. It says that the lane
+A canceled run's page says that the run has no result, which browser canceled it, and
+when. It says that the lane
 stays canceled until it runs again or gets a new commit and, if Hugi knows, whether
 merging [requires the lane](controls.md#lanes-that-merging-requires). If the run ended
 before Hugi could cancel it, the page says that the result stands.
 
-The page of a finished run has [**Run again**](controls.md#run-again).
+The page of a finished run has [**Run again**](controls.md#run-again). If someone asked
+for the run, the page says which browser did.
 
 **What it printed** shows the last 40 lines of the [step that explains the run](records.md#which-step-explains-a-run).
-A control opens the rest. If that step has no log, the page says so.
+A control opens the rest. If that step has no log, the page says so. The page of a
+canceled run does not have this part.
 
 **Where the time went** lists the steps in record order. Each shows its name, its
 outcome, and its log. With [step times](records.md#step-times), it also shows the
 step's duration and its place in the run. Possible labels include `passed`,
-`failed`, `timed out`, `did not run`, and `resolved before the run`. An allowed
-failure or timeout adds `, continued`. Unknown outcomes keep the recorded text. Two
+`failed`, `timed out`, `canceled`, `did not run`, and `resolved before the run`. An allowed
+failure or timeout adds `, continued`. The step that a cancel
+stopped is `canceled`, although its record says that it failed. Unknown outcomes keep the recorded text. Two
 or more steps that passed in under five seconds are together in one group at the
 end. Skipped steps that are then adjacent form a group too.
 
@@ -187,13 +191,14 @@ A paired request gets the first answer that applies.
 | 303 | GET or HEAD on `/pair`. The browser goes to `/`. |
 | 303 | GET or HEAD on `/runs/<run id>/cancel` or `/runs/<run id>/again`. The browser goes to the run's page. |
 | 303 | POST on `/`, `/pair`, `/runs`, or `/runs/<run id>`. The browser goes to the same address. A second tab that still shows the pairing page sends one. The code stays unused. |
+| 303 | POST with a code on a control's address, from such a tab. The control does nothing, and the code stays unused. The browser goes to the run's page. |
 | 404 | A path that this table does not name. A trailing slash or partial ID is invalid. Only the [run list's queries](dashboard.md#run-list) have an effect. |
 | 403 | POST on a control's address from [another origin](controls.md#who-can-use-them). |
 | 404 | POST on a control's address for a run that does not exist. |
 | 303 | POST on a control's address that Hugi accepts, or that asks again for what was asked. The browser goes to the run's page. |
 | 409 | POST on a control's address that the run's state rules out. The answer is the run's page, which says why. |
+| 503 | POST on `/runs/<run id>/again` during a [rate-limit wait](coordinator.md#rate-limit-waits), or one that starts it. The answer is the run's page, which says when to try again. The response includes `Retry-After`. |
 | 502 | POST on `/runs/<run id>/again` when GitHub cannot be read or does not take the status. The answer is the run's page, which says why. |
-| 503 | The same during a [rate-limit wait](coordinator.md#rate-limit-waits). The response includes `Retry-After`. |
 | 405 | Another method. The response includes `Allow: GET, HEAD`, and `POST` on a control's address. |
 | 200 | `/runs/<run id>/output` for the active run: the [live output](#live-output) and its step, as a part of a page. Before the first step and after the last, it says that no step runs. |
 | 404 | `/runs/<run id>/output` for any other run. |

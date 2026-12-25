@@ -36,7 +36,7 @@ Hugi starts the optional [dashboard](dashboard.md) before the first poll.
 
 1. Read the default branch tip and admitted open pull requests for each
    repository. Apply the [event rules](lanes.md#event-selection).
-2. Post each missing declaration refusal. Build the queue of lanes without verdicts.
+2. Post each missing declaration refusal. Build the queue of lanes that no final status settles.
 3. Select the first candidate outside its retry delay. Read the host. If it is
    saturated, [wait for a quiet host](#quiet-host-waits) and start no lane.
    Otherwise recheck a pull request before running it. Use the same checked
@@ -72,7 +72,7 @@ refusal adds one. Fast failures can consume many requests.
 | The pending post fails. | Log the failure and continue the run. |
 | The run has no verdict, or the initial pull request read fails. | Leave any pending status in place. Wait five minutes. Double the delay after each repeat, up to one hour. |
 | Someone [cancels the run](controls.md#cancel). | Post `error`, which settles the lane. If the post fails, treat it as a verdict's, below. |
-| Someone asks to [run a lane again](controls.md#run-again). | End the lane's delay and drop its unposted status. The next poll queues it. |
+| Someone asks to [run a lane again](controls.md#run-again). | Post `pending`. Once GitHub has taken it, end the lane's delay and drop its unposted status. The next poll queues it. |
 | The VM runner throws unexpectedly. | Finish the record with no verdict. Log the lane and commit as an error. Apply the same delay. |
 | The final status post fails. | Keep the verdict. Retry the post at every poll without running the lane again. After a rate limit, the next poll comes after the wait. |
 
@@ -85,7 +85,7 @@ The rules for an unposted verdict also cover the `error` of a canceled run.
 Waits and unposted verdicts live in memory. A restart clears them.
 A poll also clears a wait when either condition holds.
 
-- All events at that commit were read successfully, no pull request read in that repository failed, and the queue no longer includes the lane. No event selects it, it already has a verdict, or a refused declaration settles the commit.
+- All events at that commit were read successfully, no pull request read in that repository failed, and the queue no longer includes the lane. No event selects it, a final status settles it, or a refused declaration settles the commit.
 - The entire repository was read successfully and the commit is no longer the head of any pull request or the default branch.
 
 An incomplete read keeps the wait. Only the lane's own repository counts,
@@ -204,7 +204,7 @@ entry has `branch`. `wait` says why the lane has not started.
 | `turn` | It can start when the lanes ahead of it have ended. |
 | `quiet-host` | The [host holds it](#quiet-host-waits). It starts at `until` at the latest, unless another lane runs then. |
 | `retry` | An earlier try gave no verdict. It can start after `until`. |
-| `post` | It has a verdict that Hugi could not post. It does not run again. |
+| `post` | It has a final status that Hugi could not post. It does not run again by itself. |
 
 Lanes that can start or that the host holds come first. Lanes with `retry` follow,
 by `until`. Lanes with `post` come last.
@@ -218,7 +218,7 @@ A slow deletion with a retry can take 207 seconds, so launchd can stop
 Hugi before cleanup ends. Startup checks for the leftover VM.
 
 An interrupted run gives no verdict. The next coordinator can select it
-again. A process killed before finalization leaves a `running` record until
+again. A run that someone had already [canceled](controls.md#cancel) stays canceled. A process killed before finalization leaves a `running` record until
 [retention](records.md#retention) removes it.
 
 [Check and manage the service](../guides/service.md)

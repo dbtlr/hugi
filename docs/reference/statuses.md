@@ -50,7 +50,7 @@ Statuses without an ID have no link. Only a [paired browser](pairing.md) can see
 ## Canceled runs
 
 When someone [cancels a run](controls.md#cancel), Hugi posts `error`, with the run ID
-and merge ID of the run.
+and, for a pull request, the merge ID of the run.
 
 ```text
 Canceled [run 2026-11-19T233200Z-abcdef123-Xy7Kq2] (merge 0123456789ab)
