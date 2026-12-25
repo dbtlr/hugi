@@ -189,6 +189,8 @@ test("the service's git calls end at the service's git deadline", async () => {
     // oxlint-disable-next-line no-await-in-loop -- the clock moves one step at a time
     await settle();
   }
+  // Giving up also removes files, which a busy host does in its own time.
+  await until(() => progress.failure !== undefined);
   expect(progress.failure?.message).toContain('git timed out after 600 seconds');
 });
 
