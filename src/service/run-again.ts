@@ -314,13 +314,19 @@ export function createRunAgain(deps: RunAgainDeps): RunAgain {
 
   /** Read GitHub once more and post, once no other post for the lane is on its way. */
   const readAndPost = async (
-    selection: Selection,
+    run: RunRecord,
+    asked: Selection,
     by: AskedBy,
     service: () => ServiceState,
   ): Promise<AgainAnswer> => {
-    const why = await refusalNow(selection);
+    const why = await refusalNow(asked);
     if (why !== undefined) {
       return refused(why);
+    }
+    // A poll can have ended meanwhile, and dropped the lane.
+    const selection = selectionOf(last, run);
+    if (isRefusal(selection)) {
+      return refused(selection);
     }
     const place = placeOf(service(), selection.candidate);
     if (place !== undefined) {
@@ -347,7 +353,7 @@ export function createRunAgain(deps: RunAgainDeps): RunAgain {
     }
     try {
       return await posts.run(laneKey(selection.candidate), () =>
-        readAndPost(selection, by, service),
+        readAndPost(run, selection, by, service),
       );
     } catch (error) {
       return rateLimitOf(error) === undefined

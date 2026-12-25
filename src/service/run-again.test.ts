@@ -457,3 +457,21 @@ test('a request that GitHub refuses leaves nobody as the one who asked', async (
     again.loop.askedBy({ commit: HEAD, repository: REPOSITORY, statusName: NAME }),
   ).toBeUndefined();
 });
+
+test('a lane that a poll drops while GitHub is asked gets no status', async () => {
+  const read = Promise.withResolvers<void>();
+  const { again, poll, posts } = setup(ready, {
+    github: {
+      defaultBranchHead: () => Promise.reject(new Error('not this one')),
+      pullRequest: async () => {
+        await read.promise;
+        return FACTS;
+      },
+    },
+  });
+  const answer = again.ask(PULL_RUN, ASKED, () => idle);
+  poll(repository([pullAt(lanes({}, 'left-out'))]));
+  read.resolve();
+  expect(await answer).toEqual({ kind: 'refused', why: { kind: 'unselected' } });
+  expect(posts).toEqual([]);
+});

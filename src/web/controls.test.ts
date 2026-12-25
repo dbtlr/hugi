@@ -185,6 +185,21 @@ describe('Run again', () => {
     }
   });
 
+  test('keeps the filter and the place in the list when the page updates, and drops a search', () => {
+    const query = {
+      before: '2026-12-24T000000Z-ddddddddd-Abc123',
+      show: 'failed',
+      text: 'x',
+    } as const;
+    const view = testView({ controls: again({ kind: 'asked' }), now: NOW, runs: [failed] });
+    const list = { query, runs: [failed] };
+    const { html } = renderRunPage(view, list, { kind: 'finished', logs: [], record: failed });
+    const [, address = ''] = /data-refresh="([^"]*)"/u.exec(html) ?? [];
+    const { pathname, searchParams } = new URL(address.replaceAll('&amp;', '&'), 'http://hugi');
+    expect(pathname).toBe(`/runs/${RUN_ID}`);
+    expect(Object.fromEntries(searchParams)).toEqual({ before: query.before, show: 'failed' });
+  });
+
   test('keeps the page current while Hugi finishes the run', () => {
     const { html } = finishedPage(failed, again({ kind: 'refused', why: { kind: 'settling' } }));
     expect(html).toContain(`data-refresh="/runs/${RUN_ID}"`);

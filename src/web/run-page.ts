@@ -504,7 +504,7 @@ export function renderRunPage(view: View, list: RunList, data: RunPageData): Ren
         title: `${name}: ${heading}`,
         // Without the search, which the script would otherwise run again each time.
         ...(live || (data.kind === 'finished' && changesSoon(view))
-          ? { refresh: `/runs/${record.runId}` }
+          ? { refresh: listAddress(`/runs/${record.runId}`, { ...list.query, text: '' }) }
           : {}),
       });
     }
