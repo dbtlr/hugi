@@ -81,26 +81,33 @@ function placeOf(
     : elapsedMs;
 }
 
-/** Where a run stood when `failed` ended, in milliseconds; undefined when no usual time says. */
-export function placeAtFailure(steps: readonly PacedStep[], failed: PacedStep): number | undefined {
-  if (isTimed(failed) && failed.startedAt !== undefined && failed.endedAt !== undefined) {
-    return (
-      failed.usualStartMs + Math.min(durationMs(failed.startedAt, failed.endedAt), failed.usualMs)
-    );
-  }
-  const before = steps.slice(0, steps.indexOf(failed)).findLast(isTimed);
-  return before && usualEnd(before);
+/** Where a run stood when `failed` ended, in milliseconds: it goes no further. */
+export function placeAtFailure(
+  steps: readonly PacedStep[],
+  failed: PacedStep,
+  startedAt: string,
+): number {
+  const endedAt = failed.endedAt ?? failed.startedAt ?? startedAt;
+  const before = steps.slice(0, steps.indexOf(failed));
+  return placeOf(
+    'steps',
+    [...before, { ...failed, state: 'running' }],
+    durationMs(startedAt, endedAt),
+    new Date(endedAt),
+  );
 }
 
 /** The pace of a run, without `live` from the elapsed time alone; undefined when it has none. */
 export function paceOf(
   run: { readonly startedAt: string; readonly usualMs: number | undefined },
-  live: { readonly phase: LiveSteps['phase']; readonly steps: readonly PacedStep[] } | undefined,
+  live:
+    | (Pick<LiveSteps, 'phase' | 'verdict'> & { readonly steps: readonly PacedStep[] })
+    | undefined,
   now: Date,
 ): RunPace | undefined {
   const { startedAt, usualMs } = run;
   const steps = live?.steps ?? [];
-  if (usualMs === undefined || failedStep(steps) !== undefined) {
+  if (usualMs === undefined || live?.verdict === 'none' || failedStep(steps) !== undefined) {
     return undefined;
   }
   const elapsedMs = Math.max(0, durationMs(startedAt, now.toISOString()));

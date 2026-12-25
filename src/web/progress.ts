@@ -10,9 +10,11 @@ export type Progress = {
   readonly phase: LiveSteps['phase'];
   readonly steps: readonly PacedStep[];
   readonly loadAtStart?: number;
-  /** The step that failed the run, while the steps that still apply run. */
+  /** The run's verdict, once its steps are over. */
+  readonly verdict?: LiveSteps['verdict'];
+  /** The step that failed the run. A run that ends without a verdict has none. */
   readonly failed?: PacedStep;
-  /** Absent with no usual pace, and once a step has failed the run. */
+  /** Absent with no usual pace, once a step has failed the run, and with no verdict. */
   readonly pace?: RunPace;
 };
 
@@ -24,14 +26,16 @@ export function progressOf(view: View, run: RunRecord): Progress {
   const phase = known?.phase ?? 'preparing';
   const steps = known === undefined ? [] : pacedSteps(known, paces, lane, run.startedAt);
   const usualMs = paces.ofLane(lane, run.startedAt);
-  const pace = paceOf({ startedAt: run.startedAt, usualMs }, { phase, steps }, now);
-  const failed = failedStep(steps);
+  const verdict = known?.verdict;
+  const pace = paceOf({ startedAt: run.startedAt, usualMs }, { phase, steps, verdict }, now);
+  const failed = verdict === 'none' ? undefined : failedStep(steps);
   return {
     phase,
     steps,
     ...(known?.loadAtStart === undefined ? {} : { loadAtStart: known.loadAtStart }),
     ...(failed === undefined ? {} : { failed }),
     ...(pace === undefined ? {} : { pace }),
+    ...(verdict === undefined ? {} : { verdict }),
   };
 }
 

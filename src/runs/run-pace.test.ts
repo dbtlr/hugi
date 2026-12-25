@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { LiveSteps } from './live-run';
-import { paceOf } from './run-pace';
+import { paceOf, placeAtFailure } from './run-pace';
 import type { PacedStep } from './run-pace';
 
 const START = Date.parse('2026-12-23T21:42:00.000Z');
@@ -57,6 +57,12 @@ function pace(
   );
 }
 
+/** Seconds: where a run stands once a step has failed it. */
+const place = (...steps: PacedStep[]) => {
+  const failed = steps.find((step) => step.outcome === 'failure');
+  return failed && placeAtFailure(steps, failed, iso(0)) / 1000;
+};
+
 describe('the pace of a run in progress', () => {
   test('is the approved design’s: 33 seconds behind, 15 seconds into its eighth step', () => {
     const steps = [ran(0, 156, usual(0, 123)), running(156, usual(123, 64))];
@@ -105,10 +111,28 @@ describe('the pace of a run in progress', () => {
     expect(pace(600, 260, [ran(20, 500)], 'over')).toMatchObject({ behind: 340 });
   });
 
+  test('a run that a step has failed stays where it was then', () => {
+    const failed = (from: number, to: number, more: Partial<PacedStep> = {}) =>
+      ran(from, to, { outcome: 'failure', ...more });
+    expect(place(failed(20, 30, usual(20, 33)), running(30))).toBe(30);
+    expect(place(failed(20, 90, usual(20, 33)), running(90))).toBe(53);
+    // A new step: where the last known one ended, or how long the run had taken.
+    expect(place(ran(20, 50, usual(20, 33)), failed(50, 60), running(60))).toBe(53);
+    expect(place(failed(10, 30), running(30, usual(90, 5)))).toBe(30);
+    const missed = waiting({ state: 'skipped', ...usual(100, 50) });
+    expect(place(ran(20, 50, usual(20, 33)), missed, failed(50, 60))).toBe(53);
+  });
+
   test('a lane with no usual pace has none, nor has a run that a step has failed', () => {
     expect(pace(60, undefined, [running(20, usual(20, 33))])).toBeUndefined();
     const failed = ran(20, 40, { ...usual(20, 33), outcome: 'failure' });
     expect(pace(60, 260, [failed, running(40)])).toBeUndefined();
+    const lost = paceOf(
+      { startedAt: iso(0), usualMs: 260_000 },
+      { phase: 'over', steps: [ran(0, 40)], verdict: 'none' },
+      at(60),
+    );
+    expect(lost).toBeUndefined();
     expect(pace(60, 260, [{ ...failed, continuedOnError: true }, running(40)])).toBeDefined();
   });
 });

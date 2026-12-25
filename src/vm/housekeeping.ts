@@ -21,11 +21,16 @@ export function readFileArgv(path: string): string[] {
 }
 
 /**
- * Prints the last `bytes` of the file, or nothing when it does not exist. `head` ends the read: `tail`
- * alone follows a file that grows faster than it prints, without end.
+ * Prints the file's size on a line of its own, then its last `bytes`; a file that does not exist has a
+ * size of 0, and one that cannot be read has none. `head` ends the read: `tail` alone follows a file
+ * that grows faster than it prints, without end.
  */
 export function readFileEndArgv(path: string, bytes: number): string[] {
-  const script = 'test ! -e "$1" || tail -c "$2" "$1" | head -c "$2"';
+  const script = [
+    'exec 2> /dev/null',
+    'test -e "$1" || { echo 0; exit 0; }',
+    'wc -c < "$1" && tail -c "$2" "$1" | head -c "$2"',
+  ].join('\n');
   return ['sh', '-c', script, LIVE_READ_MARKER, path, String(bytes)];
 }
 

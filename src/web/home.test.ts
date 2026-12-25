@@ -141,6 +141,38 @@ describe('home', () => {
     expect(shown).not.toContain('Usual pace');
   });
 
+  test('a step that is new to the lane is still named', () => {
+    const { record, run } = active(1);
+    const known = live();
+    const [build] = known.steps;
+    const steps = [
+      build!,
+      { index: 9, name: 'Smoke test', startedAt: inMinutes(-0.5), state: 'running' as const },
+    ];
+    const shown = words([record, ...stepped], { run }, undefined, { ...known, steps });
+    expect(shown).toMatch(/Watch the run Smoke test Build Usual pace/u);
+  });
+
+  test('once the steps are over, Hugi cleans up, and a run without a verdict blames no step', () => {
+    const { record, run } = active(1);
+    const over = (verdict: 'fail' | 'none') =>
+      words([record, ...stepped], { run }, undefined, {
+        ...live(),
+        phase: 'over',
+        steps: live({ outcome: 'failure' }).steps.slice(0, 1),
+        verdict,
+      });
+    expect(over('fail')).toContain('norn platform failed at Build');
+    expect(over('fail')).toContain('Hugi is cleaning up.');
+    expect(over('none')).toContain('norn platform ended without a verdict');
+    expect(over('none')).not.toContain('failed at');
+    expect(over('none')).toContain('Hugi is cleaning up.');
+    for (const verdict of ['fail', 'none'] as const) {
+      expect(over(verdict)).not.toContain('still runs');
+      expect(over(verdict)).not.toContain('Usual pace');
+    }
+  });
+
   test('a run with no usual pace still names its step', () => {
     const { record, run } = active(1);
     expect(words([record], { run }, undefined, live())).toContain('It is at Test.');

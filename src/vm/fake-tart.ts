@@ -396,7 +396,8 @@ export class FakeTart implements Tart {
         await untilAborted(options.signal);
         return { exitCode: ABORTED_EXIT_CODE };
       }
-      options.onOutput?.((this.files.get(argv[4]!) ?? '').slice(-Number(argv[5])));
+      const text = this.files.get(argv[4]!) ?? '';
+      options.onOutput?.(`${text.length}\n${text.slice(-Number(argv[5]))}`);
       return { exitCode: this.guest.liveReadExitCode ?? 0 };
     }
     if (argv[3] === CANCEL_STEP_MARKER) {

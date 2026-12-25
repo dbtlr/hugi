@@ -62,7 +62,7 @@ The heading gives the first state that applies.
 
 | State | What home shows |
 | --- | --- |
-| A lane runs | The lane, its commit or pull request, how far it is behind or ahead of its [usual pace](#pace-of-a-run-in-progress), and when it should finish. The track shows how far it has come. |
+| A lane runs | The lane, its commit or pull request, how far it is behind or ahead of its [usual pace](#pace-of-a-run-in-progress), and when it should finish. If that time has come, home gives the lane's usual pace instead. The track shows how far it has come. |
 | The host holds a lane | The lane that is next, the reading that holds it, and the time it starts [at the latest](coordinator.md#quiet-host-waits). |
 | Nothing runs | The last run and its result. |
 
@@ -75,6 +75,9 @@ narrow page names only the current step.
 Without a usual pace, home shows no finish time and leaves the runner at the start.
 Once a step has failed the run, the heading names that step, the runner stays where it
 was, and the line is gone. Home still names the current step in both states.
+
+If Hugi loses the VM or is interrupted, the run ends without a verdict. While Hugi
+cleans up, the heading says so and names no step, and home shows no pace.
 
 **Today on the Mac** covers the runs that started since midnight. It has one
 row per repository. It counts manual runs too. A run that crosses midnight
@@ -145,7 +148,8 @@ search, and an unfinished run's page update this way. The [live output](run-page
 has a cycle of its own, every two seconds.
 
 If two requests in a row fail, of either kind, the page says that it lost contact, and since
-when. An answer from Hugi is not a failure, even if it says that something is missing. It keeps what it last showed, stops counting time, and keeps trying.
+when. It keeps what it last showed, stops counting time, and keeps trying. An answer
+with a status below 500 is not a failure, even if it says that something is missing.
 A browser that is no longer paired gets the pairing page.
 
 In a browser that runs no script, home and an unfinished run's page reload every 30

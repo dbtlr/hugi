@@ -13,6 +13,7 @@ import { LIVE, renderPage } from './page';
 import type { RenderedPage } from './page';
 import type { Progress } from './progress';
 import { trackOf } from './track';
+import type { TrackStep } from './track';
 import { laneOf } from './view';
 import type { View } from './view';
 import {
@@ -45,7 +46,10 @@ function changeOf({ commit, pullRequest }: RunRecord): SafeHtml {
 }
 
 /** How a run goes, as the heading says it. */
-function paceHeading(name: string, { failed, pace }: Progress): string {
+function paceHeading(name: string, { failed, pace, verdict }: Progress): string {
+  if (verdict === 'none') {
+    return `${name} ended without a verdict`;
+  }
   if (failed !== undefined) {
     return `${name} failed at ${failed.name}`;
   }
@@ -62,9 +66,12 @@ function paceHeading(name: string, { failed, pace }: Progress): string {
 }
 
 /** When a run should finish, or why Hugi does not say. */
-function finishWords(view: View, { failed, pace, steps }: Progress): HtmlValue {
+function finishWords(view: View, { failed, pace, phase, steps, verdict }: Progress): HtmlValue {
   const current = steps.find((step) => step.state === 'running');
   const at = current && html` It is at <b>${current.name}</b>.`;
+  if (phase === 'over' && (failed !== undefined || verdict === 'none')) {
+    return 'Hugi is cleaning up.';
+  }
   if (failed !== undefined) {
     return html`Hugi still runs the steps that apply after a failure.${at}`;
   }
@@ -97,25 +104,22 @@ function runningTrack(view: View, { progress, run }: Extract<Headline, { kind: '
     return trackOf(undefined, 'A run is on the track.');
   }
   const elapsedMs = view.now.getTime() - Date.parse(run.startedAt);
+  // Without a verdict, the run stands where its last step left it.
+  const last = failed ?? steps.findLast((step) => step.state === 'finished');
   const placeMs =
-    pace?.placeMs ??
-    Math.min(usualMs, (failed && placeAtFailure(steps, failed)) ?? Math.max(0, elapsedMs));
-  const share = placeMs / usualMs;
+    pace?.placeMs ?? (last === undefined ? 0 : placeAtFailure(steps, last, run.startedAt));
+  const share = Math.min(1, placeMs / usualMs);
   return trackOf(
     {
       place: share,
-      steps: steps.flatMap((step) =>
-        step.usualMs === undefined || step.usualStartMs === undefined
-          ? []
-          : [
-              {
-                current: step.state === 'running',
-                from: step.usualStartMs / usualMs,
-                name: step.name,
-                to: (step.usualStartMs + step.usualMs) / usualMs,
-              },
-            ],
-      ),
+      steps: steps.flatMap(({ name, state, usualMs: takes, usualStartMs: from }): TrackStep[] => {
+        const current = state === 'running';
+        if (from !== undefined && takes !== undefined) {
+          return [{ current, from: from / usualMs, name, to: (from + takes) / usualMs }];
+        }
+        // A step that is new to the lane has no stretch of its own. Its name goes with the runner.
+        return current ? [{ current, name }] : [];
+      }),
       ...(pace === undefined ? {} : { usual: elapsedMs / usualMs }),
     },
     `The run is ${Math.round(share * 100)} percent of the way through its usual time.`,

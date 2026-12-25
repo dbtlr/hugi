@@ -107,11 +107,14 @@ function ribbon(x: number, startLine: boolean, marks: readonly number[]): SafeHt
   </svg>`;
 }
 
-/** A step on the track; `from` and `to` are shares of the lane's usual pace. */
+/**
+ * A step on the track. `from` and `to` are shares of the lane's usual pace; the current step can lack
+ * them, and is then named at the runner.
+ */
 export type TrackStep = {
   readonly name: string;
-  readonly from: number;
-  readonly to: number;
+  readonly from?: number;
+  readonly to?: number;
   readonly current: boolean;
 };
 
@@ -137,15 +140,17 @@ const lowest = (x: number, half: number) =>
   Math.max(curveAt(Math.max(0, x - half)), curveAt(x), curveAt(Math.min(WIDTH - 1, x + half)));
 
 /** The current step's name, then the longest other steps' names, as long as each has room. */
-function namesOf(steps: readonly TrackStep[]): PlacedName[] {
+function namesOf(steps: readonly TrackStep[], runner: number): PlacedName[] {
   const placed: PlacedName[] = [];
+  const length = ({ from = 0, to = 0 }: TrackStep) => to - from;
   const byWeight = steps.toSorted(
-    (left, right) =>
-      Number(right.current) - Number(left.current) || right.to - right.from - (left.to - left.from),
+    (left, right) => Number(right.current) - Number(left.current) || length(right) - length(left),
   );
   for (const step of byWeight) {
     const half = (Math.min(LONGEST_NAME, step.name.length) * LETTER) / 2;
-    const middle = (across(step.from) + across(step.to)) / 2;
+    const { from, to } = step;
+    const middle =
+      from === undefined || to === undefined ? runner : (across(from) + across(to)) / 2;
     const x = Math.min(WIDTH - half - 12, Math.max(half + 12, middle));
     const free = placed.every((other) => Math.abs(other.x - x) >= other.half + half + NAME_GAP);
     if (free) {
@@ -165,10 +170,12 @@ export function trackOf(run: OnTrack | undefined, label: string): SafeHtml {
   const place = `left:${percent(x)};top:${Math.round(curveAt(x) - RUNNER_ABOVE)}px`;
   const steps = run?.steps ?? [];
   const usual = run?.usual === undefined ? undefined : Math.min(LAST, across(run.usual));
-  const marks = steps.map((step) => across(step.from)).filter((at) => at > START && at < FINISH);
+  const marks = steps
+    .flatMap(({ from }) => (from === undefined ? [] : [across(from)]))
+    .filter((at) => at > START && at < FINISH);
   return html`<div class="track ${rest && 'rest'}" role="img" aria-label="${label}">
     ${ribbon(x, rest, marks)}
-    ${namesOf(steps).map(
+    ${namesOf(steps, x).map(
       ({ half, step, x: at }) =>
         html`<span
           class="leg ${step.current && 'now'}"

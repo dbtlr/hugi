@@ -96,8 +96,8 @@ failed, the page names the [step that explains it](records.md#which-step-explain
 and says when that step usually starts. It stops once that step ends or is skipped in
 this run. The page says nothing if this run has no such step.
 
-The steps and the load at the start are in the coordinator's memory only. They are gone
-when the run ends, and the finished record replaces them. The page of a manual run never
+The steps and the load at the start are in the coordinator's memory only. No page shows
+them once the run ends: the finished record replaces them. The page of a manual run never
 has them.
 
 ### Live output

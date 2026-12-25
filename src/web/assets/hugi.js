@@ -91,6 +91,8 @@ const keepCurrent = (page, address) => {
   let refreshing;
   /** Each live region as the server last sent it, by id. */
   const shown = new Map();
+  /** The step that Hugi last named as current. Selected text can keep an older one in view. */
+  let currentStep = document.querySelector('#splits')?.dataset.current;
   /** What waits to show the first answer after contact was lost. */
   const onContact = [];
 
@@ -145,7 +147,7 @@ const keepCurrent = (page, address) => {
     shown.clear();
   };
 
-  /** Any answer from Hugi is contact, whatever it says. */
+  /** An answer is contact, whatever it says, unless it says that something broke. */
   const heard = () => {
     failures = 0;
     lastHeard = Date.now();
@@ -200,6 +202,7 @@ const keepCurrent = (page, address) => {
         return;
       }
       ahead = Number(next.dataset.now) - lastHeard;
+      currentStep = answer.fresh.querySelector('#splits')?.dataset.current;
       show(answer.fresh);
     }
     // A region that is gone from the page, as when a run finishes, ends the updates.
@@ -235,14 +238,11 @@ const keepCurrent = (page, address) => {
   });
   setInterval(tick, 1000);
   timer = setTimeout(() => void refreshIfSeen(), REFRESH_MS);
-  return { ask, onContact, refresh };
+  return { ask, onContact, refresh, stepOfPage: () => currentStep };
 };
 
-/** The step that the page shows as current. */
-const stepOfPage = () => document.querySelector('#splits').dataset.current;
-
 /** Follow what the current step prints, in `section`, apart from the rest of the page. */
-const followOutput = (section, { ask, onContact, refresh }) => {
+const followOutput = (section, { ask, onContact, refresh, stepOfPage }) => {
   const part = (name) => section.querySelector(name);
   const log = part('pre');
   /** The output as the server last sent it. */

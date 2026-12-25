@@ -739,6 +739,15 @@ a.item:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.sech:has(.follow:not(.off, [hidden])) + pre code::after {
+  content: '';
+  display: inline-block;
+  width: 0.6em;
+  height: 1.15em;
+  margin-left: 0.4em;
+  background: #ffbf45;
+  vertical-align: text-bottom;
+}
 .follow {
   font-size: 15px;
   color: var(--soft);

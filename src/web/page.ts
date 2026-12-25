@@ -177,7 +177,7 @@ export function renderNotFound(): RenderedPage {
   );
 }
 
-/** A part of a page, which the script puts in place of the one it has. */
+/** A part of a page, which the script reads to bring its own up to date. */
 export function renderPart(part: SafeHtml): RenderedPage {
   return {
     html: html`<!doctype html>

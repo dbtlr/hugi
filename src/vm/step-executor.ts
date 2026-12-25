@@ -100,7 +100,7 @@ export type StepRunContext = {
   /** Clock time (ms) at which the job timeout expires. */
   readonly jobDeadline: number;
   readonly tuning: StepTuning;
-  /** Told which step runs; it cannot change the run. */
+  /** Told which step runs. */
   readonly watch?: RunWatch;
   readonly warn: (message: string) => void;
 };
@@ -706,6 +706,25 @@ function stepsOf(
   return install ? [install, ...planned] : planned;
 }
 
+/** Whether the runner performs the step, or it is an action that was resolved before the run. */
+function isPerformed(request: RunRequest, step: PlanStep | MiseConfigStep): boolean {
+  return (
+    step.kind !== 'action' ||
+    step.index === checkoutStepIndex(request.plan) ||
+    request.miseActions?.some((action) => action.index === step.index) === true
+  );
+}
+
+/** The steps the runner can perform for the request, in order. */
+export function performedSteps(request: RunRequest): WatchedStep[] {
+  const install = installToolsStep(request.tools);
+  return [
+    ...(install === undefined ? [] : [install]),
+    TOOL_ENVIRONMENT_STEP,
+    ...stepsOf(request, undefined).filter((step) => isPerformed(request, step)),
+  ].map(({ index, name }) => ({ index, name }));
+}
+
 const TOOL_ENVIRONMENT_STEP: WatchedStep = { index: 0, name: TOOL_ENVIRONMENT_STEP_NAME };
 
 /**
@@ -948,32 +967,19 @@ export async function runSteps(ctx: StepRunContext, results: StepResult[]): Prom
     stop: undefined,
     toolEnvironmentTried: false,
   };
-  const checkoutIndex = checkoutStepIndex(ctx.request.plan);
   const install = installToolsStep(ctx.request.tools);
   const miseActions = new Map(ctx.request.miseActions?.map((action) => [action.index, action]));
   const conditionHolds = (when: StepWhen): boolean =>
     shouldRun(when, walk.failed, walk.jobTimeout !== undefined);
 
-  const isPerformed = (step: PlanStep | MiseConfigStep): boolean =>
-    step.kind !== 'action' || step.index === checkoutIndex || miseActions.has(step.index);
-  const steps = stepsOf(ctx.request, install);
-  ctx.watch?.planned(
-    [
-      ...(install === undefined ? [] : [install]),
-      TOOL_ENVIRONMENT_STEP,
-      ...steps.filter((step) => step !== install && isPerformed(step)),
-    ].map(({ index, name }) => ({ index, name })),
-    results,
-  );
-
-  for (const step of steps) {
+  for (const step of stepsOf(ctx.request, install)) {
     if (!walk.toolEnvironmentTried && step !== install) {
       // oxlint-disable-next-line no-await-in-loop -- sequential by design
       await computeToolEnvironment(ctx, walk, results);
     }
     const miseAction = step.kind === 'action' ? miseActions.get(step.index) : undefined;
     const wanted = step.kind === 'mise-config' ? walk.checkedOut : true;
-    if (walk.stop || !isPerformed(step) || !wanted || !conditionHolds(step.when)) {
+    if (walk.stop || !isPerformed(ctx.request, step) || !wanted || !conditionHolds(step.when)) {
       results.push(skipped(step));
       continue;
     }

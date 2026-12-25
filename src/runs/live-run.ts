@@ -7,7 +7,7 @@
 import { messageOf } from '../errors';
 import { withDeadline } from '../vm/deadline';
 import { readFileEndArgv } from '../vm/housekeeping';
-import type { StepOutcome, StepResult } from '../vm/run-request';
+import type { RunResult, StepOutcome, StepResult } from '../vm/run-request';
 import type { RunWatch, StepOutputSource, WatchedStep } from '../vm/run-watch';
 import type { Clock, Tart } from '../vm/tart';
 import { readStepLog } from './step-log';
@@ -16,6 +16,8 @@ import { readStepLog } from './step-log';
 export const LIVE_READ_BYTES = 64 * 1024;
 /** How long one read may take. */
 export const LIVE_READ_MS = 5000;
+/** Room for the line that gives the log's size, ahead of its end. */
+const SIZE_LINE = 32;
 /** How long the answer of a read serves everyone who asks. */
 const FRESH_MS = 1000;
 
@@ -36,6 +38,8 @@ export type LiveSteps = {
   /** `preparing` until the first step starts, `over` once no other will run. */
   readonly phase: 'preparing' | 'steps' | 'over';
   readonly steps: readonly LiveStep[];
+  /** How the run ended, once its steps are over; `none` is an end that no step is to blame for. */
+  readonly verdict?: RunResult['verdict'];
   /** The one-minute load average before the clone, when it could be read. */
   readonly loadAtStart?: number;
 };
@@ -102,8 +106,6 @@ type Current = {
 const isSame = (left: WatchedStep, right: WatchedStep) =>
   left.index === right.index && left.name === right.name;
 
-const isFull = (text: string) => Buffer.byteLength(text) >= LIVE_READ_BYTES;
-
 /** The end of a log that Hugi writes on the host. A step whose log is not there yet printed nothing. */
 async function readHost(path: string): Promise<Text> {
   const read = await readStepLog(path, LIVE_READ_BYTES);
@@ -147,34 +149,42 @@ export function createLiveRun(deps: LiveRunDeps): LiveRun {
   let current: Current | undefined;
   let phase: LiveSteps['phase'] = 'preparing';
   let warned = false;
+  let verdict: LiveSteps['verdict'];
+  /** A read's process outlived SIGKILL, and may still run. */
+  let abandoned = false;
   /** Settles once the last read's process is gone, however the read itself ended. */
   let lastProcess: Promise<unknown> = Promise.resolve();
 
   /** The end of a file in the guest. More than was asked for is a guest that does not do as told. */
   const readGuest = async (path: string, signal: AbortSignal): Promise<Text> => {
+    if (abandoned) {
+      throw new Error('an earlier read did not end when it was killed, so this run gets no other');
+    }
     const enough = new AbortController();
-    let text = '';
-    const { exitCode } = await tart.exec(vm, readFileEndArgv(path, LIVE_READ_BYTES), {
+    let answer = '';
+    const ended = await tart.exec(vm, readFileEndArgv(path, LIVE_READ_BYTES), {
       onOutput: (chunk) => {
-        if (enough.signal.aborted) {
-          return;
-        }
-        // A character cut in half at the start becomes a replacement three bytes long.
-        if (Buffer.byteLength(text) + Buffer.byteLength(chunk) > LIVE_READ_BYTES + 12) {
+        // Decoded text is never longer than its bytes, whatever the bytes are.
+        if (answer.length + chunk.length > LIVE_READ_BYTES + SIZE_LINE) {
           enough.abort();
-          return;
+        } else if (!enough.signal.aborted) {
+          answer += chunk;
         }
-        text += chunk;
       },
       signal: AbortSignal.any([signal, enough.signal]),
     });
+    abandoned = ended.abandoned === true;
     if (enough.signal.aborted) {
       throw new Error('the VM sent more than was asked for');
     }
-    if (exitCode !== 0) {
-      throw new Error(`the read exited ${exitCode}`);
+    const size = /^ *(?<bytes>\d+)\n/u.exec(answer);
+    if (ended.exitCode !== 0 || size === null) {
+      throw new Error(`the read exited ${ended.exitCode}${size === null ? ' with no size' : ''}`);
     }
-    return { cut: isFull(text), text };
+    return {
+      cut: Number(size.groups?.bytes) > LIVE_READ_BYTES,
+      text: answer.slice(size[0].length),
+    };
   };
 
   const read = async (of: Current): Promise<void> => {
@@ -258,6 +268,7 @@ export function createLiveRun(deps: LiveRunDeps): LiveRun {
       runId,
       steps: planned.map(stepAt),
       ...(loadAtStart === undefined ? {} : { loadAtStart }),
+      ...(verdict === undefined ? {} : { verdict }),
     };
   };
 
@@ -285,8 +296,9 @@ export function createLiveRun(deps: LiveRunDeps): LiveRun {
         phase = 'steps';
         current = { exited: new AbortController(), source, startedAt, step, unreadable: false };
       },
-      stepsOver: () => {
+      stepsOver: (ending) => {
         leave();
+        verdict = ending;
         phase = 'over';
       },
     },

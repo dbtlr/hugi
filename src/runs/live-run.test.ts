@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { ActionStep, PlanStep, RunStep } from '../lane/step-plan';
-import { runInVm } from '../vm';
+import { createTartCli, runInVm } from '../vm';
 import type { RunRequest, RunResult } from '../vm';
-import { advanceUntilSettled, FakeClock, FakeTart, settle } from '../vm/fake-tart';
+import { advanceUntilSettled, FakeClock, FakeSpawn, FakeTart, settle } from '../vm/fake-tart';
 import type { FakeGuest } from '../vm/fake-tart';
 import { stepFiles } from '../vm/guest-paths';
 import { LIVE_READ_MARKER } from '../vm/housekeeping';
@@ -124,7 +124,14 @@ describe('the steps of a run', () => {
     const h = start([runStep(1), runStep(2)], {
       steps: { 1: { takesMs: 5000 }, 2: { takesMs: 5000 } },
     });
-    expect(h.live.steps()).toEqual({ phase: 'preparing', runId: 'r1', steps: [] });
+    // Known before the clone, so a slow start is compared with the usual one.
+    expect(h.tart.events).toEqual([]);
+    expect(h.live.steps().phase).toBe('preparing');
+    expect(stateOf(h.live)).toEqual([
+      'Tool environment: waiting',
+      'Step 1: waiting',
+      'Step 2: waiting',
+    ]);
     await h.pass(2000);
     expect(stateOf(h.live)).toEqual([
       'Tool environment: success',
@@ -139,7 +146,7 @@ describe('the steps of a run', () => {
       'Step 2: running',
     ]);
     const result = await h.end();
-    expect(h.live.steps().phase).toBe('over');
+    expect(h.live.steps()).toMatchObject({ phase: 'over', verdict: 'pass' });
     expect(h.live.steps().steps.at(-1)).toMatchObject({
       endedAt: result.steps.at(-1)?.endedAt,
       outcome: 'success',
@@ -170,8 +177,35 @@ describe('the steps of a run', () => {
       'Step 1: skipped',
       'Step 2: skipped',
     ]);
+    expect(h.live.steps().verdict).toBe('none');
   });
 });
+
+/** The answer to a read of a guest file with these bytes, by the real command and decoder. */
+async function readBack(bytes: Buffer) {
+  const path = join(logDir, 'guest.log');
+  writeFileSync(path, bytes);
+  const clock = new FakeClock();
+  const warnings: string[] = [];
+  const live = createLiveRun({
+    clock,
+    runId: 'r1',
+    tart: {
+      exec: async (_vm, argv, options) => {
+        const { exitCode, stdout } = Bun.spawnSync([...argv]);
+        options?.onOutput?.(stdout.toString('utf8'));
+        return { exitCode };
+      },
+    },
+    vm: VM,
+    warn: (message) => void warnings.push(message),
+  });
+  live.watch.stepStarted({ index: 1, name: 'Step 1' }, new Date(0).toISOString(), {
+    kind: 'guest',
+    path,
+  });
+  return { answer: await live.output(), warnings };
+}
 
 describe('the output of a step', () => {
   const long = { steps: { 1: { output: 'compiling\n', takesMs: 60_000 } } };
@@ -192,6 +226,58 @@ describe('the output of a step', () => {
     await h.pass(20_000);
     expect(h.reads()).toBe(2);
     expect((await h.end()).verdict).toBe('pass');
+  });
+
+  test('may be bytes that are not UTF-8', async () => {
+    const bytes = Buffer.concat([
+      Buffer.alloc(LIVE_READ_BYTES, 0xe9),
+      Buffer.from('\nlast line\n'),
+    ]);
+    const { answer, warnings } = await readBack(bytes);
+    expect(answer).toMatchObject({ cut: true, unreadable: false });
+    expect(answer?.text?.endsWith('\uFFFD\nlast line\n')).toBe(true);
+    expect(warnings).toEqual([]);
+  });
+
+  test('is whole when it just fits in one read, and cut when it is one byte longer', async () => {
+    const whole = Buffer.concat([Buffer.from('first\n'), Buffer.alloc(LIVE_READ_BYTES - 6, 120)]);
+    expect((await readBack(whole)).answer).toMatchObject({ cut: false, text: whole.toString() });
+    const longer = Buffer.concat([Buffer.from('x'), whole]);
+    expect((await readBack(longer)).answer).toMatchObject({ cut: true, text: whole.toString() });
+    expect((await readBack(Buffer.from(''))).answer).toMatchObject({ cut: false, text: '' });
+  });
+
+  test('is not read again in a run where a read may still be going after it was killed', async () => {
+    const clock = new FakeClock();
+    const spawned = new FakeSpawn(clock, () => ({
+      hangs: true,
+      ignoresSigterm: true,
+      unkillable: true,
+    }));
+    const live = createLiveRun({
+      clock,
+      runId: 'r1',
+      tart: createTartCli(spawned.spawn, clock),
+      vm: VM,
+      warn: () => undefined,
+    });
+    live.watch.stepStarted({ index: 1, name: 'Step 1' }, new Date(0).toISOString(), {
+      kind: 'guest',
+      path: '/log',
+    });
+    for (let second = 0; second < 60; second += 1) {
+      if (second % 2 === 0) {
+        void live.output();
+      }
+      // oxlint-disable-next-line no-await-in-loop -- time passes in order
+      await settle();
+      clock.advance(1000);
+    }
+    expect(spawned.calls).toHaveLength(1);
+    const answer = live.output();
+    await settle();
+    clock.advance(5000);
+    expect(await answer).toMatchObject({ unreadable: true });
   });
 
   test('is its end, however much there is', async () => {
