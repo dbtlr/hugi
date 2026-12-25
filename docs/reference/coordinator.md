@@ -170,7 +170,7 @@ Hugi writes what it is doing to `~/.local/state/hugi/service.json`, or to
 last write, so it is current only while the [service runs](../guides/service.md#check-the-service).
 A later version only adds fields. The fields below keep their names and meanings.
 A reader must ignore a field it does not know. The steps of the active run are not in
-the file. Only the [live page](run-page.md#live-run) shows them.
+the file. The [dashboard](dashboard.md) gets them from the coordinator's memory.
 
 | Field | Content |
 | --- | --- |
