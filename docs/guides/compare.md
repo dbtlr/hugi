@@ -32,6 +32,7 @@ Start with the counts for each lane. Check the entries below the counts.
 | --- | --- |
 | Hugi passes and GitHub fails | Look for a failure that Hugi missed. After promotion, the hosted job can no longer catch it. |
 | Hugi fails and GitHub passes | Compare the first failing step, tool versions, and host load. |
+| Ran again | The commit has an earlier result for this lane. If that was another verdict, find out why before you count the agreement. |
 | Selection differs | Check the job condition for that event. |
 | Not comparable | Read the reason. A canceled or missing run gives no evidence for or against promotion. |
 

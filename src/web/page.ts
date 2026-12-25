@@ -204,6 +204,16 @@ export function renderWrongMethod(): RenderedPage {
   );
 }
 
+/** A control's form that did not come from one of Hugi's pages. */
+export function renderOtherOrigin(): RenderedPage {
+  return messagePage(
+    403,
+    'This did not come from Hugi',
+    html`<p>Another page sent this request, so Hugi did nothing.</p>
+      <p><a href="/">Open Hugi</a></p>`,
+  );
+}
+
 /** A request whose Host the page does not answer for. */
 export function renderWrongHost(): RenderedPage {
   return messagePage(

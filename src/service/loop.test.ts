@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { createGitHubReader } from '../github/client';
 import type { CommitStatusState } from '../github/client';
+import type { PullRequestFacts } from '../github/pull-request';
 import { createStatusReporter, StatusPostError } from '../github/statuses';
 import type { LaneStatus, StatusReporter, StatusTarget } from '../github/statuses';
 import type { LaneRef } from '../lane/step-plan';
@@ -14,15 +15,16 @@ import type {
   RepositorySnapshot,
   Snapshot,
 } from '../queue/types';
-import type { HostWait } from '../runs/record';
+import { recordedLane } from '../runs/record';
+import { sampleRecord } from '../runs/testing';
 import { systemClock } from '../vm/clock';
 import type { HostSnapshot } from '../vm/host-snapshot';
 import { isMapping } from '../yaml/strict';
+import { laneKey } from './lane-key';
 import {
   commitGone,
   failureChanges,
   FIRST_WAIT_MS,
-  laneKey,
   LONGEST_WAIT_MS,
   nextCandidate,
   nextWait,
@@ -34,7 +36,12 @@ import type { CoordinatorEvent } from './loop';
 import { createQuietHostWait } from './quiet-host-wait';
 import { createRateLimitWait, LONGEST_RATE_LIMIT_WAIT_MS } from './rate-limit-wait';
 import type { RateLimitWait } from './rate-limit-wait';
-import type { CandidateHooks, CandidateOutcome } from './run-candidate';
+import { createRunAgain } from './run-again';
+import type { RunAgain } from './run-again';
+import type { CandidateHooks, CandidateOutcome, RunBackground } from './run-candidate';
+import { applyEvent } from './start';
+import type { ServiceState } from './state';
+import { ASKED, nobodyAsks } from './testing';
 
 const REPOSITORY = 'example/project';
 const CI = '.github/workflows/ci.yml';
@@ -67,6 +74,18 @@ function pullAt(read: CommitRead, commit = PR_HEAD): CommitSnapshot {
   const pullRequest = { baseRef: 'main', headRef: 'feature', headSha: commit, number: 7 };
   return { commit, event: { kind: 'pull_request', pullRequest }, read, repository: REPOSITORY };
 }
+
+/** Pull request 7 as GitHub gives it now. */
+const PULL: PullRequestFacts = {
+  author: 'octocat',
+  baseRef: 'main',
+  headRef: 'feature',
+  headSha: PR_HEAD,
+  mergeCommitSha: MERGE,
+  mergeable: true,
+  number: 7,
+  state: 'open',
+};
 
 function repository(
   defaultBranch: CommitSnapshot,
@@ -122,6 +141,10 @@ type Setup = {
   readonly answerPost?: (attempt: number) => Response | undefined;
   /** The host at a time on the fake clock; quiet by default. */
   readonly host?: (at: number) => HostSnapshot | undefined;
+  /** Holds a post up, once GitHub has it. */
+  readonly slowPost?: (post: Post) => Promise<void>;
+  /** Called as the loop goes to sleep. */
+  readonly whileAsleep?: () => Promise<void>;
   /** The longest the host holds lanes. */
   readonly maxWaitMs?: number;
 };
@@ -150,7 +173,13 @@ const refusal = (headers: Record<string, string>, status = 403) =>
   new Response('{}', { headers, status });
 
 /** What a poll needs to send real requests whose refusals the loop's wait hears. */
-type LimitedGitHub = { readonly wait: RateLimitWait; readonly wallNow: () => Date };
+type LimitedGitHub = {
+  readonly wait: RateLimitWait;
+  readonly wallNow: () => Date;
+  readonly again: RunAgain;
+  /** The service state as the loop's events have it. */
+  readonly state: () => ServiceState;
+};
 
 const noSource = () => Promise.reject(new Error('no source is opened'));
 
@@ -211,7 +240,7 @@ async function coordinate(setup: Setup) {
   const timeline: string[] = [];
   const pollStarts: number[] = [];
   const runs: { job: string; at: number }[] = [];
-  const hostWaits: (HostWait | undefined)[] = [];
+  const backgrounds: RunBackground[] = [];
   const descriptions: string[] = [];
   const posts: Post[] = [];
   const logs: { level: 'info' | 'warn' | 'error'; message: string }[] = [];
@@ -237,6 +266,7 @@ async function coordinate(setup: Setup) {
   const clock = {
     now: () => now,
     sleep: async (milliseconds: number) => {
+      await setup.whileAsleep?.();
       now += milliseconds;
       return true;
     },
@@ -259,10 +289,32 @@ async function coordinate(setup: Setup) {
   const reporter: StatusReporter = {
     reportLane: async (target, lane, status) => {
       posted.push({ at: now, state: status.state });
-      record({ kind: 'lane', lane, status, target });
+      const sent = { kind: 'lane', lane, status, target } as const;
+      record(sent);
+      await setup.slowPost?.(sent);
       await real.reportLane(target, lane, status);
+      if (setup.slowPost !== undefined) {
+        timeline.push(`taken ${status.state} ${lane.job}`);
+      }
     },
     reportRefusal: async (target, cause) => record({ cause, kind: 'refusal', target }),
+  };
+  const again = createRunAgain({
+    allowlist: ['octocat'],
+    clock,
+    github: {
+      defaultBranchHead: async () => ({ branch: 'main', message: 'a change', sha: HEAD }),
+      pullRequest: async (_repository, number) => ({ ...PULL, number }),
+    },
+    log,
+    now: wallNow,
+    rateLimit: wait,
+    reporter,
+  });
+  let state: ServiceState = {
+    pid: 1,
+    start: { kind: 'running' },
+    startedAt: wallNow().toISOString(),
   };
   await runCoordinator(
     { pollIntervalSeconds: intervalMs / 1000 },
@@ -280,7 +332,9 @@ async function coordinate(setup: Setup) {
           controller.abort();
           return [];
         }
-        return typeof next === 'function' ? next({ wait, wallNow }) : next;
+        return typeof next === 'function'
+          ? next({ again, state: () => state, wait, wallNow })
+          : next;
       },
       quietHost: createQuietHostWait({
         clock,
@@ -293,12 +347,14 @@ async function coordinate(setup: Setup) {
       rateLimit: wait,
       report: (event) => {
         events.push(event);
+        state = applyEvent(state, event, wallNow());
       },
       reporter,
-      runCandidate: async (candidate, hooks, hostWait) => {
+      runAgain: again.loop,
+      runCandidate: async (candidate, hooks, background = {}) => {
         const job = candidate.lane.job;
         runs.push({ at: now, job });
-        hostWaits.push(hostWait);
+        backgrounds.push(background);
         timeline.push(`run ${job}`);
         const outcome = await (setup.runs?.[job] ?? passing(job))(candidate, hooks);
         now += setup.runMs ?? 0;
@@ -310,9 +366,10 @@ async function coordinate(setup: Setup) {
   const logged = (level: 'info' | 'warn' | 'error') =>
     logs.filter((each) => each.level === level).map((each) => each.message);
   return {
+    backgrounds,
     descriptions,
     events,
-    hostWaits,
+    hostWaits: backgrounds.map(({ hostWait }) => hostWait),
     logged,
     pollStarts,
     posted,
@@ -864,6 +921,7 @@ test('stopping takes no more work and ends once the run in flight has ended', as
         rateLimit: quietWait(),
         report: () => {},
         reporter,
+        runAgain: nobodyAsks(),
         runCandidate: async (each) => {
           started.push(each.lane.job);
           controller.abort();
@@ -917,6 +975,7 @@ test('a backward step of the wall clock does not change the poll cadence', async
       rateLimit: quietWait(),
       report: () => {},
       reporter,
+      runAgain: nobodyAsks(),
       runCandidate: async (candidate) => noVerdict(candidate, { started: async () => {} }),
       signal: controller.signal,
     },
@@ -1029,6 +1088,7 @@ describe('stopping while idle', () => {
         rateLimit: quietWait(),
         report: () => {},
         reporter,
+        runAgain: nobodyAsks(),
         runCandidate: async (candidate) => noVerdict(candidate, { started: async () => {} }),
         signal: controller.signal,
       },
@@ -1768,5 +1828,316 @@ describe('the published order is the order lanes are taken', () => {
     );
     expect(held).toMatchObject({ statusName: 'hugi / build' });
     expect(queue).toMatchObject({ lanes: [{ statusName: 'hugi / build' }, {}] });
+  });
+});
+
+const canceled: Run = async (candidate, hooks) => ({
+  ...(await passing(candidate.lane.job)(candidate, hooks)),
+  status: {
+    runId: RUN_ID,
+    state: 'error',
+  },
+});
+
+const laneStates = (posts: Post[]) =>
+  posts.map((post) => (post.kind === 'lane' ? post.status.state : 'refusal'));
+
+describe('a canceled run', () => {
+  test('posts error, and the lane does not run again', async () => {
+    const { posts, runs } = await coordinate({
+      polls: [pushPoll(['build']), pushPoll(['build'], { 'hugi / build': 'error' })],
+      runs: { build: canceled },
+    });
+    expect(runs).toHaveLength(1);
+    expect(laneStates(posts)).toEqual(['pending', 'error']);
+  });
+
+  test('keeps a status that GitHub refuses, and posts it again without running the lane', async () => {
+    const { posts, runs } = await coordinate({
+      failPost: (_post, attempt) => (attempt === 2 ? postError() : undefined),
+      polls: [pushPoll(['build']), pushPoll(['build'], { 'hugi / build': 'pending' })],
+      runs: { build: canceled },
+    });
+    expect(runs).toHaveLength(1);
+    expect(laneStates(posts)).toEqual(['pending', 'error', 'error']);
+  });
+
+  test('lets the other lanes of the commit run', async () => {
+    const { runs } = await coordinate({
+      polls: [pushPoll(['build', 'test'])],
+      runs: { build: canceled },
+    });
+    expect(runs.map((run) => run.job)).toEqual(['build', 'test']);
+  });
+});
+
+describe('a request to run a lane again', () => {
+  const RUN = sampleRecord({
+    commit: { head: HEAD },
+    lane: recordedLane(laneOf('build')),
+    repository: REPOSITORY,
+  });
+  const failed = { 'hugi / build': 'failure' } as const;
+  const pending = { 'hugi / build': 'pending' } as const;
+
+  test('posts pending, and the next poll queues the lane, whose run knows who asked', async () => {
+    const { backgrounds, posts, runs } = await coordinate({
+      polls: [
+        pushPoll(['build'], failed),
+        async ({ again, state }) => {
+          expect(await again.ask(RUN, ASKED, state)).toEqual({ kind: 'asked' });
+          // This poll read the statuses before the request.
+          return pushPoll(['build'], failed);
+        },
+        pushPoll(['build'], pending),
+      ],
+    });
+    expect(posts[0]).toMatchObject({
+      status: { cause: 'not started, asked to run again', state: 'pending' },
+      target: { repository: REPOSITORY, sha: HEAD },
+    });
+    expect(runs).toHaveLength(1);
+    expect(backgrounds).toEqual([{ again: ASKED }]);
+  });
+
+  test('is remembered until a poll that started after it has read the repository', async () => {
+    const seen: string[] = [];
+    await coordinate({
+      polls: [
+        pushPoll(['build'], failed),
+        async ({ again, state }) => {
+          await again.ask(RUN, ASKED, state);
+          return pushPoll(['build'], failed);
+        },
+        ({ again, state }) => {
+          seen.push(again.stateOf(RUN, state()).kind);
+          return failedPoll();
+        },
+        ({ again, state }) => {
+          seen.push(again.stateOf(RUN, state()).kind);
+          return pushPoll(['build'], failed);
+        },
+        ({ again, state }) => {
+          seen.push(again.stateOf(RUN, state()).kind);
+          return [];
+        },
+      ],
+    });
+    expect(seen).toEqual(['asked', 'asked', 'ready']);
+  });
+
+  test('a restart forgets who asked, and the lane still runs', async () => {
+    const { backgrounds, runs } = await coordinate({ polls: [pushPoll(['build'], pending)] });
+    expect(runs).toHaveLength(1);
+    expect(backgrounds).toEqual([{}]);
+  });
+
+  test('ends the delay after a run with no verdict', async () => {
+    const { runs } = await coordinate({
+      polls: [
+        pushPoll(['build'], pending),
+        async ({ again, state }) => {
+          expect(again.stateOf(RUN, state())).toEqual({ kind: 'ready' });
+          await again.ask(RUN, ASKED, state);
+          return pushPoll(['build'], pending);
+        },
+        pushPoll(['build'], pending),
+      ],
+      runs: { build: noVerdict },
+    });
+    expect(runs.map((run) => run.at)).toEqual([0, INTERVAL_MS]);
+  });
+
+  test('replaces a verdict that Hugi has not posted yet', async () => {
+    const { posts, runs } = await coordinate({
+      failPost: (_post, attempt) => (attempt === 2 ? postError() : undefined),
+      polls: [
+        pushPoll(['build']),
+        async ({ again, state }) => {
+          await again.ask(RUN, ASKED, state);
+          return pushPoll(['build'], pending);
+        },
+      ],
+    });
+    expect(laneStates(posts)).toEqual(['pending', 'success', 'pending', 'pending', 'success']);
+    expect(runs).toHaveLength(2);
+  });
+
+  test('leaves an unposted verdict alone when GitHub refuses pending', async () => {
+    const { posts, runs } = await coordinate({
+      failPost: (_post, attempt) => (attempt === 2 || attempt === 3 ? postError() : undefined),
+      polls: [
+        pushPoll(['build']),
+        async ({ again, state }) => {
+          expect(await again.ask(RUN, ASKED, state)).toMatchObject({ kind: 'failed' });
+          return pushPoll(['build'], pending);
+        },
+      ],
+    });
+    expect(laneStates(posts)).toEqual(['pending', 'success', 'pending', 'success']);
+    expect(runs).toHaveLength(1);
+  });
+
+  test('a verdict that is being posted again lands before the request, never after it', async () => {
+    const slow = Promise.withResolvers<void>();
+    let asked: Promise<unknown> | undefined;
+    const taken: string[] = [];
+    let attempts = 0;
+    const again = createRunAgain({
+      allowlist: ['octocat'],
+      clock: systemClock,
+      github: {
+        defaultBranchHead: async () => ({ branch: 'main', message: 'a change', sha: HEAD }),
+        pullRequest: async () => PULL,
+      },
+      log: { info: () => {}, warn: () => {} },
+      now: () => new Date(),
+      rateLimit: quietWait(),
+      reporter: {
+        reportLane: async (_target, _lane, { state }) => void taken.push(`asked ${state}`),
+      },
+    });
+    const controller = new AbortController();
+    let state: ServiceState = {
+      pid: 1,
+      start: { kind: 'running' },
+      startedAt: new Date().toISOString(),
+    };
+    let pollCount = 0;
+    await runCoordinator(
+      { pollIntervalSeconds: 0.01 },
+      {
+        clock: systemClock,
+        log: { error: () => {}, info: () => {}, warn: () => {} },
+        now: () => new Date(),
+        poll: async () => {
+          pollCount += 1;
+          if (pollCount === 4) {
+            controller.abort();
+          }
+          return pushPoll(['build'], pending);
+        },
+        quietHost: quietHost(),
+        rateLimit: quietWait(),
+        report: (event) => {
+          state = applyEvent(state, event, new Date());
+        },
+        reporter: {
+          reportLane: async (_target, _lane, { state: posted }) => {
+            if (posted === 'success') {
+              attempts += 1;
+              if (attempts === 1) {
+                throw postError();
+              }
+              if (attempts === 2) {
+                asked = again.ask(RUN, ASKED, () => state);
+                setTimeout(slow.resolve, 20);
+                await slow.promise;
+              }
+            }
+            taken.push(posted);
+          },
+          reportRefusal: async () => {},
+        },
+        runAgain: again.loop,
+        runCandidate: passing('build'),
+        signal: controller.signal,
+      },
+    );
+    await asked;
+    expect(taken.slice(0, 3)).toEqual(['pending', 'success', 'asked pending']);
+  });
+
+  test('that is on its way to GitHub holds up no poll and no run', async () => {
+    const taken = Promise.withResolvers<void>();
+    let asked: Promise<unknown> | undefined;
+    let takenAtBoot = 0;
+    let takenPosts = 0;
+    const { backgrounds, events, runs, timeline } = await coordinate({
+      polls: [
+        pushPoll(['build', 'test'], { ...failed, 'hugi / test': 'success' }),
+        async ({ again, state }) => {
+          asked = again.ask(RUN, ASKED, state);
+          await Bun.sleep(1);
+          // GitHub has taken the status, and its answer is still on the way.
+          return pushPoll(['build'], pending);
+        },
+      ],
+      runs: {
+        build: async (candidate, hooks) => {
+          const outcome = await passing('build')(candidate, hooks);
+          // `started` is over, so the VM would boot now.
+          takenAtBoot = takenPosts;
+          taken.resolve();
+          return outcome;
+        },
+      },
+      slowPost: async (post) => {
+        if (post.kind === 'lane' && post.status.cause !== undefined) {
+          await taken.promise;
+        }
+        takenPosts += 1;
+      },
+    });
+    await asked;
+    expect(events.filter((event) => event.kind === 'poll-ended')).toHaveLength(2);
+    expect(runs).toHaveLength(1);
+    expect(backgrounds).toEqual([{ again: ASKED }]);
+    expect(takenAtBoot).toBe(0);
+    expect(timeline.filter((each) => each.startsWith('taken'))).toEqual([
+      'taken pending build',
+      'taken pending build',
+      'taken success build',
+    ]);
+  });
+
+  test('a poll does not wait for a request on a lane whose verdict it would post again', async () => {
+    const taken = Promise.withResolvers<void>();
+    let asked: Promise<unknown> | undefined;
+    let endedBefore = false;
+    const { posts } = await coordinate({
+      failPost: (_post, attempt) => (attempt === 2 ? postError() : undefined),
+      polls: [
+        pushPoll(['build']),
+        async ({ again, state }) => {
+          asked = again.ask(RUN, ASKED, state);
+          await Bun.sleep(1);
+          return pushPoll(['build'], pending);
+        },
+        ({ state, wallNow }) => {
+          const ended = Date.parse(state().lastPoll?.endedAt ?? '');
+          endedBefore = ended === wallNow().getTime() - INTERVAL_MS;
+          taken.resolve();
+          return pushPoll(['build'], pending);
+        },
+      ],
+      slowPost: async (post) => {
+        if (post.kind === 'lane' && post.status.cause !== undefined) {
+          await taken.promise;
+        }
+      },
+    });
+    await asked;
+    expect(endedBefore).toBe(true);
+    expect(laneStates(posts).slice(0, 3)).toEqual(['pending', 'success', 'pending']);
+  });
+
+  test('that meets a rate limit puts the next poll off', async () => {
+    const RETRY_SECONDS = 600;
+    let ask: (() => Promise<unknown>) | undefined;
+    const { pollStarts } = await coordinate({
+      answerPost: () => refusal({ 'retry-after': String(RETRY_SECONDS) }),
+      polls: [
+        ({ again, state }) => {
+          ask = () => again.ask(RUN, ASKED, state);
+          return pushPoll(['build'], failed);
+        },
+      ],
+      whileAsleep: async () => {
+        await ask?.();
+        ask = undefined;
+      },
+    });
+    expect(pollStarts).toEqual([0, RETRY_SECONDS * 1000]);
   });
 });

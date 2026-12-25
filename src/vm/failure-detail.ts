@@ -15,6 +15,35 @@ const namingStep = (step: StepRef): string => `step ${step.index} "${step.name}"
 export const describeInterrupt = (step: StepRef): string =>
   `interrupted during ${namingStep(step).trimEnd()}`;
 
+const INTERRUPTED = 'interrupted';
+const CANCELED = 'canceled';
+const ENDED_BEFORE = `${CANCELED}; the run ended without a verdict: `;
+
+/** `canceled during step 2 "Test"`. */
+const describeCancel = (step: StepRef): string =>
+  `${CANCELED} during ${namingStep(step).trimEnd()}`;
+
+/** Whether a canceled run's detail says that the step ran when the run was canceled. */
+export const canceledDuring = (detail: string, step: StepRef): boolean =>
+  detail === describeCancel(step);
+
+/**
+ * The detail of a run that someone canceled, from the one its end gave: an interrupt is the cancel
+ * itself, and any other end without a verdict is kept as the cause it was.
+ */
+export function cancelDetail(reason: string, detail: string | undefined): string {
+  if (reason !== INTERRUPTED) {
+    return `${ENDED_BEFORE}${detail ?? reason}`;
+  }
+  return detail?.startsWith(INTERRUPTED)
+    ? `${CANCELED}${detail.slice(INTERRUPTED.length)}`
+    : CANCELED;
+}
+
+/** The cause that `cancelDetail` kept: why the run had no verdict before the cancel; undefined for none. */
+export const causeBeforeCancel = (detail: string): string | undefined =>
+  detail.startsWith(ENDED_BEFORE) ? detail.slice(ENDED_BEFORE.length) : undefined;
+
 /** `job timed out after 30 minutes`, plus ` during step 2 "Test"` when a step was running. */
 export function describeJobTimeout(minutes: number, step?: StepRef): string {
   const base = `job timed out after ${minutes} minutes`;
@@ -33,14 +62,16 @@ export const describeVmLoss = (step: StepRef, error: string | undefined): string
   `${error ?? 'the VM was lost'} (during ${namingStep(step).trimEnd()})`;
 
 /**
- * Whether a stop detail names `step` as the one the run ended during: an interrupt or a fault, as
- * `describeInterrupt` and `describeVmLoss` wrote it. The step is matched by number and name, since
+ * Whether a stop detail names `step` as the one the run ended during: an interrupt, a cancel or a
+ * fault, as `describeInterrupt`, `cancelDetail` and `describeVmLoss` wrote it. The step is matched by number and name, since
  * Hugi's own steps share step number 0, and only where those functions put it, so a cause that
  * quotes another step does not count.
  */
 export function namesStep(detail: string, step: StepRef): boolean {
   return (
-    detail === describeInterrupt(step) || detail.endsWith(` (during ${namingStep(step).trimEnd()})`)
+    detail === describeInterrupt(step) ||
+    canceledDuring(detail, step) ||
+    detail.endsWith(` (during ${namingStep(step).trimEnd()})`)
   );
 }
 

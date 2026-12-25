@@ -10,6 +10,7 @@ import { sampleRecord } from '../runs/testing';
 import { runCoordinator } from '../service/loop';
 import { createQuietHostWait } from '../service/quiet-host-wait';
 import { createRateLimitWait } from '../service/rate-limit-wait';
+import { nobodyAsks } from '../service/testing';
 import { systemClock } from '../vm/clock';
 import { LOG_LIMIT_BYTES } from './log-text';
 import { readLogText } from './run-data';
@@ -62,6 +63,7 @@ test('polls go on while a search reads many large logs', async () => {
       rateLimit: createRateLimitWait({ ...wait, pollIntervalMs: 1000 }),
       report: () => {},
       reporter: { reportLane: async () => {}, reportRefusal: async () => {} },
+      runAgain: nobodyAsks(),
       runCandidate: async () => {
         throw new Error('nothing is queued');
       },

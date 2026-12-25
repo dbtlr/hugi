@@ -2,7 +2,7 @@
  * The run list (docs/reference/dashboard.md, "Run list" and "Search"): what a query asks for, the
  * runs that answer it, and the list as `/runs` and every run's page draw it.
  */
-import { explainingStep } from '../runs/describe';
+import { explainingStep, isCanceled } from '../runs/describe';
 import type { RunRecord } from '../runs/record';
 import { RUN_DIRECTORY_NAME } from '../runs/store';
 import { durationMs } from '../runs/usual-pace';
@@ -71,6 +71,17 @@ const SHOWN: Readonly<Record<ListQuery['show'], (run: RunRecord) => boolean>> = 
   none: (run) => run.state === 'finished' && run.verdict === 'none',
 };
 
+/** The first page of the list, without a filter or a search. */
+export function newestRuns(runs: readonly RunRecord[]): RunList {
+  const page = runs.slice(0, PAGE_RUNS);
+  const last = page.at(-1);
+  return {
+    query: { show: 'all', text: '' },
+    runs: page,
+    ...(last !== undefined && runs.length > PAGE_RUNS ? { older: last.runId } : {}),
+  };
+}
+
 /** The runs that answer `query`, or why there are none to show. */
 export async function readRunList(
   runs: readonly RunRecord[],
@@ -129,6 +140,9 @@ function rowOf(view: View, run: RunRecord, query: ListQuery, selected: boolean):
 /** What a row says of its run: how long a pass took, where a failure was, or what it does now. */
 function aboutOf(view: View, run: RunRecord): string {
   if (run.state === 'finished') {
+    if (isCanceled(run)) {
+      return 'canceled';
+    }
     return run.verdict === 'pass'
       ? duration(durationMs(run.startedAt, run.endedAt))
       : (explainingStep(run)?.name ?? run.detail ?? run.reason);
@@ -136,7 +150,11 @@ function aboutOf(view: View, run: RunRecord): string {
   if (run !== activeRun(view)) {
     return 'not finished';
   }
-  const left = (progressOf(view, run).pace?.expectedEnd ?? 0) - view.now.getTime();
+  const { canceling, pace } = progressOf(view, run);
+  if (canceling) {
+    return 'being canceled';
+  }
+  const left = (pace?.expectedEnd ?? 0) - view.now.getTime();
   if (left <= 0) {
     return 'running';
   }

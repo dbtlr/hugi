@@ -56,6 +56,14 @@ export type HostWait = {
   readonly startedSaturated: boolean;
 };
 
+/** Who used a control of the dashboard, and when (docs/reference/controls.md). */
+export type AskedBy = {
+  /** ISO 8601 UTC. */
+  readonly askedAt: string;
+  /** The paired browser: the id and the name that `hugi pair --list` shows. */
+  readonly browser: { readonly id: string; readonly name: string };
+};
+
 type RecordBase = {
   /** The format's version, so a later reader can tell an older record from a newer one. */
   readonly version: 1;
@@ -90,6 +98,8 @@ type RecordBase = {
    * kept it.
    */
   readonly hostWait?: HostWait;
+  /** Who asked to run the lane again, when someone did and the service has not restarted since. */
+  readonly again?: AskedBy;
   /** Absent for a push run, and from a record written before Hugi kept it. */
   readonly pullRequest?: RecordedPullRequest;
   /** The version of Hugi that ran the lane. Absent from a record written before Hugi kept it. */
@@ -108,6 +118,8 @@ export type FinishedRecord = RecordBase & {
   /** Why the run ended as it did; for a run with no verdict, the cause. */
   readonly reason: string;
   readonly detail?: string;
+  /** Who asked to cancel the run. It is canceled only if the reason says so. */
+  readonly cancel?: AskedBy;
   readonly steps: readonly RecordedStep[];
   /**
    * The VM teardown could not delete, which needs `tart delete`. Absent when the VM was deleted,
@@ -228,6 +240,16 @@ function isHostWait(value: unknown): value is HostWait {
   );
 }
 
+function isAskedBy(value: unknown): value is AskedBy {
+  return (
+    isMapping(value) &&
+    isIsoTimestamp(value.askedAt) &&
+    isMapping(value.browser) &&
+    isString(value.browser.id) &&
+    isString(value.browser.name)
+  );
+}
+
 function isPullRequest(value: unknown): value is RecordedPullRequest {
   return (
     isMapping(value) &&
@@ -260,6 +282,7 @@ function isBase(record: Readonly<Record<string, unknown>>): boolean {
     isIsoTimestamp(record.startedAt) &&
     (record.tools === undefined || (isString(record.tools) && TOOLS_CHOICES.has(record.tools))) &&
     (record.hostWait === undefined || isHostWait(record.hostWait)) &&
+    (record.again === undefined || isAskedBy(record.again)) &&
     (record.pullRequest === undefined || isPullRequest(record.pullRequest)) &&
     (record.hugiVersion === undefined || isString(record.hugiVersion))
   );
@@ -301,6 +324,7 @@ function isFinishedPart(record: Readonly<Record<string, unknown>>): boolean {
     VERDICTS.has(record.verdict) &&
     isString(record.reason) &&
     (record.detail === undefined || isString(record.detail)) &&
+    (record.cancel === undefined || isAskedBy(record.cancel)) &&
     (record.host === undefined || isHostLoad(record.host)) &&
     (record.image === undefined || isImage(record.image)) &&
     (record.leakedVm === undefined || (isString(record.leakedVm) && record.leakedVm !== '')) &&

@@ -1,6 +1,6 @@
 /**
  * The one script Hugi's pages load (docs/reference/dashboard.md, "Updates"). It stops a second send
- * of the pairing form, keeps a page current, follows a running step's output, and says when it lost contact. It is public: a browser
+ * of a form that acts, keeps a page current, follows a running step's output, and says when it lost contact. It is public: a browser
  * that is not paired can load it, so it holds nothing about runs. Every page works without it.
  */
 const REFRESH_MS = 10_000;
@@ -24,34 +24,62 @@ const durationOf = (ms) => {
     : `${Math.floor(seconds / 3600)} h ${Math.floor((seconds % 3600) / 60)} min`;
 };
 
-/** Put `region` in place of the one on the page, and keep the keyboard where it was. */
+/** What finds an element again after its region was replaced. */
+const markOf = ({ id }, href) => {
+  if (id !== '') {
+    return `#${CSS.escape(id)}`;
+  }
+  return href === null ? undefined : `[href="${CSS.escape(href)}"]`;
+};
+
+/** Put `region` in place of the one on the page. The keyboard and an open question stay. */
 const replace = (current, region) => {
-  const focused = current.contains(document.activeElement)
-    ? document.activeElement.getAttribute('href')
-    : null;
+  const active = document.activeElement;
+  const focused = current.contains(active)
+    ? markOf(active, active.getAttribute('href'))
+    : undefined;
+  for (const open of current.querySelectorAll('details[open][id]')) {
+    region.querySelector(`#${CSS.escape(open.id)}`)?.setAttribute('open', '');
+  }
   current.replaceWith(region);
-  if (focused !== null) {
-    region.querySelector(`[href="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  if (focused !== undefined) {
+    region.querySelector(focused)?.focus({ preventScroll: true });
   }
 };
 
-/** Send the pairing form once, however often someone clicks. */
-const sendOnce = (pairing) => {
-  const button = pairing.querySelector('button');
-  let sent = false;
-  pairing.addEventListener('submit', (event) => {
-    if (sent) {
+/** A region as the server sent it, but for the clocks, which the page keeps itself. */
+const sentAs = (region) => {
+  const copy = region.cloneNode(true);
+  for (const clock of copy.querySelectorAll('[data-since]')) {
+    clock.textContent = '';
+  }
+  return copy.outerHTML;
+};
+
+/** Send a form that acts once, however often someone clicks. */
+const sendOnce = () => {
+  /** The forms sent from this page. */
+  const sent = new Map();
+  document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (form.dataset.once === undefined) {
+      return;
+    }
+    if (sent.has(form)) {
       event.preventDefault();
       return;
     }
-    sent = true;
+    const button = form.querySelector('button');
+    sent.set(form, button);
     button.disabled = true;
   });
   // A browser that comes back to the page finds it as it left it.
   globalThis.addEventListener('pageshow', (event) => {
     if (event.persisted) {
-      sent = false;
-      button.disabled = false;
+      for (const button of sent.values()) {
+        button.disabled = false;
+      }
+      sent.clear();
     }
   });
 };
@@ -96,6 +124,12 @@ const keepCurrent = (page, address) => {
   /** What waits to show the first answer after contact was lost. */
   const onContact = [];
 
+  /**
+   * Load the page whole. Its own address is asked for, because the one in the bar can be a
+   * control's, whose answer this page then is.
+   */
+  const reload = () => location.replace(address);
+
   const timeOfDay = (at) =>
     new Intl.DateTimeFormat('en-US', {
       hour: 'numeric',
@@ -117,8 +151,12 @@ const keepCurrent = (page, address) => {
   const show = (fresh) => {
     for (const current of document.querySelectorAll('[data-live]')) {
       const region = fresh.getElementById(current.id);
-      if (region !== null && !isReading(current) && shown.get(current.id) !== region.outerHTML) {
-        shown.set(current.id, region.outerHTML);
+      if (region === null || isReading(current)) {
+        continue;
+      }
+      const sent = sentAs(region);
+      if (shown.get(current.id) !== sent) {
+        shown.set(current.id, sent);
         replace(current, document.adoptNode(region));
       }
     }
@@ -180,7 +218,7 @@ const keepCurrent = (page, address) => {
     }
     if (response.status === 403 || response.status === 429) {
       // The pairing ended. Loading the page again shows the pairing page.
-      location.reload();
+      reload();
       return undefined;
     }
     if (response.status >= 500) {
@@ -198,7 +236,7 @@ const keepCurrent = (page, address) => {
       const next = answer.fresh.querySelector('.page');
       if (page.dataset.ends !== undefined && next.dataset.ends === undefined) {
         // The run ended, and its page is another one now.
-        location.reload();
+        reload();
         return;
       }
       ahead = Number(next.dataset.now) - lastHeard;
@@ -238,11 +276,11 @@ const keepCurrent = (page, address) => {
   });
   setInterval(tick, 1000);
   timer = setTimeout(() => void refreshIfSeen(), REFRESH_MS);
-  return { ask, onContact, refresh, stepOfPage: () => currentStep };
+  return { ask, onContact, refresh, reload, stepOfPage: () => currentStep };
 };
 
 /** Follow what the current step prints, in `section`, apart from the rest of the page. */
-const followOutput = (section, { ask, onContact, refresh, stepOfPage }) => {
+const followOutput = (section, { ask, onContact, refresh, reload, stepOfPage }) => {
   const part = (name) => section.querySelector(name);
   const log = part('pre');
   /** The output as the server last sent it. */
@@ -301,7 +339,7 @@ const followOutput = (section, { ask, onContact, refresh, stepOfPage }) => {
       const answer = await ask(section.dataset.output);
       if (answer !== undefined && !answer.found) {
         // The run is over, and so is this page.
-        location.reload();
+        reload();
         return;
       }
       const fresh = answer?.fresh.querySelector('#output');
@@ -334,8 +372,8 @@ const followOutput = (section, { ask, onContact, refresh, stepOfPage }) => {
   void follow();
 };
 
-const pairingForm = document.querySelector('form[data-pairing]');
-if (pairingForm === null) {
+sendOnce();
+if (document.querySelector('form[data-pairing]') === null) {
   showTips();
   const page = document.querySelector('.page');
   if (page?.dataset.refresh !== undefined) {
@@ -345,6 +383,4 @@ if (pairingForm === null) {
       followOutput(output, cycle);
     }
   }
-} else {
-  sendOnce(pairingForm);
 }

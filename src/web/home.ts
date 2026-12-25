@@ -1,10 +1,11 @@
-import { explainingStep } from '../runs/describe';
+import { explainingStep, isCanceled } from '../runs/describe';
 /** Home, drawn (docs/reference/dashboard.md, "Home"). `home-model.ts` works out what it shows. */
 import type { FinishedRecord, RunRecord } from '../runs/record';
 import { placeAtFailure } from '../runs/run-pace';
 import { durationMs } from '../runs/usual-pace';
 import type { LaneName } from '../runs/usual-pace';
 import type { QueuedLane } from '../service/state';
+import { cancelControl, canceledHeading } from './controls';
 import { headlineOf, justFinishedOf, todayOf, upNextOf } from './home-model';
 import type { Headline, Today, UpNext } from './home-model';
 import { html } from './html';
@@ -46,7 +47,10 @@ function changeOf({ commit, pullRequest }: RunRecord): SafeHtml {
 }
 
 /** How a run goes, as the heading says it. */
-function paceHeading(name: string, { failed, pace, verdict }: Progress): string {
+function paceHeading(name: string, { canceling, failed, pace, verdict }: Progress): string {
+  if (canceling) {
+    return `${name} is being canceled`;
+  }
   if (verdict === 'none') {
     return `${name} ended without a verdict`;
   }
@@ -66,7 +70,13 @@ function paceHeading(name: string, { failed, pace, verdict }: Progress): string 
 }
 
 /** When a run should finish, or why Hugi does not say. */
-function finishWords(view: View, { failed, pace, phase, steps, verdict }: Progress): HtmlValue {
+function finishWords(
+  view: View,
+  { canceling, failed, pace, phase, steps, verdict }: Progress,
+): HtmlValue {
+  if (canceling) {
+    return undefined;
+  }
   const current = steps.find((step) => step.state === 'running');
   const at = current && html` It is at <b>${current.name}</b>.`;
   if (phase === 'over' && (failed !== undefined || verdict === 'none')) {
@@ -86,11 +96,12 @@ function finishWords(view: View, { failed, pace, phase, steps, verdict }: Progre
 function runningCopy(view: View, headline: Extract<Headline, { kind: 'running' }>) {
   const { progress, run, tryingAgain } = headline;
   const doing =
-    tryingAgain && progress.failed === undefined
+    tryingAgain && progress.failed === undefined && !progress.canceling
       ? ' is trying again after its last commit failed.'
       : html` started at ${when(view, Date.parse(run.startedAt))}.`;
   return {
-    actions: html`<a class="btn" href="${pathOf(run)}">Watch the run</a>`,
+    actions: html`<a class="btn" href="${pathOf(run)}">Watch the run</a>
+      ${cancelControl(view, run)}`,
     heading: paceHeading(nameOf(view, laneOf(run)), progress),
     lede: html`${changeOf(run)}${doing} ${finishWords(view, progress)}`,
   };
@@ -137,6 +148,9 @@ function heldWhy(view: View): HtmlValue {
 
 const RESULTS = { fail: 'failed', none: 'ended without a verdict', pass: 'passed' } as const;
 
+/** What became of a run, after the lane's name. */
+const resultOf = (run: FinishedRecord) => (isCanceled(run) ? 'was canceled' : RESULTS[run.verdict]);
+
 function idleCopy(view: View, last: FinishedRecord | undefined) {
   const minutes = view.pollIntervalSeconds / 60;
   const every =
@@ -150,7 +164,7 @@ function idleCopy(view: View, last: FinishedRecord | undefined) {
     lede:
       last === undefined
         ? looks
-        : html`${nameOf(view, laneOf(last))} ${RESULTS[last.verdict]} at
+        : html`${nameOf(view, laneOf(last))} ${resultOf(last)} at
           ${when(view, Date.parse(last.endedAt))}. ${looks}`,
   };
 }
@@ -211,7 +225,7 @@ function markWords(view: View, run: RunRecord): string {
     return `${name}, running`;
   }
   const took = duration(durationMs(run.startedAt, run.endedAt));
-  return `${name} ${RESULTS[run.verdict]} at ${timeOfDay(new Date(run.endedAt))}, ${took}`;
+  return `${name} ${resultOf(run)} at ${timeOfDay(new Date(run.endedAt))}, ${took}`;
 }
 
 function timelineOf(view: View, today: Today): SafeHtml {
@@ -459,22 +473,29 @@ function finishedAbout(run: FinishedRecord): string {
   const { commit, pullRequest } = run;
   const change = pullRequest === undefined ? shortSha(commit.head) : `#${pullRequest.number}`;
   const step = run.verdict === 'pass' ? undefined : explainingStep(run);
+  if (isCanceled(run)) {
+    return `${change} ${canceledHeading(run)}`;
+  }
   if (step !== undefined) {
     return `${change} ${run.verdict === 'fail' ? 'Failed at' : 'Stopped during'} ${step.name}`;
   }
   return pullRequest?.title === undefined ? change : `${change} ${pullRequest.title}`;
 }
 
+const CANCELED = { sign: '–', tone: 'o', words: 'Canceled' } as const;
+
 /** The mark before a finished run, with its result in words for a reader that sees no color. */
 export function resultMark(run: FinishedRecord): {
   readonly tone: string;
   readonly mark: SafeHtml;
 } {
-  const { sign, tone, words } = {
-    fail: { sign: '×', tone: 'f', words: 'Failed' },
-    none: { sign: '–', tone: 'o', words: 'No verdict' },
-    pass: { sign: '✓', tone: 'p', words: 'Passed' },
-  }[run.verdict];
+  const { sign, tone, words } = isCanceled(run)
+    ? CANCELED
+    : {
+        fail: { sign: '×', tone: 'f', words: 'Failed' },
+        none: { sign: '–', tone: 'o', words: 'No verdict' },
+        pass: { sign: '✓', tone: 'p', words: 'Passed' },
+      }[run.verdict];
   return { mark: html`<span class="v"><span class="sr">${words}</span>${sign}</span>`, tone };
 }
 

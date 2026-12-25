@@ -15,6 +15,13 @@ export type EntryEvent = 'push' | 'pull_request';
 /** Hugi's side of an entry: `success` is a pass, `failure` a fail, the rest no verdict. */
 export type HugiVerdict = 'pass' | 'fail' | 'none';
 
+/** A final status the lane had on the commit before its latest one. */
+export type EarlierStatus = {
+  readonly state: Exclude<CommitStatusState, 'pending'>;
+  /** The run id its description carries, `null` when it has none. */
+  readonly runId: string | null;
+};
+
 /** One lane status on one commit: the latest the App posted under the context. */
 export type LaneEntry = {
   /** The commit the status is on: the default branch commit, or the pull request's head. */
@@ -33,6 +40,8 @@ export type LaneEntry = {
   /** The first 12 characters of the merge commit a pull request's run tested. */
   readonly mergePrefix?: string;
   readonly event: EntryEvent;
+  /** The other runs' final statuses, newest first: the lane ran again when there are any. */
+  readonly earlier: readonly EarlierStatus[];
 };
 
 /** What was read at the commit the lane's files were read at. */

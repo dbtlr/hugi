@@ -14,9 +14,10 @@ const MOST_BODY_BYTES = 4096;
 
 /**
  * How long a connection may stay silent, in seconds. A search can wait for four others, each of
- * which reads logs for five seconds, before it reads its own.
+ * which reads logs for five seconds, before it reads its own. A request to run a lane again can
+ * wait for a token, two reads and a status, each up to 30 seconds.
  */
-const IDLE_SECONDS = 60;
+const IDLE_SECONDS = 150;
 
 /** An open listener: where it listens, and how to close it. */
 export type RunPageServer = {

@@ -328,7 +328,7 @@ async function readPull(
  * checked each number is a positive integer.
  */
 export function admitted(
-  pulls: readonly OpenPullRequest[],
+  pulls: readonly Pick<OpenPullRequest, 'authorLogin' | 'number'>[],
   allowlist: readonly string[],
 ): number[] {
   const logins = new Set(allowlist.map((login) => login.toLowerCase()));

@@ -8,6 +8,7 @@ import { linkedPullRequest } from './evidence';
 import type {
   CheckedOut,
   Classification,
+  EarlierStatus,
   EntryClass,
   Evidence,
   NotComparableReason,
@@ -27,6 +28,8 @@ export type LaneCounts = {
   readonly hugiFails: number;
   readonly hugiPasses: number;
   readonly selectionDiffers: number;
+  /** The entries with an earlier final status, whatever their class. */
+  readonly ranAgain: number;
   readonly notComparableTotal: number;
   readonly notComparable: Partial<Record<NotComparableReason, number>>;
 };
@@ -68,6 +71,8 @@ export type EntryReport = {
   readonly statusName: string;
   readonly commit: string;
   readonly event: EventReport;
+  /** The lane's earlier final statuses on the commit, newest first. */
+  readonly earlier: readonly EarlierStatus[];
   /** The commit the lane's files were read at, `null` when they were not read. */
   readonly filesReadAt: string | null;
   readonly hugi: {
@@ -115,10 +120,22 @@ const LISTED_GROUPS: readonly (readonly [string, string])[] = [
   ['hosted_name_ambiguous', 'Not comparable, hosted name ambiguous'],
   ['hosted_name_missing', 'Not comparable, hosted name missing'],
   ['hosted_other', 'Not comparable, hosted other'],
+  ['ran_again', 'Agrees, but an earlier run did not'],
 ];
 
-/** An entry's group: its reason when not comparable, else its class. */
-function groupOf(entry: Pick<EntryReport, 'class' | 'reason'>): string {
+/** Whether an earlier run passed where the latest failed, or failed where it passed. */
+function contradicted(entry: EntryReport): boolean {
+  return entry.earlier.some(({ state }) => state !== 'error' && state !== entry.hugi.state);
+}
+
+/**
+ * An entry's group: its reason when not comparable, else its class, except that an agreement an
+ * earlier verdict contradicts is in `ran_again`.
+ */
+function groupOf(entry: EntryReport): string {
+  if (entry.class === 'agrees' && contradicted(entry)) {
+    return 'ran_again';
+  }
   return entry.reason ?? entry.class;
 }
 
@@ -207,6 +224,7 @@ function entryReport(
     class: classification.class,
     ...(classification.reason === undefined ? {} : { reason: classification.reason }),
     commit: entry.commit,
+    earlier: entry.earlier,
     event: eventReport(evidence, defaultBranch),
     filesReadAt: evidence.filesAt ?? null,
     hosted: {
@@ -264,6 +282,9 @@ function laneCounts(results: readonly EntryResult[]): LaneCounts[] {
     if (classification.reason !== undefined) {
       lane.reasons[classification.reason] = (lane.reasons[classification.reason] ?? 0) + 1;
     }
+    if (entry.earlier.length > 0) {
+      lane.counts.ranAgain = (lane.counts.ranAgain ?? 0) + 1;
+    }
     lanes.set(entry.key, lane);
   }
   return [...lanes.values()]
@@ -273,6 +294,7 @@ function laneCounts(results: readonly EntryResult[]): LaneCounts[] {
       hugiPasses: counts.hugiPasses ?? 0,
       notComparable: reasons,
       notComparableTotal: counts.notComparableTotal ?? 0,
+      ranAgain: counts.ranAgain ?? 0,
       selectionDiffers: counts.selectionDiffers ?? 0,
       statusName: name,
     }))
@@ -331,13 +353,22 @@ function countsTable(lanes: readonly LaneCounts[]): string[] {
     return ['No lane statuses in the window.'];
   }
   return columns([
-    ['lane', 'agrees', 'hugi fails', 'hugi passes', 'selection differs', 'not comparable'],
+    [
+      'lane',
+      'agrees',
+      'hugi fails',
+      'hugi passes',
+      'selection differs',
+      'ran again',
+      'not comparable',
+    ],
     ...lanes.map((lane) => [
       lane.statusName,
       String(lane.agrees),
       String(lane.hugiFails),
       String(lane.hugiPasses),
       String(lane.selectionDiffers),
+      String(lane.ranAgain),
       notComparableCell(lane),
     ]),
   ]);
@@ -374,6 +405,7 @@ function entryLines(entry: EntryReport): string[] {
     `${entry.commit}  ${entry.statusName}  ${eventText(entry.event)}`,
     `  files:   ${entry.filesReadAt === null ? 'not read' : `read at ${entry.filesReadAt}`}`,
     `  Hugi:    ${hugi.state}, run ${hugi.runId ?? 'none'}, posted ${hugi.postedAt}, details ${hugi.detailsUrl ?? 'none'}`,
+    ...entry.earlier.map(({ runId, state }) => `  earlier: ${state}, run ${runId ?? 'none'}`),
   ];
   if (hosted.result !== null) {
     const { result } = hosted;

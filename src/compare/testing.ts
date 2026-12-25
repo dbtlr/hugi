@@ -49,6 +49,7 @@ export function laneEntry(overrides: Partial<LaneEntry> = {}): LaneEntry {
   return {
     commit: HEAD,
     description: 'Failed [run 2026-11-23T121840Z-dea5df806-BIYipf]',
+    earlier: [],
     event: 'push',
     key: 'hugi / platform',
     postedAt: new Date('2026-11-23T12:25:57Z'),

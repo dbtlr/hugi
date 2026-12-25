@@ -8,7 +8,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -19,6 +19,9 @@ import type { Host } from '@loomcli/core';
 import type { ActionStep, PlanStep, RunStep, StepPlan } from '../lane/step-plan';
 import { createLiveRun, LIVE_READ_BYTES } from '../runs/live-run';
 import type { LiveOutput } from '../runs/live-run';
+import { readRunRecord } from '../runs/record';
+import { createRunCancelSlot } from '../runs/run-cancel';
+import { createRunCandidate } from '../service/run-candidate';
 import { openHostSource } from '../source/host-source';
 import type { GuestSource } from '../source/host-source';
 import { isMapping } from '../yaml/strict';
@@ -29,6 +32,7 @@ import { readFileArgv } from './housekeeping';
 import { runInVm as runInVmAsIs, SERVICE_VM_PREFIX, VM_NAME_PREFIX } from './lifecycle';
 import type { RunRequest } from './run-request';
 import { sweepVms } from './sweep';
+import type { Tart } from './tart';
 import { createTartCli } from './tart-cli';
 import { assertVmPrefix } from './vm-prefix';
 import { diskWrittenAt, resolveVmStoreDir } from './vm-store';
@@ -793,6 +797,155 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
       expect(deps.vm.startsWith(SERVICE_VM_PREFIX)).toBe(true);
       expect(await vmRemains(deps.vm)).toBe(false);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  /** Cancel a real run of the service at one moment, and say what became of it. */
+  const cancelDuring = async (moment: 'boot' | 'step' | 'cleanup' | 'cleanup-without-verdict') => {
+    await waitForFreeSlot(SERVICE_VM_PREFIX);
+    const passes = moment === 'cleanup';
+    git(repo, 'checkout', '-q', '-B', `cancel-${moment}`, sha);
+    mkdirSync(join(repo, '.github/workflows'), { recursive: true });
+    writeFileSync(
+      join(repo, '.github/workflows/ci.yml'),
+      `on: push\njobs:\n  build:\n    runs-on: macos-15\n    steps:\n      - name: Wait\n        run: ${passes ? 'echo done' : 'sleep 6007'}\n`,
+    );
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', moment);
+    const commit = git(repo, 'rev-parse', 'HEAD');
+
+    const cancels = createRunCancelSlot();
+    const accepted: boolean[] = [];
+    const ask = () => {
+      accepted.push(
+        cancels.current()?.ask({
+          askedAt: new Date().toISOString(),
+          browser: { id: 'ab12cd34', name: 'Safari on Mac' },
+        }) ?? false,
+      );
+    };
+    const id = crypto.randomUUID().slice(0, 8);
+    const vm = `${SERVICE_VM_PREFIX}${id}`;
+    const candidate = createRunCandidate({
+      beginCancel: cancels.begin,
+      configPath: join(scratch, 'no-config.yaml'),
+      fault: (message) => console.error(message),
+      newVmId: () => id,
+      now: () => new Date(),
+      openPullRequestSource: () => Promise.reject(new Error('a push run')),
+      openSource: (_spec, ref) =>
+        openHostSource({ kind: 'local', path: repo }, ref, {
+          cacheDir: join(scratch, 'cache'),
+          cwd: scratch,
+          env: handle.env,
+          platform: handle.platform,
+          spawn,
+          tempDir: scratch,
+          uid: handle.uid,
+        }),
+      readPullRequest: () => Promise.reject(new Error('a push run')),
+      runInVm: (vmRequest, vmId, cancel) => {
+        const deps = realDeps(cancel.signal, SERVICE_VM_PREFIX);
+        const tart: Tart = {
+          ...deps.tart,
+          delete: async (...args) => {
+            if (moment.startsWith('cleanup')) {
+              ask();
+            }
+            await deps.tart.delete(...args);
+          },
+          exec: async (...args) => {
+            const result = await deps.tart.exec(...args);
+            if (args[2]?.stdin?.startsWith('# hugi-step 1\n')) {
+              if (moment === 'step') {
+                setTimeout(ask, 3000);
+              }
+              if (moment === 'cleanup-without-verdict') {
+                setTimeout(() => void execFileAsync('tart', ['stop', vm]), 3000);
+              }
+            }
+            return result;
+          },
+          run: (...args) => {
+            if (moment === 'boot') {
+              setTimeout(ask, 2000);
+            }
+            return deps.tart.run(...args);
+          },
+        };
+        return runInVmAsIs(vmRequest, {
+          ...deps,
+          newId: () => vmId,
+          tart,
+          watch: {
+            hostRead: () => {},
+            planned: () => {},
+            stepExited: () => {},
+            stepSettled: () => {},
+            stepStarted: () => {},
+            stepsOver: (verdict) => {
+              if (verdict !== 'none') {
+                cancel.close();
+              }
+            },
+          },
+        });
+      },
+      runsDir: join(scratch, 'runs'),
+      warn: (message) => console.warn(message),
+    });
+    const lane = { job: 'build', matrix: {}, workflow: '.github/workflows/ci.yml' };
+    let runId = '';
+    const outcome = await candidate(
+      {
+        commit,
+        event: { branch: 'main', kind: 'push' },
+        lane: { ...lane, tools: 'workflow' },
+        repository: 'example/project',
+        statusName: 'hugi / build',
+      },
+      {
+        started: async (start) => {
+          ({ runId } = start);
+        },
+      },
+    );
+    return {
+      accepted,
+      record: await readRunRecord(join(scratch, 'runs', runId)),
+      remains: await vmRemains(vm),
+      status: outcome.kind === 'finished' ? outcome.status?.state : outcome.kind,
+    };
+  };
+
+  test.skipIf(!goldenEnabled).each([
+    ['boot', 'canceled while the VM booted'],
+    ['step', 'canceled during step 1 "Wait"'],
+    [
+      'cleanup-without-verdict',
+      expect.stringContaining('canceled; the run ended without a verdict'),
+    ],
+  ] as const)(
+    'a service run canceled during its %s posts error and leaves no VM',
+    async (moment, detail) => {
+      const { accepted, record, remains, status } = await cancelDuring(moment);
+      expect(accepted[0]).toBe(true);
+      expect(record).toMatchObject({ detail, reason: 'canceled', verdict: 'none' });
+      expect(status).toBe('error');
+      expect(remains).toBe(false);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test.skipIf(!goldenEnabled)(
+    'a service run whose steps passed cannot be canceled during its cleanup, and leaves no VM',
+    async () => {
+      const { accepted, record, remains, status } = await cancelDuring('cleanup');
+      expect(accepted).toEqual([false]);
+      expect(record).toMatchObject({ reason: 'passed', verdict: 'pass' });
+      expect(status).toBe('success');
+      expect(remains).toBe(false);
     },
     TEST_TIMEOUT_MS,
   );

@@ -1,11 +1,12 @@
 /**
  * A commit's lane statuses as entries (docs/reference/compare.md): the latest status the Hugi App posted
- * under each lane context, with its verdict, run id and event read from it.
+ * under each lane context, with its verdict, run id and event read from it, and the final
+ * statuses before it.
  */
 import type { CommitStatusState, PostedStatus } from '../github/client';
 import { DECLARATION_STATUS, statusNameKey } from '../github/status-name';
 import { MERGE_SHA_LENGTH } from '../github/statuses';
-import type { HugiVerdict, LaneEntry } from './types';
+import type { EarlierStatus, EntryEvent, HugiVerdict, LaneEntry } from './types';
 
 /** The start of every lane status name's key, `hugi / ` with its space, as the poller compares names. */
 const LANE_PREFIX = `${statusNameKey(DECLARATION_STATUS)} / `;
@@ -42,19 +43,58 @@ function isLaneContext(context: string): boolean {
   return statusNameKey(context).startsWith(LANE_PREFIX);
 }
 
-/** An entry from the latest status of its context. */
-function entryOf(commit: string, status: PostedStatus): LaneEntry {
-  const facts = parseDescription(status.description ?? '');
+/**
+ * The event a status stands for. A merge id marks a pull request. A lane that has not started
+ * names neither a run nor a merge, so only its commit can tell.
+ */
+function eventOf(status: PostedStatus, facts: DescriptionFacts, onlyPushed: boolean): EntryEvent {
+  if (facts.mergePrefix !== undefined) {
+    return 'pull_request';
+  }
+  const notStarted = status.state === 'pending' && facts.runId === undefined;
+  return notStarted && !onlyPushed ? 'pull_request' : 'push';
+}
+
+/**
+ * The final statuses of other runs than the latest's, newest first. A run can be posted twice, so
+ * only its newest status counts; statuses without a run id cannot be matched and are all kept.
+ */
+function earlierStatuses(latest: PostedStatus, older: readonly PostedStatus[]): EarlierStatus[] {
+  const seen = new Set([parseDescription(latest.description ?? '').runId]);
+  const earlier: EarlierStatus[] = [];
+  for (const { description, state } of older) {
+    const { runId } = parseDescription(description ?? '');
+    if (state === 'pending' || (runId !== undefined && seen.has(runId))) {
+      continue;
+    }
+    seen.add(runId);
+    earlier.push({ runId: runId ?? null, state });
+  }
+  return earlier;
+}
+
+/** The commit whose statuses are read, and whose they must be to count. */
+export type StatusSource = {
+  readonly commit: string;
+  readonly botLogin: string;
+  /** Whether the comparison knows the commit from the default branch alone. */
+  readonly onlyPushed: boolean;
+};
+
+/** An entry from the statuses of one context, newest first. */
+function entryOf(source: StatusSource, latest: PostedStatus, older: PostedStatus[]): LaneEntry {
+  const facts = parseDescription(latest.description ?? '');
   return {
-    commit,
-    description: status.description,
-    event: facts.mergePrefix === undefined ? 'push' : 'pull_request',
-    key: statusNameKey(status.context),
-    postedAt: status.createdAt,
-    state: status.state,
-    statusName: status.context,
-    targetUrl: status.targetUrl,
-    verdict: VERDICTS[status.state],
+    commit: source.commit,
+    description: latest.description,
+    earlier: earlierStatuses(latest, older),
+    event: eventOf(latest, facts, source.onlyPushed),
+    key: statusNameKey(latest.context),
+    postedAt: latest.createdAt,
+    state: latest.state,
+    statusName: latest.context,
+    targetUrl: latest.targetUrl,
+    verdict: VERDICTS[latest.state],
     ...facts,
   };
 }
@@ -64,21 +104,22 @@ function entryOf(commit: string, status: PostedStatus): LaneEntry {
  * statuses `botLogin` posted (the first listed when two share a time, as GitHub lists newest
  * first). Statuses by any other writer, and the bare declaration status, are left out.
  */
-export function laneEntries(
-  commit: string,
-  botLogin: string,
-  statuses: readonly PostedStatus[],
-): LaneEntry[] {
-  const latest = new Map<string, PostedStatus>();
+export function laneEntries(source: StatusSource, statuses: readonly PostedStatus[]): LaneEntry[] {
+  const lanes = new Map<string, PostedStatus[]>();
   for (const status of statuses) {
-    if (status.creatorLogin !== botLogin || !isLaneContext(status.context)) {
+    if (status.creatorLogin !== source.botLogin || !isLaneContext(status.context)) {
       continue;
     }
     const key = statusNameKey(status.context);
-    const known = latest.get(key);
-    if (known === undefined || status.createdAt > known.createdAt) {
-      latest.set(key, status);
-    }
+    const posted = lanes.get(key) ?? [];
+    posted.push(status);
+    lanes.set(key, posted);
   }
-  return [...latest.values()].map((status) => entryOf(commit, status));
+  return [...lanes.values()].map((posted) => {
+    // A stable sort, so statuses that share a time keep GitHub's newest-first order.
+    const [latest, ...older] = posted.toSorted(
+      (left, right) => right.createdAt.getTime() - left.createdAt.getTime(),
+    );
+    return entryOf(source, latest!, older);
+  });
 }

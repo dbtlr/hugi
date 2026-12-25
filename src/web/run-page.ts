@@ -2,10 +2,17 @@
  * One run's page (docs/reference/run-page.md), beside the run list. Every value from a record or a
  * log goes through `html`, which escapes it.
  */
-import { explainingStep } from '../runs/describe';
-import type { FinishedRecord, RecordedStep, RunningRecord, RunRecord } from '../runs/record';
+import { canceledStep, explainingStep, isCanceled } from '../runs/describe';
+import type {
+  AskedBy,
+  FinishedRecord,
+  RecordedStep,
+  RunningRecord,
+  RunRecord,
+} from '../runs/record';
 import { durationMs, stepNamesOf } from '../runs/usual-pace';
 import { changeUrlOf } from './change';
+import { canceledHeading, cancelNote, changesSoon, runActions } from './controls';
 import { html } from './html';
 import type { HtmlValue, SafeHtml } from './html';
 import { renderLivePage } from './live-page';
@@ -74,6 +81,9 @@ function outcomeOf(step: RecordedStep): { readonly label: string; readonly tone:
 }
 
 function headingOf(run: FinishedRecord, step: RecordedStep | undefined): string {
+  if (isCanceled(run)) {
+    return canceledHeading(run);
+  }
   const cause = sentenceOf(run.detail ?? run.reason);
   switch (run.verdict) {
     case 'pass': {
@@ -208,13 +218,14 @@ function timeSection(
   logs: readonly (StepLogView | undefined)[],
 ): SafeHtml {
   const total = Math.max(1, durationMs(run.startedAt, run.endedAt));
-  const explaining = explainingStep(run);
+  const canceled = canceledStep(run);
+  const explaining = isCanceled(run) ? undefined : explainingStep(run);
   const share = (ms: number) => `${Math.min(100, Math.max(0, (ms / total) * 100)).toFixed(1)}%`;
 
   const names = stepNamesOf(run.steps);
 
   const stepRow = ({ log, step }: StepRow): SafeHtml => {
-    const { label, tone } = outcomeOf(step);
+    const { label, tone } = step === canceled ? { label: 'canceled', tone: 'x' } : outcomeOf(step);
     const took = tookOf(step);
     const name = names[run.steps.indexOf(step)];
     const usual = name && view.paces.ofStep(laneOf(run), name, run.startedAt);
@@ -273,11 +284,13 @@ function timeSection(
       </li>`;
     },
   );
-  const early = run.verdict === 'pass' ? '' : ', stopped early';
+  const early = isCanceled(run) ? ', then canceled' : ', stopped early';
   return html`<section>
     <div class="sech">
       <h2>Where the time went</h2>
-      <span class="soft num">${duration(durationMs(run.startedAt, run.endedAt))}${early}</span>
+      <span class="soft num"
+        >${duration(durationMs(run.startedAt, run.endedAt))}${run.verdict !== 'pass' && early}</span
+      >
     </div>
     ${
       run.steps.length === 0
@@ -326,12 +339,17 @@ function macSection(run: FinishedRecord): HtmlValue {
   );
 }
 
+/** The browser that asked, and when. */
+const askedWords = (view: View, { askedAt, browser }: AskedBy) =>
+  `${browser.name}, ${fullWhen(new Date(askedAt), view.now)}`;
+
 function ranSection(view: View, run: RunRecord): SafeHtml {
   const image = run.state === 'finished' ? run.image : undefined;
   return html`<section>
     <h2>How it ran</h2>
     <dl class="facts">
       ${fact('Started', fullWhen(new Date(run.startedAt), view.now))}
+      ${run.again && fact('Run again from', askedWords(view, run.again))}
       ${fact('Workflow', run.lane.workflow)}
       ${run.tools !== undefined && fact('Tools from', run.tools === 'mise' ? 'mise config' : 'Workflow')}
       ${
@@ -347,14 +365,6 @@ function ranSection(view: View, run: RunRecord): SafeHtml {
   </section>`;
 }
 
-const githubAction = (run: RunRecord): HtmlValue => {
-  const url = changeUrlOf(run);
-  return (
-    url !== undefined &&
-    html`<div class="acts"><a class="ghostbtn" href="${url}">Open on GitHub</a></div>`
-  );
-};
-
 function finishedBody(
   view: View,
   run: FinishedRecord,
@@ -367,9 +377,9 @@ function finishedBody(
   return {
     body: html`${crumbOf(view, run)}
       <h1>${heading}</h1>
-      ${lede && ledeOf(view, run)} ${githubAction(run)}
-      ${step && printedSection(step, logs[run.steps.indexOf(step)])} ${timeSection(view, run, logs)}
-      ${macSection(run)} ${ranSection(view, run)}`,
+      ${lede && ledeOf(view, run)} ${runActions(view, run)} ${cancelNote(view, run)}
+      ${step && !isCanceled(run) && printedSection(step, logs[run.steps.indexOf(step)])}
+      ${timeSection(view, run, logs)} ${macSection(run)} ${ranSection(view, run)}`,
     heading,
   };
 }
@@ -388,16 +398,22 @@ function runningBody(
           This is a manual run that may still be going, or a run that was stopped before it could
           finish. Hugi cannot tell which.
         </p>
-        ${githubAction(run)} ${ranSection(view, run)}`,
+        ${
+          view.controls?.problem !== undefined &&
+          html`<p class="msg" role="status">
+            The controls are only for the runs of the service, so nothing changed.
+          </p>`
+        }
+        ${runActions(view, run)} ${ranSection(view, run)}`,
       heading,
     };
   }
-  const { pace, steps } = progressOf(view, run);
+  const { canceling, pace, steps } = progressOf(view, run);
   const current = steps.find((step) => step.state === 'running');
   const finish =
     pace !== undefined &&
     ` It should finish near ${fullWhen(new Date(pace.expectedEnd), view.now)}.`;
-  const heading = 'Running now';
+  const heading = canceling ? 'Being canceled' : 'Running now';
   return {
     body: html`${crumbOf(view, run)}
       <h1>${heading}</h1>
@@ -487,7 +503,9 @@ export function renderRunPage(view: View, list: RunList, data: RunPageData): Ren
         selected: record.runId,
         title: `${name}: ${heading}`,
         // Without the search, which the script would otherwise run again each time.
-        ...(live ? { refresh: `/runs/${record.runId}` } : {}),
+        ...(live || (data.kind === 'finished' && changesSoon(view))
+          ? { refresh: listAddress(`/runs/${record.runId}`, { ...list.query, text: '' }) }
+          : {}),
       });
     }
     case 'orphan': {

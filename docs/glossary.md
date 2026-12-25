@@ -24,7 +24,9 @@ for Hugi's decision. A GitHub status carries that decision.
 
 **Verdict** — Hugi's pass or fail for a lane at a commit. An interruption or infrastructure failure can leave a run [without a verdict](reference/run.md#exit-codes).
 
-**Run page** — The read-only page for a run's verdict, details, and step logs.
+**Run page** — The page for a run's verdict, details, and step logs.
+
+**Canceled run** — A run that someone [stopped from the dashboard](reference/controls.md#cancel). It has no verdict, and its lane does not run again by itself.
 
 **Dashboard** — Hugi's [pages](reference/dashboard.md): home, the run list, and the run pages.
 

@@ -17,7 +17,7 @@ import type { HugiConfig } from '../config/schema';
 import { checkAppKey, createInstallationTokens, requireGitHubApp } from '../github/app-auth';
 import type { InstallationTokens } from '../github/app-auth';
 import { createGitHubReader, GitHubReadError } from '../github/client';
-import type { GitHubReader, GitHubReaderOptions } from '../github/client';
+import type { GitHubReader, GitHubReaderOptions, RequirementsReader } from '../github/client';
 import type { Fetch, PullRequestFacts } from '../github/pull-request';
 import { createStatusReporter, withDetailsLinks } from '../github/statuses';
 import { createGuessLimit } from '../pairing/guess-limit';
@@ -25,6 +25,8 @@ import { createPairingStore } from '../pairing/store';
 import { pollRepositories } from '../queue/poll';
 import { createLiveRun, createLiveRunSlot } from '../runs/live-run';
 import type { LiveRunSlot } from '../runs/live-run';
+import { createRunCancelSlot } from '../runs/run-cancel';
+import type { RunCancelSlot } from '../runs/run-cancel';
 import { createRunIndex } from '../runs/run-index';
 import { requireHostTools, SERVICE_HOST_TOOLS, spawnWithTools } from '../service/host-tools';
 import { acquireServeLock, serveLockHolder } from '../service/lock';
@@ -33,6 +35,8 @@ import type { CoordinatorLog } from '../service/loop';
 import type { ProbeDeps } from '../service/probe';
 import { createQuietHostWait, saturationOf } from '../service/quiet-host-wait';
 import { createRateLimitWait } from '../service/rate-limit-wait';
+import { createRequiredLanes } from '../service/required-lanes';
+import { createRunAgain } from '../service/run-again';
 import { createRunCandidate } from '../service/run-candidate';
 import type { RunCandidateDeps } from '../service/run-candidate';
 import { startService } from '../service/start';
@@ -59,6 +63,7 @@ import { sweepVms } from '../vm/sweep';
 import type { Clock } from '../vm/tart';
 import { createTartCli } from '../vm/tart-cli';
 import { diskWrittenAt, listVmStore, resolveVmStoreDir } from '../vm/vm-store';
+import { createControlRequests } from '../web/control-requests';
 import { loadRunPage, readLogText } from '../web/run-data';
 import { createSearch } from '../web/search';
 import { openRunPageServer } from '../web/server';
@@ -74,7 +79,7 @@ Hugi needs a valid configuration, a readable GitHub App key, and both Tart and G
 
 At startup, Hugi deletes leftover hugi-svc-* VMs, including partial deletions missing from the Tart list. It runs one lane at a time. While the host is busy, it starts no lane, for at most quiet_host.max_wait seconds. Use hugi service status to check progress.
 
-With web settings, Hugi serves a read-only dashboard on 127.0.0.1 at web.port. Statuses with run IDs can link to its run pages. Only a browser paired with hugi pair can see it.
+With web settings, Hugi serves a dashboard on 127.0.0.1 at web.port. Statuses with run IDs can link to its run pages. Only a browser paired with hugi pair can see it, cancel a run, or run a lane again.
 
 See docs/reference/coordinator.md for startup, polling, and retries.`;
 
@@ -207,7 +212,10 @@ async function readHostNow(
   };
 }
 
-/** The VM runner a candidate's run uses: VMs named `hugi-svc-<vmId>`, interrupted when the service stops. */
+/**
+ * The VM runner a candidate's run uses: VMs named `hugi-svc-<vmId>`, interrupted when the service
+ * stops or someone cancels the run.
+ */
 export function serviceRunInVm(
   ports: ServePorts,
   config: HugiConfig,
@@ -217,7 +225,7 @@ export function serviceRunInVm(
   const tart = createTartCli(setup.spawn, ports.clock);
   const resources = { cpus: config.vm.cpus, memoryMb: config.vm.memoryGb * 1024 };
   const hostSnapshot = serviceHostSnapshot(ports, setup);
-  return (request, vmId) => {
+  return (request, vmId, cancel) => {
     const live = createLiveRun({
       clock: ports.clock,
       runId: basename(request.logDir),
@@ -230,17 +238,28 @@ export function serviceRunInVm(
       clock: ports.clock,
       diskWrittenAt: (vm) => diskWrittenAt(resolveVmStoreDir(setup.env, ports.host.home), vm),
       hostSnapshot,
-      interrupt: ports.signal,
+      interrupt: AbortSignal.any([ports.signal, cancel.signal]),
       newId: () => vmId,
       now: ports.now,
       resources,
       tart,
       vmPrefix: SERVICE_VM_PREFIX,
       warn: (message) => ports.log.warn(message),
-      watch: live.watch,
+      watch: {
+        ...live.watch,
+        stepsOver: (verdict) => {
+          if (verdict !== 'none') {
+            cancel.close();
+          }
+          live.watch.stepsOver(verdict);
+        },
+      },
     });
   };
 }
+
+/** What the service reads from GitHub. */
+type ServiceReader = GitHubReader & RequirementsReader;
 
 /**
  * A `GitHubReader` that reads each repository with that repository's installation token. A read
@@ -251,9 +270,9 @@ export function perRepositoryReader(
   fetch: Fetch,
   tokens: InstallationTokens,
   github: Pick<GitHubReaderOptions, 'now' | 'onRateLimited'> = {},
-): GitHubReader {
-  const readers = new Map<string, GitHubReader>();
-  const readerOf = (repository: string): GitHubReader => {
+): ServiceReader {
+  const readers = new Map<string, ServiceReader>();
+  const readerOf = (repository: string): ServiceReader => {
     let reader = readers.get(repository);
     if (reader === undefined) {
       reader = createGitHubReader({ ...github, fetch, token: tokens(repository) });
@@ -263,7 +282,7 @@ export function perRepositoryReader(
   };
   const read = async <Result>(
     repository: string,
-    from: (reader: GitHubReader) => Promise<Result>,
+    from: (reader: ServiceReader) => Promise<Result>,
   ): Promise<Result> => {
     try {
       return await from(readerOf(repository));
@@ -279,22 +298,20 @@ export function perRepositoryReader(
     defaultBranchHead: (repository) => read(repository, (r) => r.defaultBranchHead(repository)),
     openPullRequests: (repository) => read(repository, (r) => r.openPullRequests(repository)),
     pullRequest: (repository, number) => read(repository, (r) => r.pullRequest(repository, number)),
+    requiredStatuses: (repository, branch) =>
+      read(repository, (r) => r.requiredStatuses(repository, branch)),
   };
 }
 
+/** The run in flight as the runner, the coordinator and the dashboard share it. */
+type InFlight = { readonly live: LiveRunSlot; readonly cancels: RunCancelSlot };
+
 /**
- * Run the coordinator: GitHub as the App, git and tart as the setup check found them. With a run
- * page (`detailsOrigin`), each lane status that carries a run id links to the run's page.
+ * GitHub as the App, for the coordinator and for the dashboard's controls: one wait on the rate
+ * limit, one reader, one reporter, and the requests to run a lane again.
  */
-async function coordinate(
-  ports: ServePorts,
-  config: HugiConfig,
-  setup: ServeSetup,
-  liveRuns: LiveRunSlot,
-  report: Parameters<typeof runCoordinator>[1]['report'],
-  detailsOrigin: string | undefined,
-): Promise<void> {
-  const { fetch, host, log } = ports;
+function serviceGitHub(ports: ServePorts, config: HugiConfig, setup: ServeSetup) {
+  const { clock, fetch, host, log, now } = ports;
   // One wait for every repository: any refusal holds them all, although GitHub counts the hourly
   // limit per installation.
   const rateLimit = createRateLimitWait({
@@ -315,15 +332,45 @@ async function coordinate(
     uid: host.uid,
   });
   const github = perRepositoryReader(fetch, tokens, listening);
-  const reporterFor = (origin: string | undefined) => {
-    const reporter = createStatusReporter({
-      ...listening,
-      fetch,
-      invalidate: (repository) => tokens.invalidate(repository),
-      token: tokens,
-    });
-    return origin === undefined ? reporter : withDetailsLinks(reporter, origin);
+  const reporter = createStatusReporter({
+    ...listening,
+    fetch,
+    invalidate: (repository) => tokens.invalidate(repository),
+    token: tokens,
+  });
+  return {
+    github,
+    rateLimit,
+    reporter,
+    requiredLanes: createRequiredLanes({ clock, github, log, rateLimit }),
+    runAgain: createRunAgain({
+      allowlist: config.allowlist,
+      clock,
+      github,
+      log,
+      now,
+      rateLimit,
+      reporter,
+    }),
   };
+}
+
+type ServiceGitHub = ReturnType<typeof serviceGitHub>;
+
+/**
+ * Run the coordinator: GitHub as the App, git and tart as the setup check found them. With a run
+ * page (`detailsOrigin`), each lane status that carries a run id links to the run's page.
+ */
+async function coordinate(
+  ports: ServePorts,
+  config: HugiConfig,
+  setup: ServeSetup,
+  service: InFlight & ServiceGitHub,
+  report: Parameters<typeof runCoordinator>[1]['report'],
+  detailsOrigin: string | undefined,
+): Promise<void> {
+  const { log } = ports;
+  const { cancels, github, live, rateLimit, reporter, runAgain } = service;
   const sourceOptions = serviceSourceOptions(ports, setup);
   // The poll and the run open sources the same way, so one binding serves both.
   const openSource = (spec: RepositorySpec, commit: string) =>
@@ -351,8 +398,10 @@ async function coordinate(
     }),
     rateLimit,
     report,
-    reporter: reporterFor(detailsOrigin),
+    reporter: detailsOrigin === undefined ? reporter : withDetailsLinks(reporter, detailsOrigin),
+    runAgain: runAgain.loop,
     runCandidate: createRunCandidate({
+      beginCancel: cancels.begin,
       configPath: ports.paths.configPath,
       fault: (message) => log.error(message),
       newVmId: ports.newVmId,
@@ -360,7 +409,7 @@ async function coordinate(
       openPullRequestSource: openPullRequest,
       openSource,
       readPullRequest: (repository, number) => github.pullRequest(repository, number),
-      runInVm: serviceRunInVm(ports, config, setup, liveRuns),
+      runInVm: serviceRunInVm(ports, config, setup, live),
       runsDir: ports.paths.runsDir,
       warn: (message) => log.warn(message),
     }),
@@ -373,16 +422,31 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
   const { host, log, paths, pid } = ports;
   // Written by the run and read by the dashboard, in this one process.
   const liveRuns = createLiveRunSlot();
+  const cancels = createRunCancelSlot();
+  // The dashboard and the coordinator start one after the other, and share this.
+  let connected: ServiceGitHub | undefined;
+  const gitHubOf = (config: HugiConfig, setup: ServeSetup) => {
+    connected ??= serviceGitHub(ports, config, setup);
+    return connected;
+  };
   return {
     acquireLock: () => ports.acquireServeLock(paths.lockPath, { pid, platform: host.platform }),
     checkSetup: (config) => checkSetup(ports, config),
     coordinate: (config, setup, report, detailsOrigin) =>
-      coordinate(ports, config, setup, liveRuns, report, detailsOrigin),
+      coordinate(
+        ports,
+        config,
+        setup,
+        { cancels, live: liveRuns, ...gitHubOf(config, setup) },
+        report,
+        detailsOrigin,
+      ),
     loadConfig: () => loadConfig(paths.configPath),
     log,
     now: ports.now,
     openRunPage: (web, { config, setup, state }) =>
       openRunPageServer({
+        controls: createControlRequests({ ...gitHubOf(config, setup), cancels, log, state }),
         loadRun: (runId) => loadRunPage(paths.runsDir, runId),
         log,
         now: ports.now,

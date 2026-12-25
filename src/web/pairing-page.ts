@@ -79,7 +79,7 @@ export async function renderPairingPage(
         <body>
           <main>
             ${new SafeHtml(scene.replace('class="bg"', 'class="scene"'))}
-            <form class="card" method="post" data-pairing>
+            <form class="card" method="post" data-pairing data-once>
               <p class="brand">${new SafeHtml(boot)}<span>Hugi</span></p>
               <h1>Pair this browser</h1>
               <p>On the Mac that runs Hugi, run ${COMMAND}. Then enter the code it prints.</p>

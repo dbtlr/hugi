@@ -10,6 +10,7 @@ import type { PacedStep } from '../runs/run-pace';
 import { stepNamesOf } from '../runs/usual-pace';
 import type { WatchedStep } from '../vm/run-watch';
 import { changeLine } from './change';
+import { cancelControl } from './controls';
 import { html } from './html';
 import type { HtmlValue, SafeHtml } from './html';
 import { cleanLogText } from './log-text';
@@ -280,7 +281,11 @@ export function renderLivePage(view: View, run: RunRecord): RenderedPage {
     body: html`<main class="live">
       <header class="lead">
         <h1>${name}</h1>
-        ${changeLine(run)} ${clockOf(view, run, progress)}
+        ${changeLine(run)}
+        <div class="state">
+          ${clockOf(view, run, progress)}
+          <div id="cancel" ${LIVE}>${cancelControl(view, run)}</div>
+        </div>
       </header>
       <div class="lanes">
         ${splitsSection(view, progress)}
@@ -296,6 +301,6 @@ export function renderLivePage(view: View, run: RunRecord): RenderedPage {
     current: 'now',
     ends: true,
     refresh: `/runs/${run.runId}`,
-    title: `${name}: Running now · Hugi`,
+    title: `${name}: ${progress.canceling ? 'Being canceled' : 'Running now'} · Hugi`,
   });
 }

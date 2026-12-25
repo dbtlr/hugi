@@ -1,6 +1,7 @@
 /**
  * Posts Hugi's verdicts to GitHub as commit statuses: one per lane, `pending` when the host holds
- * it and when its run starts, and then `success` or `failure`, and one `failure` named `hugi` for
+ * it, when someone asks to run it again and when its run starts, then `success` or `failure`, or
+ * `error` for a run that someone canceled, and one `failure` named `hugi` for
  * a refused declaration. A pull request's statuses go on its head commit (ADR-0005), and the
  * description records the merge commit that was tested so shadow can tell base drift from a real
  * mismatch.
@@ -47,8 +48,8 @@ export class StatusPostError extends Error {
   }
 }
 
-/** The states Hugi posts. `error` is not among them: Hugi gives a lane no verdict instead. */
-export type PostedState = 'pending' | 'success' | 'failure';
+/** The states Hugi posts. `error` is a canceled run's alone: any other run with no verdict posts none. */
+export type PostedState = 'pending' | 'success' | 'failure' | 'error';
 
 /** GitHub rejects a longer status description. */
 export const DESCRIPTION_LIMIT = 140;
@@ -57,6 +58,7 @@ export const DESCRIPTION_LIMIT = 140;
 export const MERGE_SHA_LENGTH = 12;
 
 const HEADLINES: Readonly<Record<PostedState, string>> = {
+  error: 'Canceled',
   failure: 'Failed',
   pending: 'Running',
   success: 'Passed',

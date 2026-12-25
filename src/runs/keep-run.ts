@@ -22,6 +22,7 @@ import type { LaneReport, RunLaneRequest, RunPullRequest, RunStart } from './run
 
 type Identity = Pick<
   RunRecord,
+  | 'again'
   | 'commit'
   | 'event'
   | 'hostWait'
@@ -52,6 +53,7 @@ function identityOf(
 ): Identity {
   const merge = where.pullRequest === undefined ? undefined : where.sha;
   return {
+    ...(request.again === undefined ? {} : { again: request.again }),
     commit: {
       head: where.pullRequest?.headSha ?? where.sha,
       ...(merge ? { merge } : {}),
@@ -115,6 +117,7 @@ export function buildRunRecord(
       };
     }),
     verdict: report.verdict,
+    ...(report.cancel === undefined ? {} : { cancel: report.cancel }),
     ...(report.detail === undefined ? {} : { detail: report.detail }),
     ...(report.leakedVm === undefined ? {} : { leakedVm: report.leakedVm }),
     ...(report.host === undefined ? {} : { host: report.host }),
