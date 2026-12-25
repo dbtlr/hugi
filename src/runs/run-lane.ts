@@ -23,7 +23,7 @@ import type {
 import { checkoutStepIndex, GUEST_RUNNER_PATHS } from '../vm';
 import type { RunReason, RunRequest, RunResult, StepResult } from '../vm';
 import { LaneNotSelectableError } from './errors';
-import type { HostWait } from './record';
+import type { AskedBy, HostWait } from './record';
 
 /** A push run of a commit, named by its sha, branch, or tag. */
 type PushTarget = {
@@ -53,6 +53,8 @@ type LaneSelection = {
   readonly logDir?: string;
   /** How the service's lane waited for a quiet host, which only the run's record uses. */
   readonly hostWait?: HostWait;
+  /** Who asked to run the service's lane again, which only the run's record uses. */
+  readonly again?: AskedBy;
 };
 
 export type PushRunRequest = PushTarget & LaneSelection;
@@ -91,8 +93,11 @@ export type RunStart = {
   readonly pullRequest?: RunPullRequest;
 };
 
-/** Reasons a run has no VM result: the lane could not be read or resolved, which is a fail verdict. */
-export type LaneReason = RunReason | 'lane-unreadable' | 'toolchain-unresolvable';
+/**
+ * Why a run ended, beyond what the VM runner says: the lane could not be read or resolved, which is
+ * a fail verdict, or someone canceled the run, which gives none.
+ */
+export type LaneReason = RunReason | 'lane-unreadable' | 'toolchain-unresolvable' | 'canceled';
 
 /**
  * A `uses:` step as the report shows it: resolution maps it to tools the "Install tools" step
@@ -121,6 +126,8 @@ export type LaneReport = {
   readonly toolchain?: ToolchainResolution;
   readonly logDir?: string;
   readonly timings?: RunResult['timings'];
+  /** Who asked to cancel the run, whether or not it had its verdict first. */
+  readonly cancel?: AskedBy;
   /** The VM teardown could not delete: an operator has to run `tart delete` on it. */
   readonly leakedVm?: string;
   /** The host's load at the start and end of the run's VM; absent when none could be read. */

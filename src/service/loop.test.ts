@@ -18,11 +18,11 @@ import type { HostWait } from '../runs/record';
 import { systemClock } from '../vm/clock';
 import type { HostSnapshot } from '../vm/host-snapshot';
 import { isMapping } from '../yaml/strict';
+import { laneKey } from './lane-key';
 import {
   commitGone,
   failureChanges,
   FIRST_WAIT_MS,
-  laneKey,
   LONGEST_WAIT_MS,
   nextCandidate,
   nextWait,

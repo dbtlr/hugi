@@ -9,7 +9,7 @@
 import type { HugiConfig } from '../config/schema';
 import { messageOf } from '../errors';
 import { rateLimitOf } from '../github/request';
-import { DECLARATION_STATUS, statusNameKey } from '../github/status-name';
+import { DECLARATION_STATUS } from '../github/status-name';
 import { StatusPostError } from '../github/statuses';
 import type { LaneStatus, StatusReporter, StatusTarget } from '../github/statuses';
 import type { LaneRef } from '../lane/step-plan';
@@ -17,6 +17,8 @@ import { deriveQueue } from '../queue/derive';
 import type { Candidate, Queue, RepositoryFailure, RunInFlight, Snapshot } from '../queue/types';
 import type { HostWait } from '../runs/record';
 import type { Clock } from '../vm/tart';
+import { laneKey } from './lane-key';
+import type { LaneIdentity } from './lane-key';
 import type { HostCheck, QuietHostWait } from './quiet-host-wait';
 import type { RateLimitWait } from './rate-limit-wait';
 import type { CandidateOutcome, RunCandidate } from './run-candidate';
@@ -27,9 +29,6 @@ export const FIRST_WAIT_MS = 5 * 60_000;
 
 /** The longest a lane waits after runs with no verdict. */
 export const LONGEST_WAIT_MS = 60 * 60_000;
-
-/** A lane the loop keeps state for: one commit status. */
-export type LaneIdentity = Pick<Candidate, 'commit' | 'repository' | 'statusName'>;
 
 /** What the loop tells the service state. */
 export type CoordinatorEvent =
@@ -101,11 +100,6 @@ export type CoordinatorDeps = {
 };
 
 export type CoordinatorConfig = Pick<HugiConfig, 'pollIntervalSeconds'>;
-
-/** The key of one commit status: repository, commit, and name compared as GitHub compares them. */
-export function laneKey(lane: LaneIdentity): string {
-  return JSON.stringify([lane.repository, lane.commit, statusNameKey(lane.statusName)]);
-}
 
 /** A lane's wait after runs with no verdict: how many there were, and when it may run again. */
 export type NoVerdictWait = { readonly runs: number; readonly until: number };

@@ -18,7 +18,8 @@ import type { Candidate } from '../queue/types';
 import { laneStatusOf } from '../runs/describe';
 import { LaneNotSelectableError } from '../runs/errors';
 import { buildRunRecord, recordRunStart, storeRun } from '../runs/keep-run';
-import type { HostWait } from '../runs/record';
+import type { AskedBy, HostWait } from '../runs/record';
+import type { RunCancel } from '../runs/run-cancel';
 import { runLane } from '../runs/run-lane';
 import type { LaneReport, RunLaneDeps, RunLaneRequest } from '../runs/run-lane';
 import { NoCurrentMergeError, SourceError } from '../source/host-source';
@@ -28,6 +29,7 @@ import { githubRepositorySpec } from '../source/repository-spec';
 import type { GitHubRepositorySpec } from '../source/repository-spec';
 import { GOLDEN_IMAGE } from '../vm';
 import type { RunRequest, RunResult } from '../vm';
+import { cancelDetail } from '../vm/failure-detail';
 
 /** What a candidate's run came to, and so what the coordinator posts. */
 export type CandidateOutcome =
@@ -66,11 +68,18 @@ export type CandidateHooks = {
   readonly started: (start: CandidateRunStart) => Promise<void>;
 };
 
+/** What the loop knows of the run that only its record tells. */
+export type RunBackground = {
+  /** How the lane waited for a quiet host; absent when it did not. */
+  readonly hostWait?: HostWait;
+  /** Who asked to run the lane again; absent when nobody did. */
+  readonly again?: AskedBy;
+};
+
 export type RunCandidate = (
   candidate: Candidate,
   hooks: CandidateHooks,
-  /** How the lane waited for a quiet host, for its record; absent when it did not. */
-  hostWait?: HostWait,
+  background?: RunBackground,
 ) => Promise<CandidateOutcome>;
 
 export type RunCandidateDeps = {
@@ -83,8 +92,13 @@ export type RunCandidateDeps = {
     spec: GitHubRepositorySpec,
     facts: PullRequestFacts,
   ) => Promise<OpenedSource>;
-  /** The VM runner, with tart, the clock, and the stop signal bound, naming its VM by `vmId`. */
-  readonly runInVm: (request: RunRequest, vmId: string) => Promise<RunResult>;
+  /**
+   * The VM runner, with tart, the clock, and the stop signal bound, naming its VM by `vmId`. It
+   * ends the run when `cancel` asks for that, and closes `cancel` once the run has its verdict.
+   */
+  readonly runInVm: (request: RunRequest, vmId: string, cancel: RunCancel) => Promise<RunResult>;
+  /** Lets the dashboard cancel the run, from when it has a record. */
+  readonly beginCancel: (runId: string) => RunCancel;
   readonly newVmId: () => string;
   /** Where each run's directory is created. */
   readonly runsDir: string;
@@ -129,6 +143,18 @@ export function finalStatusOf(
   return { state: 'failure', ...(report.detail === undefined ? {} : { cause: report.detail }) };
 }
 
+/** The report of a run that someone asked to cancel. A verdict stands; any other end is the cancel. */
+function askedToCancel(report: LaneReport, by: AskedBy): LaneReport {
+  return report.verdict === 'none'
+    ? {
+        ...report,
+        cancel: by,
+        detail: cancelDetail(report.reason, report.detail),
+        reason: 'canceled',
+      }
+    : { ...report, cancel: by };
+}
+
 /** A finished run with no verdict. */
 function noVerdict(target: StatusTarget, lane: LaneRef, cause: string): CandidateOutcome {
   return { cause, kind: 'finished', lane: laneRefOf(lane), status: undefined, target };
@@ -160,6 +186,7 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
   ): Promise<CandidateOutcome> => {
     const vmId = deps.newVmId();
     const startedAt = deps.now();
+    let cancel: RunCancel | undefined;
     let report: LaneReport;
     try {
       report = await runLane(request, {
@@ -167,12 +194,17 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
         fault: (message) =>
           deps.fault(`${laneStatusName(at.lane)} at ${at.target.sha}: ${message}`),
         newLogDir: (sha) => createRunDirectory(deps.runsDir, deps.now(), sha),
-        runInVm: (vmRequest) => deps.runInVm(vmRequest, vmId),
+        runInVm: (vmRequest) => {
+          cancel ??= deps.beginCancel(basename(vmRequest.logDir));
+          return deps.runInVm(vmRequest, vmId, cancel);
+        },
         runStarted: async (start) => {
           await recordRunStart({ request, start, startedAt });
+          const runId = basename(start.logDir);
+          cancel = deps.beginCancel(runId);
           await hooks.started({
             lane: laneRefOf(start.lane),
-            runId: basename(start.logDir),
+            runId,
             target: at.target,
             vmId,
           });
@@ -184,6 +216,13 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
         return { kind: 'dropped', reason: error.message, waits: true };
       }
       throw error;
+    } finally {
+      // From here the outcome is fixed: the record and the status say the same.
+      cancel?.close();
+    }
+    const canceledBy = cancel?.asked();
+    if (canceledBy !== undefined) {
+      report = askedToCancel(report, canceledBy);
     }
     if (report.leakedVm !== undefined) {
       deps.warn(
@@ -212,11 +251,11 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
     candidate: Candidate,
     branch: string,
     hooks: CandidateHooks,
-    hostWait: HostWait | undefined,
+    background: RunBackground,
   ) => {
     const request: RunLaneRequest = {
       ...selection(candidate.lane),
-      ...(hostWait === undefined ? {} : { hostWait }),
+      ...background,
       commit: candidate.commit,
       event: 'push',
       refName: branch,
@@ -245,7 +284,7 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
     candidate: Candidate,
     number: number,
     hooks: CandidateHooks,
-    hostWait: HostWait | undefined,
+    background: RunBackground,
   ): Promise<CandidateOutcome> => {
     const { repository } = candidate;
     const head = { repository, sha: candidate.commit };
@@ -301,7 +340,7 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
     }
     const request: RunLaneRequest = {
       ...selection(lane),
-      ...(hostWait === undefined ? {} : { hostWait }),
+      ...background,
       event: 'pull_request',
       pullRequest: number,
       repository: spec,
@@ -318,8 +357,8 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
     );
   };
 
-  return (candidate, hooks, hostWait) =>
+  return (candidate, hooks, background = {}) =>
     candidate.event.kind === 'push'
-      ? runPush(candidate, candidate.event.branch, hooks, hostWait)
-      : runPull(candidate, candidate.event.pullRequest.number, hooks, hostWait);
+      ? runPush(candidate, candidate.event.branch, hooks, background)
+      : runPull(candidate, candidate.event.pullRequest.number, hooks, background);
 }

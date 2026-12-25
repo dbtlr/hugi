@@ -25,6 +25,7 @@ import { createPairingStore } from '../pairing/store';
 import { pollRepositories } from '../queue/poll';
 import { createLiveRun, createLiveRunSlot } from '../runs/live-run';
 import type { LiveRunSlot } from '../runs/live-run';
+import { createRunCancelSlot } from '../runs/run-cancel';
 import { createRunIndex } from '../runs/run-index';
 import { requireHostTools, SERVICE_HOST_TOOLS, spawnWithTools } from '../service/host-tools';
 import { acquireServeLock, serveLockHolder } from '../service/lock';
@@ -207,7 +208,10 @@ async function readHostNow(
   };
 }
 
-/** The VM runner a candidate's run uses: VMs named `hugi-svc-<vmId>`, interrupted when the service stops. */
+/**
+ * The VM runner a candidate's run uses: VMs named `hugi-svc-<vmId>`, interrupted when the service
+ * stops or someone cancels the run.
+ */
 export function serviceRunInVm(
   ports: ServePorts,
   config: HugiConfig,
@@ -217,7 +221,7 @@ export function serviceRunInVm(
   const tart = createTartCli(setup.spawn, ports.clock);
   const resources = { cpus: config.vm.cpus, memoryMb: config.vm.memoryGb * 1024 };
   const hostSnapshot = serviceHostSnapshot(ports, setup);
-  return (request, vmId) => {
+  return (request, vmId, cancel) => {
     const live = createLiveRun({
       clock: ports.clock,
       runId: basename(request.logDir),
@@ -230,14 +234,22 @@ export function serviceRunInVm(
       clock: ports.clock,
       diskWrittenAt: (vm) => diskWrittenAt(resolveVmStoreDir(setup.env, ports.host.home), vm),
       hostSnapshot,
-      interrupt: ports.signal,
+      interrupt: AbortSignal.any([ports.signal, cancel.signal]),
       newId: () => vmId,
       now: ports.now,
       resources,
       tart,
       vmPrefix: SERVICE_VM_PREFIX,
       warn: (message) => ports.log.warn(message),
-      watch: live.watch,
+      watch: {
+        ...live.watch,
+        stepsOver: (verdict) => {
+          if (verdict !== 'none') {
+            cancel.close();
+          }
+          live.watch.stepsOver(verdict);
+        },
+      },
     });
   };
 }
