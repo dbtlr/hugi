@@ -44,7 +44,7 @@ export function pacedSteps(
 }
 
 /** The step that failed the run: a failure or a timeout that `continue-on-error` did not allow. */
-export function failedStep(steps: readonly LiveStep[]): LiveStep | undefined {
+export function failedStep<Step extends LiveStep>(steps: readonly Step[]): Step | undefined {
   return steps.find(
     ({ continuedOnError, outcome }) =>
       (outcome === 'failure' || outcome === 'timeout') && continuedOnError !== true,
@@ -79,6 +79,17 @@ function placeOf(
   return phase === 'preparing' && first?.usualStartMs !== undefined
     ? Math.min(elapsedMs, first.usualStartMs)
     : elapsedMs;
+}
+
+/** Where a run stood when `failed` ended, in milliseconds; undefined when no usual time says. */
+export function placeAtFailure(steps: readonly PacedStep[], failed: PacedStep): number | undefined {
+  if (isTimed(failed) && failed.startedAt !== undefined && failed.endedAt !== undefined) {
+    return (
+      failed.usualStartMs + Math.min(durationMs(failed.startedAt, failed.endedAt), failed.usualMs)
+    );
+  }
+  const before = steps.slice(0, steps.indexOf(failed)).findLast(isTimed);
+  return before && usualEnd(before);
 }
 
 /** The pace of a run, without `live` from the elapsed time alone; undefined when it has none. */

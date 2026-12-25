@@ -2,6 +2,7 @@
  * What every dashboard page is drawn from: the runs, their usual paces, what the service is doing,
  * and the Mac's load, as they are at one moment.
  */
+import type { LiveSteps } from '../runs/live-run';
 import type { RunRecord } from '../runs/record';
 import type { RunIndex } from '../runs/run-index';
 import { usualPaces } from '../runs/usual-pace';
@@ -23,6 +24,8 @@ export type View = {
   readonly runs: readonly RunRecord[];
   readonly paces: UsualPaces;
   readonly state: ServiceState;
+  /** The steps of the run in flight, or of the last one: its id says which. */
+  readonly live?: LiveSteps;
   readonly host: HostNow;
   /** The load at or below which a lane starts. */
   readonly loadLimit: number;
@@ -40,6 +43,7 @@ const HOST_READING_MS = 10_000;
 export type ViewDeps = {
   readonly index: RunIndex;
   readonly state: () => ServiceState;
+  readonly live: () => LiveSteps | undefined;
   readonly readHost: () => Promise<HostNow>;
   readonly loadLimit: number;
   readonly pollIntervalSeconds: number;
@@ -68,6 +72,7 @@ export function createViewReader(deps: ViewDeps): () => Promise<View> {
       paces = { of: runs, value: usualPaces(runs) };
     }
     const state = deps.state();
+    const live = deps.live();
     return {
       host: hostNow,
       laneName: laneNamer([
@@ -80,18 +85,17 @@ export function createViewReader(deps: ViewDeps): () => Promise<View> {
       pollIntervalSeconds: deps.pollIntervalSeconds,
       runs,
       state,
+      ...(live === undefined ? {} : { live }),
     };
   };
 }
+
+/** Whether the coordinator runs this run now. */
+export const isActive = ({ state }: Pick<View, 'state'>, runId: string) =>
+  state.run?.runId === runId;
 
 /** The run in flight, when it has a record. */
 export function activeRun({ runs, state }: View): RunRecord | undefined {
   const runId = state.run?.runId;
   return runId === undefined ? undefined : runs.find((run) => run.runId === runId);
-}
-
-/** When the run should finish by its usual pace, in epoch milliseconds. */
-export function expectedEnd({ paces }: View, run: RunRecord): number | undefined {
-  const usual = paces.ofLane(laneOf(run), run.startedAt);
-  return usual === undefined ? undefined : Date.parse(run.startedAt) + usual;
 }

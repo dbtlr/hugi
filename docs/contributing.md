@@ -30,6 +30,9 @@ bun run test:vm
 bun run test:vm:golden
 ```
 
+After a change to the [live output](reference/run-page.md#live-output), run them with
+`HUGI_VM_WATCH=1` too. Someone then watches every run, and no result may change.
+
 CI has no Git identity. If a test commits a fixture, set the author and
 committer explicitly. See [the host source tests](../src/source/host-source.test.ts).
 To test without your global Git settings, run the following command.

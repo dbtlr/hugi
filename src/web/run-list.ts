@@ -11,8 +11,9 @@ import { queuedChange, resultMark } from './home';
 import { html } from './html';
 import type { SafeHtml } from './html';
 import { LIVE } from './page';
+import { progressOf } from './progress';
 import type { Search } from './search';
-import { activeRun, expectedEnd, laneOf } from './view';
+import { activeRun, laneOf } from './view';
 import type { View } from './view';
 import { duration, fullWhen, repositoryName, shortSha, shortWhen } from './words';
 
@@ -135,7 +136,7 @@ function aboutOf(view: View, run: RunRecord): string {
   if (run !== activeRun(view)) {
     return 'not finished';
   }
-  const left = (expectedEnd(view, run) ?? 0) - view.now.getTime();
+  const left = (progressOf(view, run).pace?.expectedEnd ?? 0) - view.now.getTime();
   if (left <= 0) {
     return 'running';
   }

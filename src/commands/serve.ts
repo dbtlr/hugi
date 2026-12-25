@@ -6,6 +6,8 @@
  * `statusProbeDeps` binds where `hugi service status` reads its rows: the service's state file,
  * its lock, and tart's VMs.
  */
+import { basename } from 'node:path';
+
 import { Command } from '@loomcli/core';
 import type { Host, Log } from '@loomcli/core';
 import { helpCommand } from '@loomcli/plugins/help/extension';
@@ -21,6 +23,8 @@ import { createStatusReporter, withDetailsLinks } from '../github/statuses';
 import { createGuessLimit } from '../pairing/guess-limit';
 import { createPairingStore } from '../pairing/store';
 import { pollRepositories } from '../queue/poll';
+import { createLiveRun, createLiveRunSlot } from '../runs/live-run';
+import type { LiveRunSlot } from '../runs/live-run';
 import { createRunIndex } from '../runs/run-index';
 import { requireHostTools, SERVICE_HOST_TOOLS, spawnWithTools } from '../service/host-tools';
 import { acquireServeLock, serveLockHolder } from '../service/lock';
@@ -208,12 +212,21 @@ export function serviceRunInVm(
   ports: ServePorts,
   config: HugiConfig,
   setup: ServeSetup,
+  liveRuns: LiveRunSlot,
 ): RunCandidateDeps['runInVm'] {
   const tart = createTartCli(setup.spawn, ports.clock);
   const resources = { cpus: config.vm.cpus, memoryMb: config.vm.memoryGb * 1024 };
   const hostSnapshot = serviceHostSnapshot(ports, setup);
-  return (request, vmId) =>
-    ports.runInVm(request, {
+  return (request, vmId) => {
+    const live = createLiveRun({
+      clock: ports.clock,
+      runId: basename(request.logDir),
+      tart,
+      vm: `${SERVICE_VM_PREFIX}${vmId}`,
+      warn: (message) => ports.log.warn(message),
+    });
+    liveRuns.begin(live);
+    return ports.runInVm(request, {
       clock: ports.clock,
       diskWrittenAt: (vm) => diskWrittenAt(resolveVmStoreDir(setup.env, ports.host.home), vm),
       hostSnapshot,
@@ -224,7 +237,9 @@ export function serviceRunInVm(
       tart,
       vmPrefix: SERVICE_VM_PREFIX,
       warn: (message) => ports.log.warn(message),
+      watch: live.watch,
     });
+  };
 }
 
 /**
@@ -275,6 +290,7 @@ async function coordinate(
   ports: ServePorts,
   config: HugiConfig,
   setup: ServeSetup,
+  liveRuns: LiveRunSlot,
   report: Parameters<typeof runCoordinator>[1]['report'],
   detailsOrigin: string | undefined,
 ): Promise<void> {
@@ -344,7 +360,7 @@ async function coordinate(
       openPullRequestSource: openPullRequest,
       openSource,
       readPullRequest: (repository, number) => github.pullRequest(repository, number),
-      runInVm: serviceRunInVm(ports, config, setup),
+      runInVm: serviceRunInVm(ports, config, setup, liveRuns),
       runsDir: ports.paths.runsDir,
       warn: (message) => log.warn(message),
     }),
@@ -355,11 +371,13 @@ async function coordinate(
 /** `startService`'s collaborators, bound to the ports. */
 export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
   const { host, log, paths, pid } = ports;
+  // Written by the run and read by the dashboard, in this one process.
+  const liveRuns = createLiveRunSlot();
   return {
     acquireLock: () => ports.acquireServeLock(paths.lockPath, { pid, platform: host.platform }),
     checkSetup: (config) => checkSetup(ports, config),
     coordinate: (config, setup, report, detailsOrigin) =>
-      coordinate(ports, config, setup, report, detailsOrigin),
+      coordinate(ports, config, setup, liveRuns, report, detailsOrigin),
     loadConfig: () => loadConfig(paths.configPath),
     log,
     now: ports.now,
@@ -374,8 +392,21 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
           store: createPairingStore(paths.pairingDir, { now: ports.now, warn: log.warn }),
         },
         port: web.port,
+        readOutput: async (runId) => {
+          const live = liveRuns.current();
+          if (state().run?.runId !== runId) {
+            return undefined;
+          }
+          if (live?.runId !== runId) {
+            return { phase: 'preparing' };
+          }
+          const output = await live.output();
+          const { phase } = live.steps();
+          return output === undefined ? { phase } : { output, phase };
+        },
         readView: createViewReader({
           index: createRunIndex(paths.runsDir),
+          live: () => liveRuns.current()?.steps(),
           loadLimit: config.quietHost.loadLimit,
           now: ports.now,
           pollIntervalSeconds: config.pollIntervalSeconds,

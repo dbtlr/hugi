@@ -12,6 +12,9 @@ const ON_PACE_SECONDS = 2;
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
+/** A run this close to its usual pace is on it. */
+export const ON_PACE_MS = ON_PACE_SECONDS * SECOND;
+
 const secondsOf = (ms: number) => Math.max(0, Math.round(ms / SECOND));
 
 /** The start of the day `at` falls on. */

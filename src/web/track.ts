@@ -66,7 +66,12 @@ function pathBelow(below: number): string {
 
 const PATHS = BANDS.map(({ color, middle, width }) => ({ color, path: pathBelow(middle), width }));
 
-function ribbon(x: number, startLine: boolean): SafeHtml {
+/** A place on the track, from 0 at the start to 1 at the flag, as a distance across the drawing. */
+const across = (share: number) => START + Math.min(1, Math.max(0, share)) * (FINISH - START);
+
+const percent = (x: number) => `${((x / WIDTH) * 100).toFixed(2)}%`;
+
+function ribbon(x: number, startLine: boolean, marks: readonly number[]): SafeHtml {
   return html`<svg
     class="ribbon"
     viewBox="0 0 ${WIDTH} ${HEIGHT}"
@@ -82,6 +87,15 @@ function ribbon(x: number, startLine: boolean): SafeHtml {
           html`<path d="${path}" stroke="${color}" stroke-width="${width}" />`,
       )}
     </g>
+    ${marks.map(
+      (mark) =>
+        html`<path
+          d="M${mark.toFixed(1)} ${(curveAt(mark) - 3).toFixed(1)}v62"
+          stroke="#251d32"
+          stroke-width="3"
+          vector-effect="non-scaling-stroke"
+        />`,
+    )}
     ${
       startLine &&
       html`<path
@@ -93,19 +107,85 @@ function ribbon(x: number, startLine: boolean): SafeHtml {
   </svg>`;
 }
 
+/** A step on the track; `from` and `to` are shares of the lane's usual pace. */
+export type TrackStep = {
+  readonly name: string;
+  readonly from: number;
+  readonly to: number;
+  readonly current: boolean;
+};
+
+export type OnTrack = {
+  /** How far the runner is, from 0 to 1. */
+  readonly place: number;
+  /** Where the usual pace would be; absent when the run has no pace. */
+  readonly usual?: number;
+  readonly steps?: readonly TrackStep[];
+};
+
+/** A name's width across the drawing on the narrowest page that shows more than one. */
+const LETTER = 10.5;
+const LONGEST_NAME = 24;
+const NAME_GAP = 26;
+/** How far below the curve a name stands, clear of the lowest band. */
+const NAME_BELOW = 62;
+
+type PlacedName = { readonly step: TrackStep; readonly x: number; readonly half: number };
+
+/** The lowest point of the curve above a name. */
+const lowest = (x: number, half: number) =>
+  Math.max(curveAt(Math.max(0, x - half)), curveAt(x), curveAt(Math.min(WIDTH - 1, x + half)));
+
+/** The current step's name, then the longest other steps' names, as long as each has room. */
+function namesOf(steps: readonly TrackStep[]): PlacedName[] {
+  const placed: PlacedName[] = [];
+  const byWeight = steps.toSorted(
+    (left, right) =>
+      Number(right.current) - Number(left.current) || right.to - right.from - (left.to - left.from),
+  );
+  for (const step of byWeight) {
+    const half = (Math.min(LONGEST_NAME, step.name.length) * LETTER) / 2;
+    const middle = (across(step.from) + across(step.to)) / 2;
+    const x = Math.min(WIDTH - half - 12, Math.max(half + 12, middle));
+    const free = placed.every((other) => Math.abs(other.x - x) >= other.half + half + NAME_GAP);
+    if (free) {
+      placed.push({ half, step, x });
+    }
+  }
+  return placed;
+}
+
 /**
- * The track with the runner at `progress`, from 0 to 1, or at rest behind the start line. `label`
- * says the same in words.
+ * The track with a run on it, or with the runner at rest behind the start line. `label` says the same
+ * in words.
  */
-export function trackOf(progress: number | undefined, label: string): SafeHtml {
-  const rest = progress === undefined;
-  const x = rest ? START : Math.min(LAST, Math.max(FIRST, START + progress * (FINISH - START)));
-  const place = `left:${((x / WIDTH) * 100).toFixed(2)}%;top:${Math.round(curveAt(x) - RUNNER_ABOVE)}px`;
+export function trackOf(run: OnTrack | undefined, label: string): SafeHtml {
+  const rest = run === undefined;
+  const x = rest ? START : Math.min(LAST, Math.max(FIRST, across(run.place)));
+  const place = `left:${percent(x)};top:${Math.round(curveAt(x) - RUNNER_ABOVE)}px`;
+  const steps = run?.steps ?? [];
+  const usual = run?.usual === undefined ? undefined : Math.min(LAST, across(run.usual));
+  const marks = steps.map((step) => across(step.from)).filter((at) => at > START && at < FINISH);
   return html`<div class="track ${rest && 'rest'}" role="img" aria-label="${label}">
-    ${ribbon(x, rest)}
+    ${ribbon(x, rest, marks)}
+    ${namesOf(steps).map(
+      ({ half, step, x: at }) =>
+        html`<span
+          class="leg ${step.current && 'now'}"
+          style="left:${percent(at)};top:${Math.round(lowest(at, half) + NAME_BELOW)}px"
+          >${step.name}</span
+        >`,
+    )}
+    ${
+      usual !== undefined &&
+      html`<span
+        class="usual ${Math.abs(usual - x) < 130 && 'near'} ${usual > WIDTH / 2 && 'late'}"
+        style="left:${percent(usual)};top:${Math.round(curveAt(usual) - 48)}px"
+      >
+        <span>Usual pace</span></span
+      >`
+    }
     <span class="runner" style="${place}">${RUNNER}</span>
-    <span class="flag" style="left:${((FINISH / WIDTH) * 100).toFixed(2)}%;top:-10px"
-      >${new SafeHtml(flag)}</span
-    >
+    <span class="flag" style="left:${percent(FINISH)};top:-10px">${new SafeHtml(flag)}</span>
   </div>`;
 }
