@@ -71,6 +71,11 @@ type Harness = {
   readonly result: Promise<RunResult>;
   /** Let `ms` pass, a little at a time, as the runner polls. */
   readonly pass: (ms: number) => Promise<void>;
+  /**
+   * Let time pass until this step runs. The runner writes files on the way there, which take as long
+   * as they take, so no fixed time will do.
+   */
+  readonly reach: (step: string) => Promise<void>;
   /** The run's result, once it has had time to end. */
   readonly end: () => Promise<RunResult>;
   readonly reads: () => number;
@@ -109,6 +114,15 @@ function start(steps: PlanStep[], guest: Partial<FakeGuest> = {}, request = {}):
     end: () => advanceUntilSettled(clock, result),
     live,
     pass,
+    reach: async (step) => {
+      const isRunning = () =>
+        live.steps().steps.some(({ name, state }) => name === step && state === 'running');
+      for (let tries = 0; tries < 2000 && !isRunning(); tries += 1) {
+        // oxlint-disable-next-line no-await-in-loop -- time passes in order
+        await pass(500);
+      }
+      expect(isRunning()).toBe(true);
+    },
     reads: () => tart.execs.filter(({ argv }) => argv[3] === LIVE_READ_MARKER).length,
     result,
     tart,
@@ -132,14 +146,14 @@ describe('the steps of a run', () => {
       'Step 1: waiting',
       'Step 2: waiting',
     ]);
-    await h.pass(2000);
+    await h.reach('Step 1');
     expect(stateOf(h.live)).toEqual([
       'Tool environment: success',
       'Step 1: running',
       'Step 2: waiting',
     ]);
     expect(h.live.steps()).toMatchObject({ loadAtStart: 6.3, phase: 'steps' });
-    await h.pass(6000);
+    await h.reach('Step 2');
     expect(stateOf(h.live)).toEqual([
       'Tool environment: success',
       'Step 1: success',
@@ -212,6 +226,7 @@ describe('the output of a step', () => {
 
   test('is read only when someone asks, and once for everyone who asks at the same time', async () => {
     const h = start([runStep(1)], long);
+    await h.reach('Step 1');
     await h.pass(20_000);
     expect(h.reads()).toBe(0);
     const answers = await Promise.all([h.live.output(), h.live.output(), h.live.output()]);
@@ -283,7 +298,7 @@ describe('the output of a step', () => {
   test('is its end, however much there is', async () => {
     const output = 'x'.repeat(LIVE_READ_BYTES * 3);
     const h = start([runStep(1)], { steps: { 1: { output, takesMs: 60_000 } } });
-    await h.pass(2000);
+    await h.reach('Step 1');
     const answer = await h.live.output();
     expect(answer).toMatchObject({ cut: true, unreadable: false });
     expect(answer?.text).toHaveLength(LIVE_READ_BYTES);
@@ -292,7 +307,7 @@ describe('the output of a step', () => {
 
   test('a VM that sends more than was asked for is cut off', async () => {
     const h = start([runStep(1)], long);
-    await h.pass(2000);
+    await h.reach('Step 1');
     const exec = h.tart.exec.bind(h.tart);
     let aborted = false;
     h.tart.exec = async (vm, argv, options) => {
@@ -314,7 +329,7 @@ describe('the output of a step', () => {
 
   test('reads that never answer end at their deadline, and the run passes as it would', async () => {
     const h = start([runStep(1), runStep(2)], { ...long, wedged: { liveRead: true } });
-    await h.pass(2000);
+    await h.reach('Step 1');
     for (let asked = 0; asked < 6; asked += 1) {
       const answer = h.live.output();
       // oxlint-disable-next-line no-await-in-loop -- one viewer, asking again and again
@@ -336,7 +351,7 @@ describe('the output of a step', () => {
     const h = start([runStep(1)], {
       steps: { 1: { exitCode: 3, output: 'compiling\n', takesMs: 60_000 } },
     });
-    await h.pass(2000);
+    await h.reach('Step 1');
     await h.live.output();
     h.tart.guest.liveReadExitCode = 1;
     await h.pass(2000);
@@ -349,15 +364,16 @@ describe('the output of a step', () => {
       steps: { 1: { output: 'one\n', takesMs: 3000 }, 2: { output: 'two\n', takesMs: 30_000 } },
       wedged: { liveRead: true },
     });
-    await h.pass(2500);
+    await h.reach('Step 1');
+    await h.pass(1500);
     const left = h.live.output();
-    await h.pass(2500);
-    // Answered as the step ended, well before the read's own deadline.
+    await h.reach('Step 2');
     expect(await left).toMatchObject({ step: { name: 'Step 1' } });
-    expect(stateOf(h.live)).toContain('Step 2: running');
     h.tart.guest.wedged = {};
     expect(await h.live.output()).toMatchObject({ step: { name: 'Step 2' }, text: 'two\n' });
-    expect((await h.end()).steps.map(({ seconds }) => Math.round(seconds))).toEqual([0, 3, 30]);
+    const { steps } = await h.end();
+    // Its three seconds and the poll that saw it end. The read had until 6.5 seconds.
+    expect(steps.find(({ index }) => index === 1)?.seconds).toBeLessThanOrEqual(4);
   });
 
   test('no step runs before the first one and after the last', async () => {
