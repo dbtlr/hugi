@@ -214,13 +214,16 @@ function isPast(view: View): boolean {
   return whys.has('moved') || whys.has('gone');
 }
 
-/** What a person can do from a run's page: run its lane again, and open the change on GitHub. */
-export function runActions(view: View, run: RunRecord): HtmlValue {
+/**
+ * What a person can do from a run's page: run its lane again, whatever `more` offers, and open the
+ * change on GitHub.
+ */
+export function runActions(view: View, run: RunRecord, more?: SafeHtml): HtmlValue {
   const url = changeUrlOf(run);
   const github = url !== undefined && html`<a class="ghostbtn" href="${url}">Open on GitHub</a>`;
   const again = run.state === 'finished' ? view.controls?.again : undefined;
   if (again === undefined) {
-    return github && html`<div class="acts">${github}</div>`;
+    return (github || more) && html`<div class="acts">${more} ${github}</div>`;
   }
   const { bad, enabled, words } = againWords(view, run, again);
   return html`<div id="again-${run.runId}" ${changesSoon(view) && LIVE}>
@@ -232,7 +235,7 @@ export function runActions(view: View, run: RunRecord): HtmlValue {
             </form>`
           : html`<button class="btn" disabled>Run again</button>`
       }
-      ${github}
+      ${more} ${github}
     </div>
     ${words !== undefined && html`<p class="msg ${bad && 'bad'}" role="status">${words}</p>`}
   </div>`;

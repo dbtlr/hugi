@@ -1,0 +1,29 @@
+$ pnpm run check && vp test --run
+$ pnpm run build && pnpm run build:examples && vp check && node scripts/check-links.mjs && pnpm run check:types && pnpm run check:api && node scripts/generate-unicode-tables.mjs --check && node scripts/generate-diagnostics.mjs --check && pnpm run loom changelog check
+$ node scripts/clean.mjs && tsc -p packages/mcp/tsconfig.json --sourceMap --inlineSources && tsc -p packages/json/tsconfig.json --sourceMap --inlineSources && tsc -p packages/core/tsconfig.json --sourceMap --inlineSources && tsc -p packages/testing/tsconfig.json && tsc -p packages/eslint-plugin/tsconfig.json --sourceMap --inlineSources && tsc -p packages/validators/tsconfig.json --sourceMap --inlineSources && tsc -p packages/plugins/tsconfig.json --sourceMap --inlineSources && tsc -p packages/prompts/tsconfig.json --sourceMap --inlineSources && bun scripts/bundle-libraries.mjs && tsc -p examples/explain/tsconfig.json && tsc -p examples/doctor/tsconfig.json && tsc -p packages/loom/tsconfig.json && node scripts/build-loom.mjs && tsc -p examples/textstat/tsconfig.json && tsc -p examples/jsonkit/tsconfig.json && tsc -p packages/core/tests/type-consumer/library/tsconfig.json && tsc -p packages/core/tests/runtime-consumer/library/tsconfig.json && tsc -p packages/validators/tests/type-consumer/tsconfig.json && tsc -p packages/prompts/tests/type-consumer/tsconfig.json
+Bundled 3 modules in 2ms
+
+  read-application.js  7.95 KB  (entry point)
+
+Bundled 2 modules in 1ms
+
+  read-skills.js  4.0 KB  (entry point)
+
+Built dist for node.
+$ cd examples/textstat && node ../../packages/loom/dist/main.js build --target node && cd ../jsonkit && node ../../packages/loom/dist/main.js build --target node
+Built dist for node.
+Built dist for node.
+pass: All 1403 files are correctly formatted (221ms, 4 threads)
+warn: Lint or type warnings found
+[38;2;244;191;117;1m⚠[0m [38;2;244;191;117;1meslint(capitalized-comments): Comments should not begin with a lowercase letter[0m
+     ╭─[[38;2;92;157;255;1mpackages/core/tests/check-packed.mjs[0m:267:3]
+ [2m266[0m │   // The TypeScript release's tags, typescript/v<version> and the bare v<version> of 0.20.0 and
+ [2m267[0m │   // earlier. A Rust release at the same version, rust/v<version>, is the link the skill wants.
+     · [38;2;246;87;248m  ─────────────────────────────────────────────────────────────────────────────────────────────[0m
+ [2m268[0m │   const typescriptTags = [`/blob/typescript/v${version}/`, `/blob/v${version}/`];
+     ╰────
+[38;2;106;159;181m  help: [0mChange the first letter of the comment to uppercase
+
+Found 0 errors and 1 warning in 1328 files (1.4s, 4 threads)
+[ELIFECYCLE] Command failed with exit code 1.
+[ELIFECYCLE] Command failed with exit code 1.

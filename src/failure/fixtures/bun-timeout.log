@@ -1,0 +1,42 @@
+$ bun test packages/core/src/store-sqlite/sqlite.test.ts packages/core/src/installation packages/core/src/sandbox-authority.test.ts packages/core/src/config.test.ts packages/core/src/credentials.test.ts packages/core/src/doctor/config-permissions.test.ts packages/core/src/env.test.ts packages/core/src/git-port.test.ts packages/helpers/src/time.test.ts packages/sandbox/src/host.test.ts
+bun test v1.4.5 (a7733435c)
+
+::group::packages/core/src/git-port.test.ts:
+::error title=error: Test "reads and writes the clone config and reports the origin" timed out after 5000ms::
+(fail) reads and writes the clone config and reports the origin [5006.43ms]
+  ^ this test timed out after 5000ms.
+(pass) a linked worktree resolves the binding written from the main clone, and the reverse [130.95ms]
+(pass) outside a git clone every call is a quiet miss [53.89ms]
+(pass) readConfig ignores a global mimir.project: the binding is per clone [35.81ms]
+
+::endgroup::
+
+::group::packages/core/src/env.test.ts:
+(pass) source runs do not gain live installation authority [0.01ms]
+(pass) the dev store is an isolated repo-local .dev file, never the production path [0.68ms]
+(pass) a writer waits out another process's lock without stalling the event loop [261.02ms]
+(pass) the busy retry waits only asynchronously: never a synchronous sleep, always a real timer wait [1.45ms]
+(pass) a writer that never gets the lock fails with a conflict, not a raw SQLite error [145.41ms]
+(pass) an opener's switch to WAL waits out another opener's write lock [116.35ms]
+(pass) an opener holds the write lock while it decides whether a file is foreign [28.86ms]
+(pass) processes racing to open one fresh file all open it [316.49ms]
+(pass) two processes writing one file lose no identity and no update [207.05ms]
+(pass) an approved poll on two SQLite connections mints once and rotates atomically [92.33ms]
+(pass) an existing-only open refuses a missing file and creates nothing [0.40ms]
+(pass) an existing-only open refuses an older or newer schema without writing [92.87ms]
+(pass) an existing-only open names the store owner as the remedy for an older schema [27.90ms]
+(pass) an existing-only open reads a current store and applies nothing [27.73ms]
+(pass) 0028_split_comma_tags splits a comma tag into trimmed, non-empty, de-duplicated tags on every entity kind [125.87ms]
+(pass) 0029_canonical_upstream rewrites a padded seed upstream to its canonical id and leaves every other value [121.53ms]
+
+::endgroup::
+
+1 tests failed:
+(fail) reads and writes the clone config and reports the origin [5006.43ms]
+  ^ this test timed out after 5000ms.
+
+ 166 pass
+ 1 fail
+ 407 expect() calls
+Ran 167 tests across 12 files. [9.26s]
+error: script "test:native" exited with code 1

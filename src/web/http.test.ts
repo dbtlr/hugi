@@ -68,6 +68,23 @@ describe('routing', () => {
     expect(await response.text()).toContain('Step 1 (Build) exited 3.');
   });
 
+  test('the page of a failed run compares it with other runs, and so does the list beside it', async () => {
+    const compared: string[] = [];
+    const { context } = harness({
+      readEvidence: async (run) => {
+        compared.push(run.runId);
+        return { mayNotBeCause: false, runs: [{ kind: 'new' }] };
+      },
+    });
+    for (const path of [`/runs/${ID}`, '/runs']) {
+      // oxlint-disable-next-line no-await-in-loop -- one request after the other
+      const page = await (await answerRunPageRequest(request(path), context)).text();
+      expect(page).toContain('This failure is new to Hugi.');
+      expect(page).toContain(`Run: ${TEST_ORIGIN}/runs/${ID}`);
+    }
+    expect(compared).toEqual([ID, ID]);
+  });
+
   test('the output of the active run is a part of a page, and of any other run is not found', async () => {
     const asked: string[] = [];
     const { context } = harness({

@@ -6,6 +6,7 @@
  * control acts only on a POST from one of Hugi's own pages.
  */
 import { messageOf } from '../errors';
+import type { EvidenceReader } from '../failure/evidence';
 import { browserNameOf } from '../pairing/browser-name';
 import { readCode } from '../pairing/code';
 import type { GuessLimit } from '../pairing/guess-limit';
@@ -87,6 +88,8 @@ export type RunPageContext = {
   readonly pairing: PairingGate;
   /** Read a run whose id has a run directory's form. */
   readonly loadRun: (runId: string) => Promise<RunPageData>;
+  /** What is known of the cause of a failed run, among every run, newest first. */
+  readonly readEvidence: EvidenceReader['read'];
   /** What the pages are drawn from, as it is now. */
   readonly readView: () => Promise<View>;
   readonly controls: ControlRequests;
@@ -282,6 +285,24 @@ async function answerUnpaired(request: Request, context: RunPageContext): Promis
 const recordOf = (data: RunPageData | undefined): RunRecord | undefined =>
   data?.kind === 'finished' || data?.kind === 'running' ? data.record : undefined;
 
+/** A run to show with everything its page says: for a failed one, what is known of the cause too. */
+async function loadExplained(
+  context: RunPageContext,
+  runId: string,
+  runs: readonly RunRecord[],
+): Promise<RunPageData> {
+  const run = await context.loadRun(runId);
+  if (run.kind !== 'finished') {
+    return run;
+  }
+  const evidence = await context.readEvidence(run.record, runs);
+  return {
+    ...run,
+    address: `${context.origin}${RUNS_PATH}/${runId}`,
+    ...(evidence === undefined ? {} : { evidence }),
+  };
+}
+
 /** The run list, or the run `runId` beside it. */
 async function answerRuns(
   request: Request,
@@ -301,7 +322,7 @@ async function answerRuns(
     return new Response(null, { status: 499 });
   }
   const shown = runId ?? list.runs[0]?.runId;
-  const run = shown === undefined ? undefined : await context.loadRun(shown);
+  const run = shown === undefined ? undefined : await loadExplained(context, shown, view.runs);
   const controls = await context.controls.read(recordOf(run), browser.id);
   const page =
     runId !== undefined && run !== undefined
@@ -354,11 +375,11 @@ async function answerControl(
   if (before !== undefined && problem === undefined) {
     return redirect(`/runs/${runId}`, headers);
   }
-  const run = await context.loadRun(runId);
+  const view = await context.readView();
+  const run = await loadExplained(context, runId, view.runs);
   if (run.kind === 'not-found') {
     return respond(renderNotFound(), method, headers);
   }
-  const view = await context.readView();
   const said = await controls.read(recordOf(run), browser.id);
   const refusal = refusalOf(problem, now());
   const page = renderRunPage(

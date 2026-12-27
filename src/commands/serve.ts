@@ -14,6 +14,9 @@ import { helpCommand } from '@loomcli/plugins/help/extension';
 
 import { loadConfig } from '../config/load';
 import type { HugiConfig } from '../config/schema';
+import { createChanges } from '../failure/change';
+import { createEvidenceReader } from '../failure/evidence';
+import { createHistory } from '../failure/history';
 import { checkAppKey, createInstallationTokens, requireGitHubApp } from '../github/app-auth';
 import type { InstallationTokens } from '../github/app-auth';
 import { createGitHubReader, GitHubReadError } from '../github/client';
@@ -64,7 +67,7 @@ import type { Clock } from '../vm/tart';
 import { createTartCli } from '../vm/tart-cli';
 import { diskWrittenAt, listVmStore, resolveVmStoreDir } from '../vm/vm-store';
 import { createControlRequests } from '../web/control-requests';
-import { loadRunPage, readLogText } from '../web/run-data';
+import { loadRunPage, readLog, readLogText } from '../web/run-data';
 import { createSearch } from '../web/search';
 import { openRunPageServer } from '../web/server';
 import { createViewReader } from '../web/view';
@@ -444,8 +447,9 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
     loadConfig: () => loadConfig(paths.configPath),
     log,
     now: ports.now,
-    openRunPage: (web, { config, setup, state }) =>
-      openRunPageServer({
+    openRunPage: (web, { config, setup, state }) => {
+      const history = createHistory(serviceSourceOptions(ports, setup));
+      return openRunPageServer({
         controls: createControlRequests({ ...gitHubOf(config, setup), cancels, log, state }),
         loadRun: (runId) => loadRunPage(paths.runsDir, runId),
         log,
@@ -456,6 +460,12 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
           store: createPairingStore(paths.pairingDir, { now: ports.now, warn: log.warn }),
         },
         port: web.port,
+        readEvidence: createEvidenceReader({
+          changesAmong: (runs) => createChanges(history, runs),
+          clock: ports.clock,
+          readLog: (runId, name) => readLog(paths.runsDir, runId, name),
+          warn: log.warn,
+        }).read,
         readOutput: async (runId) => {
           const live = liveRuns.current();
           if (state().run?.runId !== runId) {
@@ -481,7 +491,8 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
           now: () => ports.clock.now(),
           readLog: (runId, name) => readLogText(paths.runsDir, runId, name),
         }),
-      }),
+      });
+    },
     pid,
     signal: ports.signal,
     sweep: (setup) =>

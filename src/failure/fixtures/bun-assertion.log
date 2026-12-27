@@ -1,0 +1,66 @@
+$ bun test packages/core/src/store-sqlite/sqlite.test.ts packages/core/src/installation packages/core/src/sandbox-authority.test.ts packages/core/src/config.test.ts packages/core/src/credentials.test.ts packages/core/src/doctor/config-permissions.test.ts packages/core/src/env.test.ts packages/core/src/git-port.test.ts packages/helpers/src/time.test.ts packages/sandbox/src/host.test.ts
+bun test v1.4.4 (38afee6c8)
+
+::group::packages/core/src/git-port.test.ts:
+(pass) reads and writes the clone config and reports the origin [92.44ms]
+(pass) a linked worktree resolves the binding written from the main clone, and the reverse [101.20ms]
+(pass) outside a git clone every call is a quiet miss [49.52ms]
+(pass) readConfig ignores a global mimir.project: the binding is per clone [33.43ms]
+
+::group::packages/core/src/store-sqlite/sqlite.test.ts:
+(pass) opening a new file creates it, migrates it, and puts it in WAL mode [60.58ms]
+(pass) 0002_grooming upgrades a version-1 store: tasks not_groomed, containers NULL, bogus values rejected [64.10ms]
+(pass) 0003_block_owner upgrades a version-2 store: blocked tasks get an owner by their upstream, everything else NULL, bogus values rejected [66.30ms]
+(pass) 0004_seed_parked upgrades a version-3 store: seeds and their history survive, parked is admitted, bogus values rejected [76.22ms]
+(pass) 0005_project_pinned upgrades a version-4 store: projects keep their data and read unpinned, only 0 and 1 are admitted [46.16ms]
+(pass) 0006_project_remote upgrades a version-5 store: projects keep their data and read with no remote [38.14ms]
+(pass) reopening a current store applies nothing and keeps its data [22.09ms]
+(pass) a store with a newer schema than this binary is refused, not downgraded [21.32ms]
+(pass) a file holding some other database is refused and left untouched [2.45ms]
+(pass) a Store facet called inside transact is refused instead of deadlocking [38.45ms]
+(pass) a failure SQLite rolls back itself surfaces as itself, not as a failed rollback [19.01ms]
+625 |     const held = 180;
+626 |     await Bun.sleep(held);
+627 |     other.run('commit');
+628 |     await write;
+629 |     clearInterval(timer);
+630 |     expect(longest).toBeLessThan(120);
+                          ^
+error: expect(received).toBeLessThan(expected)
+
+Expected: < 120
+Received: 126.72162499999968
+
+      at <anonymous> (/Users/admin/hugi/workspace/packages/core/src/store-sqlite/sqlite.test.ts:630:21)
+
+::error file=packages/core/src/store-sqlite/sqlite.test.ts,line=630,col=21,title=error: expect(received).toBeLessThan(expected)::Expected: < 120%0AReceived: 126.72162499999968%0A%0A      at <anonymous> (/Users/admin/hugi/workspace/packages/core/src/store-sqlite/sqlite.test.ts:630:21)
+(fail) a writer waits out another process's lock without stalling the event loop [388.97ms]
+(pass) the busy retry waits only asynchronously: never a synchronous sleep, always a real timer wait [2.03ms]
+(pass) a writer that never gets the lock fails with a conflict, not a raw SQLite error [157.60ms]
+(pass) an opener's switch to WAL waits out another opener's write lock [170.13ms]
+(pass) an opener holds the write lock while it decides whether a file is foreign [44.43ms]
+(pass) processes racing to open one fresh file all open it [250.78ms]
+(pass) two processes writing one file lose no identity and no update [199.09ms]
+(pass) upgrading version 6 preserves node references, records, indexes, and handed-out log ids [91.58ms]
+(pass) upgrading version 7 preserves node references, records, indexes, and handed-out log ids [82.33ms]
+(pass) an approved poll on two SQLite connections mints once and rotates atomically [89.03ms]
+(pass) 0010_pairing_requests upgrades a version-9 store: pending codes go and device tokens stay [74.74ms]
+(pass) 0011_terminal_hold upgrades a version-10 store: terminal tasks lose their hold, live holds stay [78.89ms]
+(pass) 0012_host_secrets upgrades a version-11 store: an empty host_secrets table, device tokens stay [54.06ms]
+(pass) 0013_runs upgrades a version-12 store: an empty runs table that admits one running row [67.77ms]
+(pass) 0014_task_staged upgrades a version-13 store: node rows, ids, links, and sequences survive, staged is admitted, junk is refused [74.78ms]
+(pass) an existing-only open refuses a missing file and creates nothing [0.42ms]
+(pass) an existing-only open refuses an older or newer schema without writing [53.76ms]
+(pass) an existing-only open names the store owner as the remedy for an older schema [20.95ms]
+(pass) an existing-only open reads a current store and applies nothing [22.36ms]
+
+::endgroup::
+
+1 tests failed:
+(fail) a writer waits out another process's lock without stalling the event loop [388.97ms]
+
+ 176 pass
+ 1 fail
+ 477 expect() calls
+Ran 177 tests across 12 files. [4.32s]
+error: script "test:native" exited with code 1

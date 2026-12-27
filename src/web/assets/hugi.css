@@ -889,6 +889,29 @@ a.item:hover {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+.failed li {
+  padding: 8px 0;
+  max-width: 78ch;
+  overflow-wrap: anywhere;
+}
+.failed li > * {
+  display: block;
+}
+.failed li + li {
+  border-top: 1px solid var(--line);
+}
+.failed details ul {
+  border-top: 1px solid var(--line);
+}
+.brief[open] {
+  order: 1;
+  flex-basis: 100%;
+  min-width: 0;
+}
+.brief pre {
+  max-height: 24rem;
+  overflow: auto;
+}
 .sech {
   display: flex;
   flex-wrap: wrap;
@@ -915,6 +938,16 @@ a.item:hover {
 }
 .printed {
   position: relative;
+}
+.printed pre .bad {
+  color: #ff9d84;
+}
+.printed pre .hit {
+  display: block;
+  margin: 0 -18px;
+  padding: 0 18px;
+  background: #6b2a3c;
+  color: #fff;
 }
 .printed .all > summary {
   position: absolute;

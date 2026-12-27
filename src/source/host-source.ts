@@ -320,6 +320,30 @@ const MAINTENANCE_ARGS = [
   '--quiet',
 ];
 
+/** Where the cached clone of the GitHub repository `name` is. */
+function clonePaths(cacheDir: string, name: string) {
+  const reposDir = join(cacheDir, 'repos');
+  return { gitDir: join(reposDir, `${name.replace('/', '__')}.git`), reposDir };
+}
+
+/**
+ * The cached clone of `spec` as it is, for reads that need no fetch: its git directory, or
+ * undefined when there is none. It takes no lock, so a read can fail while another process packs
+ * the clone. A clone that another user could have written is refused with `SourceError`.
+ */
+export async function existingClone(
+  spec: GitHubRepositorySpec,
+  { cacheDir, uid }: Pick<HostSourceOptions, 'cacheDir' | 'uid'>,
+): Promise<string | undefined> {
+  const { gitDir, reposDir } = clonePaths(cacheDir, spec.name);
+  await refuseSymlink(gitDir);
+  const isPrivate =
+    (await checkPrivate(reposDir, uid)) &&
+    (await checkPrivate(gitDir, uid)) &&
+    (await checkPrivate(join(gitDir, 'config'), uid));
+  return isPrivate ? gitDir : undefined;
+}
+
 /**
  * Open the bare, blob-less clone of `spec` in the cache and run `work` on it while holding the
  * clone's lock, so no other Hugi process clones, fetches, or clears locks in it meanwhile. Cheap
@@ -335,8 +359,7 @@ async function withCachedClone<T>(
 ): Promise<T> {
   const { cloneUrl, name } = spec;
   const { cacheDir, uid } = options;
-  const reposDir = join(cacheDir, 'repos');
-  const gitDir = join(reposDir, `${name.replace('/', '__')}.git`);
+  const { gitDir, reposDir } = clonePaths(cacheDir, name);
   const refresh = async () => {
     await gitOrThrow(git, gitDir, fetchArgs(cloneUrl, MIRRORED_REFS));
   };
@@ -542,6 +565,17 @@ function sourceGit(spec: RepositorySpec, options: HostSourceOptions): Git {
   );
 }
 
+/** The git command that lists the paths that differ, each ended by a NUL. */
+export const treeDiffArgs = (commits: readonly string[]): string[] => [
+  'diff-tree',
+  '-r',
+  '-z',
+  '--no-renames',
+  '--no-commit-id',
+  '--name-only',
+  ...commits,
+];
+
 /**
  * The paths that differ between two trees, read from the trees alone: no rename detection, so no
  * blob is fetched, and a renamed file lists both its old and new path. `from` undefined compares
@@ -554,15 +588,7 @@ async function treeDiff(
   to: string,
 ): Promise<string[]> {
   const commits = from === undefined ? ['--root', to] : [from, to];
-  const listing = await gitOrThrow(git, repository.gitDir, [
-    'diff-tree',
-    '-r',
-    '-z',
-    '--no-renames',
-    '--no-commit-id',
-    '--name-only',
-    ...commits,
-  ]);
+  const listing = await gitOrThrow(git, repository.gitDir, treeDiffArgs(commits));
   return listing.split('\0').filter((path) => path !== '');
 }
 

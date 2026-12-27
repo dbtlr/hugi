@@ -1,6 +1,6 @@
 /**
  * The one script Hugi's pages load (docs/reference/dashboard.md, "Updates"). It stops a second send
- * of a form that acts, keeps a page current, follows a running step's output, and says when it lost contact. It is public: a browser
+ * of a form that acts, copies a brief, keeps a page current, follows a running step's output, and says when it lost contact. It is public: a browser
  * that is not paired can load it, so it holds nothing about runs. Every page works without it.
  */
 const REFRESH_MS = 10_000;
@@ -80,6 +80,34 @@ const sendOnce = () => {
         button.disabled = false;
       }
       sent.clear();
+    }
+  });
+};
+
+/** How long a button says that it copied. */
+const COPIED_MS = 2000;
+
+/** Copy a brief instead of opening it. It opens as without a script if the browser refuses. */
+const copyBriefs = () => {
+  document.addEventListener('click', async (event) => {
+    const summary =
+      event.target instanceof Element ? event.target.closest('.brief > summary') : null;
+    const brief = summary?.parentElement;
+    if (!brief || brief.open) {
+      return;
+    }
+    event.preventDefault();
+    const words = summary.querySelector('span');
+    try {
+      await navigator.clipboard.writeText(brief.querySelector('pre').textContent);
+      const before = words.dataset.words ?? words.textContent;
+      words.dataset.words = before;
+      words.textContent = 'Copied';
+      setTimeout(() => {
+        words.textContent = before;
+      }, COPIED_MS);
+    } catch {
+      brief.open = true;
     }
   });
 };
@@ -373,6 +401,7 @@ const followOutput = (section, { ask, onContact, refresh, reload, stepOfPage }) 
 };
 
 sendOnce();
+copyBriefs();
 if (document.querySelector('form[data-pairing]') === null) {
   showTips();
   const page = document.querySelector('.page');
