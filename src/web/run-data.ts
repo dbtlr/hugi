@@ -5,11 +5,13 @@
  */
 import { join, sep } from 'node:path';
 
+import type { Evidence } from '../failure/evidence';
 import type { FinishedRecord, RunningRecord } from '../runs/record';
 import { readStepLog } from '../runs/step-log';
 import type { StepLogProblem } from '../runs/step-log';
 import { inspectRunDirectory, isRealDirectory } from '../runs/store';
 import { LOG_READ_BYTES, logTextOf } from './log-text';
+import type { LogText } from './log-text';
 
 /** A step's log as the page shows it, or why it is not shown. */
 export type StepLogView =
@@ -33,6 +35,10 @@ export type RunPageData =
       readonly record: FinishedRecord;
       /** One entry per step, in the record's order: its log, or undefined when it has none. */
       readonly logs: readonly (StepLogView | undefined)[];
+      /** For a failed run, what is known of the cause; absent when it could not be found out. */
+      readonly evidence?: Evidence | 'comparing';
+      /** The page's own address, for a brief that leaves the browser. */
+      readonly address?: string;
     };
 
 /** `message` with every path under `runsDir` written relative to it. */
@@ -50,15 +56,19 @@ async function stepLogView(path: string, runsDir: string): Promise<StepLogView> 
     : { kind: 'refused', problem: read.problem };
 }
 
-/** A step log of a run as the page shows it, for a search; undefined when it cannot be read. */
-export async function readLogText(
+/** A step log of a run as the page shows it; undefined when it cannot be read. */
+export async function readLog(
   runsDir: string,
   runId: string,
   log: string,
-): Promise<string | undefined> {
+): Promise<LogText | undefined> {
   const read = await readStepLog(join(runsDir, runId, log), LOG_READ_BYTES);
-  return read.kind === 'read' ? logTextOf(read.bytes, read.start).text : undefined;
+  return read.kind === 'read' ? logTextOf(read.bytes, read.start) : undefined;
 }
+
+/** A step log's text, for a search; undefined when it cannot be read. */
+export const readLogText = async (runsDir: string, runId: string, log: string) =>
+  (await readLog(runsDir, runId, log))?.text;
 
 /**
  * The run `runId` in `runsDir`. The caller has checked that `runId` has a run directory's form; it

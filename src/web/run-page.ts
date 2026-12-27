@@ -1,3 +1,5 @@
+import { failedStep } from '../failure/evidence';
+import type { LogFailures } from '../failure/evidence';
 /**
  * One run's page (docs/reference/run-page.md), beside the run list. Every value from a record or a
  * log goes through `html`, which escapes it.
@@ -13,6 +15,15 @@ import type {
 import { durationMs, stepNamesOf } from '../runs/usual-pace';
 import { changeUrlOf } from './change';
 import { canceledHeading, cancelNote, changesSoon, runActions } from './controls';
+import {
+  briefAction,
+  evidenceSection,
+  excerptMarkup,
+  excerptOf,
+  failedSection,
+  headingError,
+  readLogView,
+} from './failure';
 import { html } from './html';
 import type { HtmlValue, SafeHtml } from './html';
 import { renderLivePage } from './live-page';
@@ -28,9 +39,6 @@ import { comparison, duration, fullWhen, repositoryName, sentenceOf, shortSha } 
 
 /** How long after its start an unfinished run's page keeps itself current. */
 export const RUNNING_REFRESH_LIMIT_MS = 6 * 3_600_000;
-
-/** How many of a log's last lines the page shows before someone asks for all of it. */
-const LAST_LINES = 40;
 
 /** A step that passed in less time than this is folded away with the others. */
 const SHORT_STEP_MS = 5000;
@@ -80,7 +88,7 @@ function outcomeOf(step: RecordedStep): { readonly label: string; readonly tone:
   }
 }
 
-function headingOf(run: FinishedRecord, step: RecordedStep | undefined): string {
+function headingOf(run: FinishedRecord, step: RecordedStep | undefined, read: LogFailures): string {
   if (isCanceled(run)) {
     return canceledHeading(run);
   }
@@ -90,9 +98,11 @@ function headingOf(run: FinishedRecord, step: RecordedStep | undefined): string 
       return `Passed in ${duration(durationMs(run.startedAt, run.endedAt))}`;
     }
     case 'fail': {
-      return step === undefined
-        ? cause
-        : `${step.name} ${step.outcome === 'timeout' ? 'timed out' : 'failed'}`;
+      if (step === undefined) {
+        return cause;
+      }
+      const error = step.outcome === 'failure' ? headingError(read) : undefined;
+      return `${step.name} ${step.outcome === 'timeout' ? 'timed out' : 'failed'}${error === undefined ? '' : `: ${error}`}`;
     }
     case 'none': {
       return `No verdict: ${cause}`;
@@ -151,8 +161,12 @@ function wholeLog(log: StepLogView | undefined): SafeHtml {
     ${log.cut && CUT}`;
 }
 
-/** The end of the log of the step that explains the run, with a way to open the rest. */
-function printedSection(step: RecordedStep, log: StepLogView | undefined): SafeHtml {
+/** The part of the log of the step that explains the run that says most, with a way to open it all. */
+function printedSection(
+  step: RecordedStep,
+  log: StepLogView | undefined,
+  read: LogFailures,
+): SafeHtml {
   const none = noLogWords(log);
   if (none !== undefined || log?.kind !== 'text') {
     return html`<section class="printed">
@@ -160,22 +174,18 @@ function printedSection(step: RecordedStep, log: StepLogView | undefined): SafeH
       <p class="note">${none}</p>
     </section>`;
   }
-  const lines = log.text.split('\n');
-  // A loop, not a pattern, so a long stretch of blank lines stays linear.
-  while (lines.length > 1 && lines.at(-1) === '') {
-    lines.pop();
-  }
-  const more = lines.length > LAST_LINES || log.cut;
+  const { lines, total } = excerptOf(log.text, read);
+  const more = total > lines.length || log.cut;
   return html`<section class="printed" aria-label="${`What ${step.name} printed`}">
     <h2>What it printed</h2>
     ${
       more &&
       html`<details class="all">
-        <summary class="link">Show all ${lines.length} lines</summary>
+        <summary class="link">Show all ${total} lines</summary>
         ${wholeLog(log)}
       </details>`
     }
-    <pre tabindex="0"><code>${lines.slice(-LAST_LINES).join('\n')}</code></pre>
+    <pre tabindex="0"><code>${excerptMarkup(lines)}</code></pre>
   </section>`;
 }
 
@@ -308,11 +318,16 @@ const fact = (name: string, value: HtmlValue) =>
     <dd>${value}</dd>
   </div>`;
 
-function macSection(run: FinishedRecord): HtmlValue {
+function macSection(view: View, run: FinishedRecord): HtmlValue {
   const start = run.host?.start;
+  const usual = view.paces.loadOf(laneOf(run), run.startedAt);
   const wait = run.hostWait;
   const facts = [
-    start?.loadAverage && fact('Load at start', start.loadAverage.m1.toFixed(1)),
+    start?.loadAverage &&
+      fact(
+        'Load at start',
+        `${start.loadAverage.m1.toFixed(1)}${usual === undefined ? '' : `, usually ${usual.toFixed(1)}`}`,
+      ),
     start?.memoryPressure !== undefined &&
       fact(
         'Memory pressure',
@@ -367,19 +382,24 @@ function ranSection(view: View, run: RunRecord): SafeHtml {
 
 function finishedBody(
   view: View,
-  run: FinishedRecord,
-  logs: readonly (StepLogView | undefined)[],
+  data: Extract<RunPageData, { kind: 'finished' }>,
 ): { readonly heading: string; readonly body: SafeHtml } {
+  const { logs, record: run } = data;
   const step = explainingStep(run);
-  const heading = headingOf(run, step);
+  const log = step && logs[run.steps.indexOf(step)];
+  const failed = failedStep(run);
+  const read = readLogView(failed && log);
+  const heading = headingOf(run, step, read);
   // A cause that is the whole heading is not repeated below it.
   const lede = (run.verdict === 'fail' && step !== undefined) || run.verdict === 'pass';
   return {
     body: html`${crumbOf(view, run)}
       <h1>${heading}</h1>
-      ${lede && ledeOf(view, run)} ${runActions(view, run)} ${cancelNote(view, run)}
-      ${step && !isCanceled(run) && printedSection(step, logs[run.steps.indexOf(step)])}
-      ${timeSection(view, run, logs)} ${macSection(run)} ${ranSection(view, run)}`,
+      ${lede && ledeOf(view, run)}
+      ${runActions(view, run, failed && briefAction(view, data, failed, log))}
+      ${cancelNote(view, run)} ${failedSection(read)} ${failed && evidenceSection(view, data, read)}
+      ${step && !isCanceled(run) && printedSection(step, log, read)} ${timeSection(view, run, logs)}
+      ${macSection(view, run)} ${ranSection(view, run)}`,
     heading,
   };
 }
@@ -460,9 +480,7 @@ function splitPage(
 
 /** What the page says of one run whose record is usable. */
 function bodyOf(view: View, data: Extract<RunPageData, { kind: 'finished' | 'running' }>) {
-  return data.kind === 'finished'
-    ? finishedBody(view, data.record, data.logs)
-    : runningBody(view, data.record);
+  return data.kind === 'finished' ? finishedBody(view, data) : runningBody(view, data.record);
 }
 
 /** `/runs`: the list, with its first run beside it on a wide page. */

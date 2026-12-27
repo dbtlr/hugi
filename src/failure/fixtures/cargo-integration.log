@@ -1,0 +1,45 @@
+test shipping::tests::a_record_naming_another_path_is_no_installation ... ok
+test shipping::tests::a_record_naming_the_running_executable_is_the_installation ... ok
+test shipping::tests::a_record_over_one_mebibyte_is_no_installation ... ok
+test shipping::tests::a_record_that_is_a_fifo_is_no_installation_and_is_never_opened ... ok
+test shipping::tests::a_relative_or_unset_home_gives_no_default_cargo_root ... ok
+test shipping::tests::a_release_writes_its_tag_prefix_after_its_repository_as_the_reference_orders_it ... ok
+test shipping::tests::a_small_file_decodes_an_invalid_byte_as_a_replacement_character ... ok
+test shipping::tests::a_small_file_read_refuses_a_directory ... ok
+test shipping::tests::an_absolute_cargo_home_hides_the_default_cargo_root ... ok
+test shipping::tests::an_outside_path_an_incomplete_cellar_and_an_oversize_cargo_record_give_no_installation ... ok
+test shipping::tests::cargo_identifies_the_crate_version_and_source_only_for_a_listed_binary ... ok
+test shipping::tests::cargo_ignores_relative_install_roots_and_cargo_homes ... ok
+test shipping::tests::malformed_content_and_an_unknown_format_are_no_installation ... ok
+test shipping::tests::members_in_any_order_and_unknown_members_still_read ... ok
+test shipping::tests::only_a_release_with_an_asset_reads_the_record ... ok
+test shipping::tests::the_running_realpath_falls_back_to_its_manager_unless_a_matching_record_supplies_facts ... ok
+test signals::lane::tests::a_mock_runs_shutdown_never_touches_the_real_process ... ok
+test signals::lane::tests::every_handle_of_one_source_resolves_one_lane ... ok
+test signals::lane::tests::the_exported_on_shutdown_is_scoped_to_the_process_and_listens_on_the_real_process ... ok
+test output::streamed::tests::a_first_line_with_state_does_not_make_later_layouts_grow ... ok
+test output::streamed::tests::tracked_attributes_set_on_every_line_use_a_bounded_carry ... ok
+test host::tests::a_terminal_that_never_answers_ends_the_wait_at_the_one_second_deadline ... ok
+
+test result: ok. 159 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s
+
+     Running tests/lm_849_probe.rs (target/debug/build/loomcli-core/0c17f1cc21f26625/out/lm_849_probe-0c17f1cc21f26625)
+
+running 1 test
+test the_lane_reports_a_failing_test ... FAILED
+
+failures:
+
+---- the_lane_reports_a_failing_test stdout ----
+
+thread 'the_lane_reports_a_failing_test' (17073) panicked at crates/loomcli-core/tests/lm_849_probe.rs:5:5:
+deliberate failure for LM-849
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_lane_reports_a_failing_test
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p loomcli-core --test lm_849_probe`

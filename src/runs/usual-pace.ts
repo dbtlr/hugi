@@ -30,7 +30,8 @@ export function durationMs(startedAt: string, endedAt: string): number {
   return Date.parse(endedAt) - Date.parse(startedAt);
 }
 
-function laneNameKey({ repository, statusName }: LaneName): string {
+/** Equal for two names of one lane. */
+export function laneNameKey({ repository, statusName }: LaneName): string {
   return JSON.stringify([repository, statusNameKey(statusName)]);
 }
 

@@ -1,0 +1,66 @@
+$ node ../scripts/verify-gate.mjs run ts:verify
+$ pnpm run build && pnpm run build:conformance && vp check && node scripts/check-links.mjs && pnpm run check:types && pnpm run check:api && node scripts/generate-unicode-tables.mjs --check && node scripts/generate-diagnostics.mjs --check && pnpm run loom changelog check
+$ node scripts/build.mjs
+$ node scripts/build.mjs --conformance
+Built dist for node.
+Built dist for node.
+Built dist for node.
+Built dist for node.
+Built dist for node.
+Built dist for node.
+pass: All 1407 files are correctly formatted (560ms, 4 threads)
+pass: Found no warnings, lint errors, or type errors in 1328 files (3.8s, 4 threads)
+   [33m[2m✓[22m[39m a release PR whose narrative holds bytes that are not UTF-8 fails, naming its line in CHANGELOG.md[33m 3823[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR whose narrative holds a refused character on its first line fails, naming line 5[33m 3384[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR whose narrative holds a lone carriage return on its last line fails, naming line 6[33m 6635[2mms[22m[39m
+   [33m[2m✓[22m[39m a narrative is scanned from its own lines when an earlier release holds a carriage return[33m 23024[2mms[22m[39m
+   [33m[2m✓[22m[39m a narrative is scanned from its own lines when an earlier release holds U+200E[33m 7056[2mms[22m[39m
+   [33m[2m✓[22m[39m a narrative is scanned from its own lines when an earlier release holds U+200B[33m 5796[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR whose narrative holds tabs, separators, joined emoji, and right-to-left text passes[33m 4497[2mms[22m[39m
+   [33m[2m✓[22m[39m the Ubuntu workflow checks metadata as data and reruns admission when a label is removed[33m 3549[2mms[22m[39m
+   [33m[2m✓[22m[39m breaking cuts advance the minor and synchronize every library[33m 13502[2mms[22m[39m
+   [33m[2m✓[22m[39m a release rejects lockfile changes that the version writer did not produce[33m 1377[2mms[22m[39m
+   [33m[2m✓[22m[39m release cuts reject non-version manifest changes and mismatched title versions[33m 2806[2mms[22m[39m
+   [33m[2m✓[22m[39m a release branch must include the current base and ordinary argument errors stay explicit[33m 3988[2mms[22m[39m
+   [33m[2m✓[22m[39m a committed hidden entry in .changes/ is ignored, neither rejected nor counted as a fragment[33m 4787[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for a missing file in the authoring skill, naming the file[33m 1073[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for no frontmatter in the authoring skill, naming the file[33m 3920[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for frontmatter that is not YAML in the authoring skill, naming the file[33m 1146[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for no metadata in the authoring skill, naming the file[33m 3714[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for a metadata block with no version in the authoring skill, naming the file[33m 3104[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for a number for a version in the authoring skill, naming the file[33m 1489[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for an unquoted version that reads as a num… in the authoring skill, naming the file[33m 1272[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for another version in the authoring skill, naming the file[33m 3780[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR passes when the authoring skill names the title version[33m 1567[2mms[22m[39m
+   [33m[2m✓[22m[39m a release cut that changes the authoring skill is outside the release cut[33m 9900[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m packages/loom/tests/build-signals.test.ts[2m > [22mtwo host compiles in one package with different --out both succeed and both binaries run
+[31m[1mAssertionError[22m: expected null to be +0 // Object.is equality[39m
+
+[32m- Expected:[39m
+0
+
+[31m+ Received:[39m
+null
+
+[36m [2m❯[22m packages/loom/tests/build-signals.test.ts:[2m320:31[22m[39m
+    [90m318|[39m       [35mfor[39m ([35mconst[39m result [35mof[39m ended) {
+    [90m319|[39m         [34mexpect[39m(result[33m.[39mstderr)[33m.[39m[34mtoBe[39m([32m''[39m)[33m;[39m
+    [90m320|[39m         [34mexpect[39m(result[33m.[39mstatus)[33m.[39m[34mtoBe[39m([34m0[39m)[33m;[39m
+    [90m   |[39m                               [31m^[39m
+    [90m321|[39m       }
+    [90m322|[39m       expect(factsOf(join(root, 'dist/a'))).toEqual({ build: 'distribu…
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m209 passed[39m[22m[90m (210)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m6209 passed[39m[22m[2m | [22m[33m3 skipped[39m[90m (6213)[39m
+[2m   Start at [22m 16:06:40
+[2m   Duration [22m 217.68s[2m (tests 88%, import 10%, transform 2%)[22m
+
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/loom/tests/build-signals.test.ts,title=packages/loom/tests/build-signals.test.ts > two host compiles in one package with different --out both succeed and both binaries run,line=320,column=31::AssertionError: expected null to be +0 // Object.is equality%0A%0A- Expected:%0A0%0A%0A+ Received:%0Anull%0A%0A ❯ packages/loom/tests/build-signals.test.ts:320:31%0A%0A
+[ELIFECYCLE] Command failed with exit code 1.

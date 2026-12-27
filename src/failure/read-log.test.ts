@@ -1,0 +1,315 @@
+/* oxlint-disable node/no-sync -- test support: reads small log fixtures */
+import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { cleanLogText } from '../web/log-text';
+import { MOST_FAILURES, readFailures, shortError } from './read-log';
+
+/** A log that a real run left, cut to the part around its failure. */
+const fixture = (name: string) =>
+  cleanLogText(readFileSync(join(import.meta.dir, 'fixtures', name), 'utf8'));
+
+/** What the page names of each failure in a log. */
+const named = (log: string) =>
+  readFailures(log).failures.map((failure) => [failure.name, failure.file, shortError(failure)]);
+
+describe('a real log', () => {
+  test('of Cargo names both failing tests, their file, and the system error', () => {
+    expect(named(fixture('cargo-two.log'))).toEqual([
+      [
+        'start::tests::the_probe_passes_a_socket_in_time_wait',
+        'crates/norn-serve/src/start.rs',
+        'Address already in use',
+      ],
+      [
+        'start::tests::the_probe_refuses_a_listener_on_loopback_or_the_wildcard',
+        'crates/norn-serve/src/start.rs',
+        'Address already in use',
+      ],
+    ]);
+  });
+
+  test('of Cargo names the test binary without its hash, and the package to run again', () => {
+    const [unit] = readFailures(fixture('cargo-two.log')).failures;
+    expect(unit).toMatchObject({ binary: 'norn_serve', cargoPackage: 'norn-serve' });
+    const [integration] = readFailures(fixture('cargo-integration.log')).failures;
+    expect(integration).toMatchObject({
+      binary: 'lm_849_probe',
+      cargoPackage: 'loomcli-core',
+      error: 'deliberate failure for LM-849',
+      file: 'crates/loomcli-core/tests/lm_849_probe.rs',
+      name: 'the_lane_reports_a_failing_test',
+    });
+  });
+
+  test('of Vitest names the one failing test', () => {
+    expect(named(fixture('vitest-one.log'))).toEqual([
+      [
+        'two host compiles in one package with different --out both succeed and both binaries run',
+        'packages/loom/tests/build-signals.test.ts',
+        'expected null to be +0',
+      ],
+    ]);
+  });
+
+  test('of Vitest finds all nineteen failing tests', () => {
+    const { failures } = readFailures(fixture('vitest-many.log'));
+    expect(failures).toHaveLength(19);
+    expect(failures[0]).toMatchObject({
+      file: 'packages/plugins/tests/mcp-calls.test.ts',
+      name: 'a completed call > runs the Command by name with arguments and options split, and answers its output as text',
+    });
+    expect(failures.every((failure) => failure.error !== undefined)).toBe(true);
+  });
+
+  test('of Bun names a failed assertion once', () => {
+    const { failures } = readFailures(fixture('bun-assertion.log'));
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({
+      error: 'error: expect(received).toBeLessThan(expected)',
+      file: 'packages/core/src/store-sqlite/sqlite.test.ts',
+      name: "a writer waits out another process's lock without stalling the event loop",
+    });
+  });
+
+  test('of Bun names a test that timed out', () => {
+    expect(named(fixture('bun-timeout.log'))).toEqual([
+      [
+        'reads and writes the clone config and reports the origin',
+        'packages/core/src/git-port.test.ts',
+        'this test timed out after 5000ms',
+      ],
+    ]);
+  });
+
+  test('of mise names the tool that did not install, and why', () => {
+    expect(readFailures(fixture('mise.log'))).toMatchObject({
+      failures: [
+        {
+          error: 'GitHub artifact attestations verification failed',
+          kind: 'tool',
+          name: 'pnpm@12.21.0',
+        },
+      ],
+    });
+  });
+
+  test('in no known format has no failure', () => {
+    expect(readFailures(fixture('unknown-lint.log')).failures).toEqual([]);
+  });
+});
+
+const FAILED_TESTS = '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯';
+
+describe('Vitest', () => {
+  test('failures that share one error each have it', () => {
+    const log = [FAILED_TESTS, '', ' FAIL  a.test.ts > one', ' FAIL  a.test.ts > two', 'Error: no'];
+    expect(named(log.join('\n'))).toEqual([
+      ['one', 'a.test.ts', 'no'],
+      ['two', 'a.test.ts', 'no'],
+    ]);
+  });
+
+  test('a file that did not load is named by its path', () => {
+    const log = [
+      '⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯',
+      '',
+      ' FAIL  packages/a/tests/a.test.ts [ packages/a/tests/a.test.ts ]',
+      "Error: Cannot find package 'left-pad'",
+    ];
+    expect(named(log.join('\n'))).toEqual([
+      [
+        'packages/a/tests/a.test.ts',
+        'packages/a/tests/a.test.ts',
+        "Cannot find package 'left-pad'",
+      ],
+    ]);
+  });
+
+  test('a FAIL line that another runner printed is not a failure', () => {
+    const log = [
+      '::group::src/parse.test.ts:',
+      'error: expect(received).toEqual(expected)',
+      ' FAIL  packages/plugins/tests/foo.test.ts > parses',
+      '(fail) parses the output [4.12ms]',
+    ];
+    expect(named(log.join('\n'))).toEqual([
+      ['parses the output', 'src/parse.test.ts', 'expect(received).toEqual(expected)'],
+    ]);
+  });
+});
+
+describe('Bun', () => {
+  test('an error that a test before it printed is not its error', () => {
+    const log = ['a.test.ts:', 'error: connection refused', '(pass) one', '(fail) two'];
+    expect(named(log.join('\n'))).toEqual([['two', 'a.test.ts', undefined]]);
+  });
+
+  test('a timeout wins over an error that the test printed', () => {
+    const log = [
+      'a.test.ts:',
+      'error: retrying',
+      '(fail) waits [5000.10ms]',
+      '  ^ this test timed out after 5000ms.',
+    ];
+    expect(named(log.join('\n'))).toEqual([
+      ['waits', 'a.test.ts', 'this test timed out after 5000ms'],
+    ]);
+  });
+
+  test('the summary at the end does not move a failure to the last file', () => {
+    const log = [
+      'bun test v1.4.4',
+      'a.test.ts:',
+      '(fail) one',
+      'b.test.ts:',
+      '(pass) two',
+      '1 tests failed:',
+      '(fail) one',
+      'bun test v1.4.4',
+      'c.test.ts:',
+      '(fail) three',
+    ];
+    expect(named(log.join('\n'))).toEqual([
+      ['one', 'a.test.ts', undefined],
+      ['three', 'c.test.ts', undefined],
+    ]);
+  });
+});
+
+const cargoRuns = (binary: string) =>
+  `     Running unittests src/lib.rs (target/debug/deps/${binary})`;
+
+const panicAt = (path: string) =>
+  readFailures(
+    [
+      cargoRuns('a-1111111111111111'),
+      'test one ... FAILED',
+      `thread 'one' (1) panicked at ${path}:4:5:`,
+      'boom',
+    ].join('\n'),
+  ).failures[0]?.file;
+
+describe('Cargo', () => {
+  test('each binary has only the package that Cargo names for it', () => {
+    const log = [
+      cargoRuns('norn_serve-1111111111111111'),
+      'test one ... FAILED',
+      "thread 'one' (1) panicked at crates/test-support/src/port.rs:40:5:",
+      'boom',
+      'error: test failed, to rerun pass `-p norn-serve --lib`',
+      cargoRuns('test_support-2222222222222222'),
+      'test two ... FAILED',
+      'error: test failed, to rerun pass `-p test-support --lib`',
+    ];
+    expect(readFailures(log.join('\n')).failures).toMatchObject([
+      { binary: 'norn_serve', cargoPackage: 'norn-serve', name: 'one' },
+      { binary: 'test_support', cargoPackage: 'test-support', name: 'two' },
+    ]);
+  });
+
+  test('a test that returns an error has none that Hugi can read', () => {
+    const log = [cargoRuns('a-1111111111111111'), 'test one ... FAILED', 'Error: "bind timeout"'];
+    expect(named(log.join('\n'))).toEqual([['one', undefined, undefined]]);
+  });
+
+  test('a panic in the VM’s workspace has a path in the repository, and one elsewhere has none', () => {
+    expect(panicAt('/Users/admin/hugi/workspace/crates/a/src/lib.rs')).toBe('crates/a/src/lib.rs');
+    expect(panicAt('/Users/admin/.cargo/registry/src/b-1.0.0/src/lib.rs')).toBeUndefined();
+    expect(panicAt('../b/src/lib.rs')).toBeUndefined();
+  });
+});
+
+const keyOf = (...lines: string[]) => readFailures(lines.join('\n')).failures[0]?.errorKey;
+const cargoKey = (...message: string[]) =>
+  keyOf(
+    '     Running unittests src/lib.rs (target/debug/deps/a-1111111111111111)',
+    'test one ... FAILED',
+    "thread 'one' (1) panicked at crates/a/src/lib.rs:4:5:",
+    ...message,
+    'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace',
+  );
+const bunKey = (...message: string[]) =>
+  keyOf('a.test.ts:', ...message, '      at <anonymous> (a.test.ts:1:2)', '(fail) one');
+const vitestKey = (...message: string[]) =>
+  keyOf(FAILED_TESTS, ' FAIL  a.test.ts > one', ...message, ' ❯ a.test.ts:1:2');
+
+describe('the same error', () => {
+  test('has the same values in every line of its message', () => {
+    const equal = 'assertion `left == right` failed';
+    expect(cargoKey(equal, '  left: 28', ' right: 29')).not.toBe(
+      cargoKey(equal, '  left: 503', ' right: 200'),
+    );
+    const toBe = 'error: expect(received).toBe(expected)';
+    expect(bunKey(toBe, '', 'Expected: 29', 'Received: 28')).not.toBe(
+      bunKey(toBe, '', 'Expected: 200', 'Received: 503'),
+    );
+    const deep = 'AssertionError: expected { a: 1, …(3) } to deeply equal { a: 1, …(3) }';
+    expect(vitestKey(deep, '', '- b', '+ c')).not.toBe(vitestKey(deep, '', '- b', '+ d'));
+    expect(vitestKey(deep, '', '- b', '+ c')).toBe(vitestKey(deep, '', '- b', '+ c'));
+  });
+
+  test('can differ in the time it took', () => {
+    expect(vitestKey('Error: Test timed out in 30000ms.')).toBe(
+      vitestKey('Error: Test timed out in 30001ms.'),
+    );
+    expect(vitestKey('Error: expected 503 to be 200')).not.toBe(
+      vitestKey('Error: expected 404 to be 200'),
+    );
+  });
+
+  test('is not one that Hugi could not read', () => {
+    expect(keyOf('a.test.ts:', '(fail) one')).toBeUndefined();
+  });
+});
+
+const short = (error: string) => shortError({ error });
+
+describe('an error for the page', () => {
+  test('leaves out what says nothing about the failure', () => {
+    expect(short('AssertionError: expected 1 to be 2 // Object.is equality')).toBe(
+      'expected 1 to be 2',
+    );
+    expect(short('TypeError: x is not a function')).toBe('TypeError: x is not a function');
+    expect(short('Error: Test timed out in 30000ms.')).toBe('Test timed out in 30000ms');
+  });
+
+  test('has at most 200 characters', () => {
+    expect(short('x'.repeat(500))).toBe(`${'x'.repeat(199)}…`);
+  });
+});
+
+describe('a hostile log', () => {
+  test('keeps the first hundred failures and says that there can be more', () => {
+    const lines = Array.from({ length: 5000 }, (_, index) => `(fail) test ${index}`);
+    const read = readFailures(['a.test.ts:', ...lines].join('\n'));
+    expect(read.failures).toHaveLength(MOST_FAILURES);
+    expect(read.isFull).toBe(true);
+    expect(readFailures(lines.slice(0, 99).join('\n')).isFull).toBe(false);
+  });
+
+  test('of a megabyte takes no longer than the coordinator can spare', () => {
+    const size = 1024 * 1024;
+    const logs = [
+      ' '.repeat(size),
+      `${FAILED_TESTS}\n FAIL ${' '.repeat(size)}`,
+      `${FAILED_TESTS}\n${' FAIL  a > b\n'.repeat(size / 13)}`,
+      `(fail) ${' ['.repeat(size / 2)}`,
+      `(fail) ${'9'.repeat(size)}`,
+      'thread '.repeat(size / 7),
+      `thread '${"' panicked at ".repeat(size / 14)}`,
+      `     Running ${'('.repeat(size)}`,
+      `test ${' ... '.repeat(size / 5)}`,
+      `mise ERROR\nmise ✗ ${'failed '.repeat(size / 7)}`,
+      `mise ERROR\n${'mise ✗ a failed: b\n'.repeat(size / 19)}`,
+      `error: test failed, to rerun pass \`${'-p '.repeat(size / 3)}`,
+      '\n'.repeat(size),
+    ];
+    for (const log of logs) {
+      const started = performance.now();
+      readFailures(log);
+      expect(performance.now() - started).toBeLessThan(500);
+    }
+  });
+});

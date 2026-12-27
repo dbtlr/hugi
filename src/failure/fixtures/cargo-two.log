@@ -1,0 +1,49 @@
+ Downloading crates ...
+  Downloaded httpdate v1.0.4
+  Downloaded http v1.6.0
+  Downloaded hyper-util v0.1.22
+  Downloaded hyper v1.13.1
+   Compiling http v1.6.0
+   Compiling httparse v1.10.1
+   Compiling try-lock v0.2.5
+   Compiling futures-core v0.3.34
+   Compiling want v0.3.2
+   Compiling httpdate v1.0.4
+   Compiling atomic-waker v1.1.2
+   Compiling norn-host v0.0.0 (/Users/admin/hugi/workspace/crates/norn-host)
+   Compiling norn-mcp v0.0.0 (/Users/admin/hugi/workspace/crates/norn-mcp)
+   Compiling hmac v0.13.0
+   Compiling http-body v1.1.0
+   Compiling hyper v1.13.1
+   Compiling http-body-util v0.1.5
+   Compiling hyper-util v0.1.22
+   Compiling norn-serve v0.0.0 (/Users/admin/hugi/workspace/crates/norn-serve)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.71s
+     Running unittests src/lib.rs (target/debug/deps/norn_serve-bae02593e4aef5a9)
+
+running 2 tests
+test start::tests::the_probe_passes_a_socket_in_time_wait ... FAILED
+test start::tests::the_probe_refuses_a_listener_on_loopback_or_the_wildcard ... FAILED
+
+failures:
+
+---- start::tests::the_probe_passes_a_socket_in_time_wait stdout ----
+
+thread 'start::tests::the_probe_passes_a_socket_in_time_wait' (24466) panicked at crates/norn-serve/src/start.rs:556:25:
+a socket in TIME_WAIT refused the probe: Os { code: 48, kind: AddrInUse, message: "Address already in use" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- start::tests::the_probe_refuses_a_listener_on_loopback_or_the_wildcard stdout ----
+
+thread 'start::tests::the_probe_refuses_a_listener_on_loopback_or_the_wildcard' (24467) panicked at crates/norn-serve/src/start.rs:523:21:
+a free port: Os { code: 48, kind: AddrInUse, message: "Address already in use" }
+
+
+failures:
+    start::tests::the_probe_passes_a_socket_in_time_wait
+    start::tests::the_probe_refuses_a_listener_on_loopback_or_the_wildcard
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 147 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p norn-serve --lib`
+::notice title=Flake tripwire::this failure matched no ledgered signature, so it is a new one.

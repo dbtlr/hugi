@@ -1,4 +1,5 @@
 /** Test support for the web pages: a pairing with one paired browser, and requests to the pages. */
+import { createEvidenceReader } from '../failure/evidence';
 import { createGuessLimit } from '../pairing/guess-limit';
 import { createPairingStore } from '../pairing/store';
 import type { LiveSteps } from '../runs/live-run';
@@ -6,9 +7,10 @@ import type { RunRecord } from '../runs/record';
 import { createRunIndex } from '../runs/run-index';
 import { usualPaces } from '../runs/usual-pace';
 import type { ServiceState } from '../service/state';
+import { systemClock } from '../vm/clock';
 import type { ControlRequests } from './control-requests';
 import type { PairingGate, RunPageContext } from './http';
-import { loadRunPage, readLogText } from './run-data';
+import { loadRunPage, readLog, readLogText } from './run-data';
 import { createSearch } from './search';
 import { laneOf } from './view';
 import type { Controls, HostNow, View } from './view';
@@ -97,11 +99,25 @@ const NO_CONTROLS: ControlRequests = {
 export function testReads(
   runsDir: string,
   now: () => Date = () => new Date(),
-): Pick<RunPageContext, 'controls' | 'loadRun' | 'readOutput' | 'readView' | 'search'> {
+): Pick<
+  RunPageContext,
+  'controls' | 'loadRun' | 'readEvidence' | 'readOutput' | 'readView' | 'search'
+> {
   const index = createRunIndex(runsDir);
   return {
     controls: NO_CONTROLS,
     loadRun: (runId) => loadRunPage(runsDir, runId),
+    // The clone that says what a change is belongs to a test of its own.
+    readEvidence: createEvidenceReader({
+      changesAmong: () => ({
+        isSame: async () => false,
+        isUnrelated: async () => false,
+        of: async () => undefined,
+      }),
+      clock: systemClock,
+      readLog: (runId, log) => readLog(runsDir, runId, log),
+      warn: () => undefined,
+    }).read,
     readOutput: async () => undefined,
     readView: async () => testView({ now: now(), runs: await index.read() }),
     search: createSearch({

@@ -1,0 +1,799 @@
+$ pnpm run check && vp test --run
+$ pnpm run build && pnpm run build:conformance && vp check && node scripts/check-links.mjs && pnpm run check:types && pnpm run check:api && node scripts/generate-unicode-tables.mjs --check && node scripts/generate-diagnostics.mjs --check && pnpm run loom changelog check
+$ node scripts/build.mjs
+$ node scripts/build.mjs --conformance
+Built dist for node.
+Built dist for node.
+pass: All 1416 files are correctly formatted (180ms, 4 threads)
+pass: Found no warnings, lint errors, or type errors in 1341 files (1.6s, 4 threads)
+$ tsc -p tsconfig.json --noEmit && node scripts/check-lessons.mjs && tsc -b examples --force && node packages/core/tests/check-types.mjs && node scripts/check-theme-contract.mjs
+Every lesson is in examples/tsconfig.json.
+TypeScript 7.0.2: workspace and packed declarations passed; 210 Markdown examples compiled; 656 rejected SDK uses produced the expected diagnostics.
+Types: seven defaults, literal custom names, Application/View propagation, invalid declarations rejected.
+ [32m✓[39m packages/loom/tests/pr-admission.test.ts [2m([22m[2m22 tests[22m[2m)[22m[33m 36633[2mms[22m[39m
+   [33m[2m✓[22m[39m a release cut replaces the whole Status section, subsections included[33m 4915[2mms[22m[39m
+   [33m[2m✓[22m[39m a record with two Status sections cannot be accepted[33m 1527[2mms[22m[39m
+   [33m[2m✓[22m[39m a record whose index has two rows cannot be accepted[33m 2187[2mms[22m[39m
+   [33m[2m✓[22m[39m a record whose index has a row that already reads accepted cannot be accepted[33m 2333[2mms[22m[39m
+   [33m[2m✓[22m[39m a release cut that deletes a record fails naming the record[33m 1763[2mms[22m[39m
+   [33m[2m✓[22m[39m a release cut that leaves the accepted row proposed fails naming the index[33m 2276[2mms[22m[39m
+   [33m[2m✓[22m[39m a release cut that marks a row it does not accept fails naming the index[33m 2233[2mms[22m[39m
+   [33m[2m✓[22m[39m a release cut that edits the index prose fails naming the index[33m 1963[2mms[22m[39m
+   [33m[2m✓[22m[39m a release cut that changes only the index fails naming the index[33m 1669[2mms[22m[39m
+   [33m[2m✓[22m[39m build-affecting PRs require a changed fragment or skip label[33m 1558[2mms[22m[39m
+   [33m[2m✓[22m[39m ordinary PRs cannot bump a library, even with skip-changelog or by making it private[33m 1151[2mms[22m[39m
+   [33m[2m✓[22m[39m release validation checks generated entries and preserves earlier changelog history[33m 5306[2mms[22m[39m
+   [33m[2m✓[22m[39m a release cannot delete its lockfile or change a manifest file mode[33m 2285[2mms[22m[39m
+   [33m[2m✓[22m[39m documentation path docs/guide.md needs no fragment[33m 301[2mms[22m[39m
+   [33m[2m✓[22m[39m an old untouched fragment and a guide edit do not satisfy admission; a correction does[33m 629[2mms[22m[39m
+   [33m[2m✓[22m[39m comparison uses committed head content and excludes changes from the base branch[33m 948[2mms[22m[39m
+   [33m[2m✓[22m[39m ordinary PRs allow private version edits and require new libraries to join the current version[33m 869[2mms[22m[39m
+   [33m[2m✓[22m[39m the initial empty cut and a narrative round-trip through the compiler[33m 1372[2mms[22m[39m
+   [33m[2m✓[22m[39m an initial cut whose section lost its narrative carries no notes and fails[33m 832[2mms[22m[39m
+ [32m✓[39m packages/loom/tests/pr-narrative-and-skill.test.ts [2m([22m[2m27 tests[22m[2m)[22m[33m 52231[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR whose narrative holds a control character fails, naming its line in CHANGELOG.md[33m 4550[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR whose narrative holds a carriage return fails, naming its line in CHANGELOG.md[33m 2634[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR whose narrative holds a bidirectional control fails, naming its line in CHANGELOG.md[33m 2381[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR whose narrative holds a zero-width space fails, naming its line in CHANGELOG.md[33m 1911[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR whose narrative holds bytes that are not UTF-8 fails, naming its line in CHANGELOG.md[33m 2503[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR whose narrative holds a refused character on its first line fails, naming line 5[33m 2759[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR whose narrative holds a lone carriage return on its last line fails, naming line 6[33m 2311[2mms[22m[39m
+   [33m[2m✓[22m[39m a narrative is scanned from its own lines when an earlier release holds a carriage return[33m 5663[2mms[22m[39m
+   [33m[2m✓[22m[39m a narrative is scanned from its own lines when an earlier release holds U+200E[33m 5345[2mms[22m[39m
+   [33m[2m✓[22m[39m a narrative is scanned from its own lines when an earlier release holds U+200B[33m 5270[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR whose narrative holds tabs, separators, joined emoji, and right-to-left text passes[33m 1656[2mms[22m[39m
+   [33m[2m✓[22m[39m the Ubuntu workflow checks metadata as data and reruns admission when a label is removed[33m 818[2mms[22m[39m
+   [33m[2m✓[22m[39m breaking cuts advance the minor and synchronize every library[33m 2505[2mms[22m[39m
+   [33m[2m✓[22m[39m a release rejects lockfile changes that the version writer did not produce[33m 912[2mms[22m[39m
+   [33m[2m✓[22m[39m release cuts reject non-version manifest changes and mismatched title versions[33m 1442[2mms[22m[39m
+   [33m[2m✓[22m[39m a release branch must include the current base and ordinary argument errors stay explicit[33m 451[2mms[22m[39m
+   [33m[2m✓[22m[39m a committed hidden entry in .changes/ is ignored, neither rejected nor counted as a fragment[33m 518[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for a missing file in the authoring skill, naming the file[33m 935[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for no frontmatter in the authoring skill, naming the file[33m 798[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for frontmatter that is not YAML in the authoring skill, naming the file[33m 871[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for no metadata in the authoring skill, naming the file[33m 740[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for a metadata block with no version in the authoring skill, naming the file[33m 809[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for a number for a version in the authoring skill, naming the file[33m 794[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for an unquoted version that reads as a num… in the authoring skill, naming the file[33m 781[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR fails for another version in the authoring skill, naming the file[33m 775[2mms[22m[39m
+   [33m[2m✓[22m[39m a release PR passes when the authoring skill names the title version[33m 1250[2mms[22m[39m
+   [33m[2m✓[22m[39m a release cut that changes the authoring skill is outside the release cut[33m 833[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 19 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22mruns the Command by name with arguments and options split, and answers its output as text
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(3) } to deeply equal { content: [ { …(2) } ], …(1) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "calls",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "{\"args\":{\"word\":\"hi\"},\"file\":\"doc.json\",\"loud\":true,\"times\":\"3\"}[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m10:6[22m[39m
+    [90m  8|[39m     [35mawait[39m [34mexpect[39m(
+    [90m  9|[39m       resultOf('calls', 'echo', { file: 'doc.json', loud: true, times:…
+    [90m 10|[39m     )[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m      [31m^[39m
+    [90m 11|[39m       content[33m:[39m [
+    [90m 12|[39m         {
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22ma call supplies a tuple for an arity option, one occurrence each
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(3) } to deeply equal { content: [ { …(2) } ], …(1) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "calls",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "[[\"3\",\"4\"],[\"5\",\"6\"]][22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m29:6[22m[39m
+    [90m 27|[39m         ][33m,[39m
+    [90m 28|[39m       })[33m,[39m
+    [90m 29|[39m     )[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m      [31m^[39m
+    [90m 30|[39m       content[33m:[39m [{ text[33m:[39m [32m'[["3","4"],["5","6"]]\n'[39m[33m,[39m type[33m:[39m [32m'text'[39m }][33m,[39m
+    [90m 31|[39m       isError[33m:[39m [35mfalse[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22ma Command that names a mapped JSON view for MCP answers that view as structured content
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(4) } to deeply equal { content: [ { …(2) } ], …(2) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[33m@@ -1,6 +1,12 @@[39m
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "calls",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "[[22m
+[2m    \"a\",[22m
+[2m    \"b\"[22m
+[33m@@ -8,10 +14,11 @@[39m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m    "structuredContent": [[22m
+[2m      "a",[22m
+[2m      "b",[22m
+[2m    ],[22m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m36:47[22m[39m
+    [90m 34|[39m
+    [90m 35|[39m   it('a Command that names a mapped JSON view for MCP answers that vie…
+    [90m 36|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'calls'[39m[33m,[39m [32m'members'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                               [31m^[39m
+    [90m 37|[39m       content[33m:[39m [{ text[33m:[39m [32m'[\n  "a",\n  "b"\n]\n'[39m[33m,[39m type[33m:[39m [32m'text'[39m }][33m,[39m
+    [90m 38|[39m       isError[33m:[39m [35mfalse[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22ma Command that names a text piped view answers text alone although it declares a JSON view
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(3) } to deeply equal { …(2) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "piped",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "a[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m44:46[22m[39m
+    [90m 42|[39m
+    [90m 43|[39m   it('a Command that names a text piped view answers text alone althou…
+    [90m 44|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'piped'[39m[33m,[39m [32m'chosen'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                              [31m^[39m
+    [90m 45|[39m       content[33m:[39m [{ text[33m:[39m [32m'a\n'[39m[33m,[39m type[33m:[39m [32m'text'[39m }][33m,[39m
+    [90m 46|[39m       isError[33m:[39m [35mfalse[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22ma Command whose piped view is JSON answers its text and as structured content
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(4) } to deeply equal { content: [ { …(2) } ], …(2) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "piped",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "{[22m
+[2m    \"key\": \"a\"[22m
+[2m  }[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m    "structuredContent": {[22m
+[2m      "key": "a",[22m
+[2m    },[22m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m51:45[22m[39m
+    [90m 49|[39m
+    [90m 50|[39m   it('a Command whose piped view is JSON answers its text and as struc…
+    [90m 51|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'piped'[39m[33m,[39m [32m'wired'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                             [31m^[39m
+    [90m 52|[39m       content[33m:[39m [{ text[33m:[39m [32m'{\n  "key": "a"\n}\n'[39m[33m,[39m type[33m:[39m [32m'text'[39m }][33m,[39m
+    [90m 53|[39m       isError[33m:[39m [35mfalse[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22mmcpCommand view json on a Command whose piped view is text answers structured content
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(4) } to deeply equal { content: [ { …(2) } ], …(2) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "piped",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "{[22m
+[2m    \"key\": \"a\"[22m
+[2m  }[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m    "structuredContent": {[22m
+[2m      "key": "a",[22m
+[2m    },[22m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m59:45[22m[39m
+    [90m 57|[39m
+    [90m 58|[39m   it('mcpCommand view json on a Command whose piped view is text answe…
+    [90m 59|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'piped'[39m[33m,[39m [32m'named'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                             [31m^[39m
+    [90m 60|[39m       content[33m:[39m [{ text[33m:[39m [32m'{\n  "key": "a"\n}\n'[39m[33m,[39m type[33m:[39m [32m'text'[39m }][33m,[39m
+    [90m 61|[39m       isError[33m:[39m [35mfalse[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22mmcpCommand naming a text view on a JSON-piped Command answers text alone
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(3) } to deeply equal { …(2) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "piped",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "a[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m67:46[22m[39m
+    [90m 65|[39m
+    [90m 66|[39m   it('mcpCommand naming a text view on a JSON-piped Command answers te…
+    [90m 67|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'piped'[39m[33m,[39m [32m'tabled'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                              [31m^[39m
+    [90m 68|[39m       content[33m:[39m [{ text[33m:[39m [32m'a\n'[39m[33m,[39m type[33m:[39m [32m'text'[39m }][33m,[39m
+    [90m 69|[39m       isError[33m:[39m [35mfalse[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22ma Command with no application/json piped view renders its piped view
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(3) } to deeply equal { content: [ { …(2) } ], …(1) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "piped",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "{\"key\":\"a\"}[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m74:48[22m[39m
+    [90m 72|[39m
+    [90m 73|[39m   it('a Command with no application/json piped view renders its piped …
+    [90m 74|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'piped'[39m[33m,[39m [32m'unjsoned'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                                [31m^[39m
+    [90m 75|[39m       content[33m:[39m [{ text[33m:[39m [32m'{"key":"a"}\n'[39m[33m,[39m type[33m:[39m [32m'text'[39m }][33m,[39m
+    [90m 76|[39m       isError[33m:[39m [35mfalse[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22ma jsonl view stays text
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(3) } to deeply equal { content: [ { …(2) } ], …(1) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "calls",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "1[22m
+[2m  2[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m81:45[22m[39m
+    [90m 79|[39m
+    [90m 80|[39m   [34mit[39m([32m'a jsonl view stays text'[39m[33m,[39m [35masync[39m () [33m=>[39m {
+    [90m 81|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'calls'[39m[33m,[39m [32m'lines'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                             [31m^[39m
+    [90m 82|[39m       content[33m:[39m [{ text[33m:[39m [32m'1\n2\n'[39m[33m,[39m type[33m:[39m [32m'text'[39m }][33m,[39m
+    [90m 83|[39m       isError[33m:[39m [35mfalse[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22ma view whose application/json text does not parse answers the text alone
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(3) } to deeply equal { content: [ { …(2) } ], …(1) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "calls",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "not json[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m88:44[22m[39m
+    [90m 86|[39m
+    [90m 87|[39m   it('a view whose application/json text does not parse answers the te…
+    [90m 88|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'calls'[39m[33m,[39m [32m'lies'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                            [31m^[39m
+    [90m 89|[39m       content[33m:[39m [{ text[33m:[39m [32m'not json\n'[39m[33m,[39m type[33m:[39m [32m'text'[39m }][33m,[39m
+    [90m 90|[39m       isError[33m:[39m [35mfalse[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22manswers the output, then the messages, as two text items
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(3) } to deeply equal { …(2) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[33m@@ -1,6 +1,12 @@[39m
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "calls",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "the value[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[33m@@ -10,6 +16,7 @@[39m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m95:46[22m[39m
+    [90m 93|[39m
+    [90m 94|[39m   it('answers the output, then the messages, as two text items', async…
+    [90m 95|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'calls'[39m[33m,[39m [32m'warned'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                              [31m^[39m
+    [90m 96|[39m       content[33m:[39m [
+    [90m 97|[39m         { text[33m:[39m [32m'the value\n'[39m[33m,[39m type[33m:[39m [32m'text'[39m }[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22mreads no columns and leaves a lane unwrapped, with COLUMNS set
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(3) } to deeply equal { …(2) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[33m@@ -1,6 +1,13 @@[39m
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "description": "Report columns.",[39m
+[31m+       "name": "columns",[39m
+[31m+       "version": "0.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "undefined[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[33m@@ -10,6 +17,7 @@[39m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m105:49[22m[39m
+    [90m103|[39m
+    [90m104|[39m   it('reads no columns and leaves a lane unwrapped, with COLUMNS set',…
+    [90m105|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'columns'[39m[33m,[39m [32m'measure'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                                 [31m^[39m
+    [90m106|[39m       content[33m:[39m [
+    [90m107|[39m         { text[33m:[39m [32m'undefined\n'[39m[33m,[39m type[33m:[39m [32m'text'[39m }[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma completed call[2m > [22ma run that writes nothing answers one empty text item
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(3) } to deeply equal { …(2) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "calls",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": false,[22m
+[31m+   "resultType": "complete",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m137:45[22m[39m
+    [90m135|[39m
+    [90m136|[39m   it('a run that writes nothing answers one empty text item', async ()…
+    [90m137|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'calls'[39m[33m,[39m [32m'quiet'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                             [31m^[39m
+    [90m138|[39m       content[33m:[39m [{ text[33m:[39m [32m''[39m[33m,[39m type[33m:[39m [32m'text'[39m }][33m,[39m
+    [90m139|[39m       isError[33m:[39m [35mfalse[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[13/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma failed call[2m > [22manswers the failure's report as text and its form as structured content
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(4) } to deeply equal { content: [ { …(2) } ], …(2) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[33m@@ -1,14 +1,21 @@[39m
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "calls",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "Nothing is at \"x\". Read another path.[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": true,[22m
+[31m+   "resultType": "complete",[39m
+[2m    "structuredContent": {[22m
+[2m      "exitCode": 65,[22m
+[2m      "failure": {[22m
+[2m        "code": "missing",[22m
+[2m        "exitCode": 65,[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m146:47[22m[39m
+    [90m144|[39m [34mdescribe[39m([32m'a failed call'[39m[33m,[39m () [33m=>[39m {
+    [90m145|[39m   it("answers the failure's report as text and its form as structured …
+    [90m146|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'calls'[39m[33m,[39m [32m'missing'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                               [31m^[39m
+    [90m147|[39m       content: [{ text: 'Nothing is at "x". Read another path.\n', typ…
+    [90m148|[39m       isError[33m:[39m [35mtrue[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[14/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma failed call[2m > [22ma defect reads the generic defect message from a distributed build
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(4) } to deeply equal { content: [ { …(2) } ], …(2) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[33m@@ -1,14 +1,21 @@[39m
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "calls",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "calls: Something went wrong.[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": true,[22m
+[31m+   "resultType": "complete",[39m
+[2m    "structuredContent": {[22m
+[2m      "exitCode": 1,[22m
+[2m      "failure": {[22m
+[2m        "code": "internal",[22m
+[2m        "exitCode": 1,[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m169:45[22m[39m
+    [90m167|[39m
+    [90m168|[39m   it('a defect reads the generic defect message from a distributed bui…
+    [90m169|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'calls'[39m[33m,[39m [32m'crash'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                             [31m^[39m
+    [90m170|[39m       content: [{ text: 'calls: Something went wrong.\n', type: 'text'…
+    [90m171|[39m       isError[33m:[39m [35mtrue[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[15/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma failed call[2m > [22ma failure whose view renders nothing answers one empty text item
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(4) } to deeply equal { …(3) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[33m@@ -1,13 +1,20 @@[39m
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "calls",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": true,[22m
+[31m+   "resultType": "complete",[39m
+[2m    "structuredContent": {[22m
+[2m      "exitCode": 1,[22m
+[2m      "failure": {[22m
+[2m        "code": "silent",[22m
+[2m        "exitCode": 1,[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m180:46[22m[39m
+    [90m178|[39m
+    [90m179|[39m   it('a failure whose view renders nothing answers one empty text item…
+    [90m180|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'calls'[39m[33m,[39m [32m'silent'[39m))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                              [31m^[39m
+    [90m181|[39m       content[33m:[39m [{ text[33m:[39m [32m''[39m[33m,[39m type[33m:[39m [32m'text'[39m }][33m,[39m
+    [90m182|[39m       isError[33m:[39m [35mtrue[39m[33m,[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[16/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma failed call[2m > [22ma missing required argument reports by name, with an invalid-input form
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(4) } to deeply equal { content: [ { …(2) } ], …(2) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[33m@@ -1,14 +1,21 @@[39m
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "calls",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "calls: Argument \"word\" requires a value. Supply a value for \"word\".[22m
+[2m  ",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": true,[22m
+[31m+   "resultType": "complete",[39m
+[2m    "structuredContent": {[22m
+[2m      "exitCode": 2,[22m
+[2m      "failure": {[22m
+[2m        "code": "invalid-input",[22m
+[2m        "exitCode": 2,[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m191:48[22m[39m
+    [90m189|[39m
+    [90m190|[39m   it('a missing required argument reports by name, with an invalid-inp…
+    [90m191|[39m     [35mawait[39m [34mexpect[39m([34mresultOf[39m([32m'calls'[39m[33m,[39m [32m'echo'[39m[33m,[39m {}))[33m.[39mresolves[33m.[39m[34mtoEqual[39m({
+    [90m   |[39m                                                [31m^[39m
+    [90m192|[39m       content[33m:[39m [
+    [90m193|[39m         {
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[17/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma failed call[2m > [22ma key outside the input schema is a tool execution error, and no run starts
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(3) } to deeply equal { Object (content, isError) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "name": "calls",[39m
+[31m+       "version": "2.0.0",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "Tool \"echo\" takes no argument \"extra\". Use a property its input schema lists.",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": true,[22m
+[31m+   "resultType": "complete",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m220:70[22m[39m
+    [90m218|[39m
+    [90m219|[39m   it('a key outside the input schema is a tool execution error, and no…
+    [90m220|[39m     await expect(resultOf('calls', 'echo', { extra: 1, word: 'hi' })).…
+    [90m   |[39m                                                                      [31m^[39m
+    [90m221|[39m       content[33m:[39m [
+    [90m222|[39m         {
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[18/19]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/plugins/tests/mcp-calls.test.ts[2m > [22ma failed call[2m > [22ma hidden or control option's name is outside the input schema
+[31m[1mAssertionError[22m: expected { resultType: 'complete', …(3) } to deeply equal { Object (content, isError) }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[31m+   "_meta": {[39m
+[31m+     "io.modelcontextprotocol/serverInfo": {[39m
+[31m+       "description": "A fixture kit.",[39m
+[31m+       "name": "kit",[39m
+[31m+       "version": "1.2.3",[39m
+[31m+     },[39m
+[31m+   },[39m
+[2m    "content": [[22m
+[2m      {[22m
+[2m        "text": "Tool \"read\" takes no argument \"internal\". Use a property its input schema lists.",[22m
+[2m        "type": "text",[22m
+[2m      },[22m
+[2m    ],[22m
+[2m    "isError": true,[22m
+[31m+   "resultType": "complete",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/plugins/tests/mcp-calls.test.ts:[2m233:76[22m[39m
+    [90m231|[39m   it("a hidden or control option's name is outside the input schema", …
+    [90m232|[39m     [35mfor[39m ([35mconst[39m key [35mof[39m [[32m'internal'[39m[33m,[39m [32m'style'[39m[33m,[39m [32m'trace'[39m[33m,[39m [32m'mode'[39m]) {
+    [90m233|[39m       await expect(resultOf('listing', 'read', { [key]: true, path: 'a…
+    [90m   |[39m                                                                            [31m^[39m
+    [90m234|[39m         content[33m:[39m [
+    [90m235|[39m           {
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[19/19]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m204 passed[39m[22m[90m (205)[39m
+[2m      Tests [22m [1m[31m19 failed[39m[22m[2m | [22m[1m[32m6094 passed[39m[22m[2m | [22m[33m2 skipped[39m[90m (6115)[39m
+[2m   Start at [22m 18:03:41
+[2m   Duration [22m 82.93s[2m (tests 94%, import 4%, transform 2%)[22m
+
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > runs the Command by name with arguments and options split%2C and answers its output as text,line=10,column=6::AssertionError: expected { resultType: 'complete', …(3) } to deeply equal { content: [ { …(2) } ], …(1) }%0A%0A- Expected%0A+ Received%0A%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "calls",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "{\"args\":{\"word\":\"hi\"},\"file\":\"doc.json\",\"loud\":true,\"times\":\"3\"}%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:10:6%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > a call supplies a tuple for an arity option%2C one occurrence each,line=29,column=6::AssertionError: expected { resultType: 'complete', …(3) } to deeply equal { content: [ { …(2) } ], …(1) }%0A%0A- Expected%0A+ Received%0A%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "calls",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "[[\"3\",\"4\"],[\"5\",\"6\"]]%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:29:6%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > a Command that names a mapped JSON view for MCP answers that view as structured content,line=36,column=47::AssertionError: expected { resultType: 'complete', …(4) } to deeply equal { content: [ { …(2) } ], …(2) }%0A%0A- Expected%0A+ Received%0A%0A@@ -1,6 +1,12 @@%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "calls",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "[%0A    \"a\",%0A    \"b\"%0A@@ -8,10 +14,11 @@%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A    "structuredContent": [%0A      "a",%0A      "b",%0A    ],%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:36:47%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > a Command that names a text piped view answers text alone although it declares a JSON view,line=44,column=46::AssertionError: expected { resultType: 'complete', …(3) } to deeply equal { …(2) }%0A%0A- Expected%0A+ Received%0A%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "piped",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "a%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:44:46%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > a Command whose piped view is JSON answers its text and as structured content,line=51,column=45::AssertionError: expected { resultType: 'complete', …(4) } to deeply equal { content: [ { …(2) } ], …(2) }%0A%0A- Expected%0A+ Received%0A%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "piped",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "{%0A    \"key\": \"a\"%0A  }%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A    "structuredContent": {%0A      "key": "a",%0A    },%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:51:45%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > mcpCommand view json on a Command whose piped view is text answers structured content,line=59,column=45::AssertionError: expected { resultType: 'complete', …(4) } to deeply equal { content: [ { …(2) } ], …(2) }%0A%0A- Expected%0A+ Received%0A%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "piped",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "{%0A    \"key\": \"a\"%0A  }%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A    "structuredContent": {%0A      "key": "a",%0A    },%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:59:45%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > mcpCommand naming a text view on a JSON-piped Command answers text alone,line=67,column=46::AssertionError: expected { resultType: 'complete', …(3) } to deeply equal { …(2) }%0A%0A- Expected%0A+ Received%0A%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "piped",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "a%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:67:46%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > a Command with no application/json piped view renders its piped view,line=74,column=48::AssertionError: expected { resultType: 'complete', …(3) } to deeply equal { content: [ { …(2) } ], …(1) }%0A%0A- Expected%0A+ Received%0A%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "piped",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "{\"key\":\"a\"}%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:74:48%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > a jsonl view stays text,line=81,column=45::AssertionError: expected { resultType: 'complete', …(3) } to deeply equal { content: [ { …(2) } ], …(1) }%0A%0A- Expected%0A+ Received%0A%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "calls",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "1%0A  2%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:81:45%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > a view whose application/json text does not parse answers the text alone,line=88,column=44::AssertionError: expected { resultType: 'complete', …(3) } to deeply equal { content: [ { …(2) } ], …(1) }%0A%0A- Expected%0A+ Received%0A%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "calls",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "not json%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:88:44%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > answers the output%2C then the messages%2C as two text items,line=95,column=46::AssertionError: expected { resultType: 'complete', …(3) } to deeply equal { …(2) }%0A%0A- Expected%0A+ Received%0A%0A@@ -1,6 +1,12 @@%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "calls",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "the value%0A  ",%0A        "type": "text",%0A@@ -10,6 +16,7 @@%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:95:46%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > reads no columns and leaves a lane unwrapped%2C with COLUMNS set,line=105,column=49::AssertionError: expected { resultType: 'complete', …(3) } to deeply equal { …(2) }%0A%0A- Expected%0A+ Received%0A%0A@@ -1,6 +1,13 @@%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "description": "Report columns.",%0A+       "name": "columns",%0A+       "version": "0.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "undefined%0A  ",%0A        "type": "text",%0A@@ -10,6 +17,7 @@%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:105:49%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a completed call > a run that writes nothing answers one empty text item,line=137,column=45::AssertionError: expected { resultType: 'complete', …(3) } to deeply equal { …(2) }%0A%0A- Expected%0A+ Received%0A%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "calls",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": false,%0A+   "resultType": "complete",%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:137:45%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a failed call > answers the failure's report as text and its form as structured content,line=146,column=47::AssertionError: expected { resultType: 'complete', …(4) } to deeply equal { content: [ { …(2) } ], …(2) }%0A%0A- Expected%0A+ Received%0A%0A@@ -1,14 +1,21 @@%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "calls",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "Nothing is at \"x\". Read another path.%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": true,%0A+   "resultType": "complete",%0A    "structuredContent": {%0A      "exitCode": 65,%0A      "failure": {%0A        "code": "missing",%0A        "exitCode": 65,%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:146:47%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a failed call > a defect reads the generic defect message from a distributed build,line=169,column=45::AssertionError: expected { resultType: 'complete', …(4) } to deeply equal { content: [ { …(2) } ], …(2) }%0A%0A- Expected%0A+ Received%0A%0A@@ -1,14 +1,21 @@%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "calls",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "calls: Something went wrong.%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": true,%0A+   "resultType": "complete",%0A    "structuredContent": {%0A      "exitCode": 1,%0A      "failure": {%0A        "code": "internal",%0A        "exitCode": 1,%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:169:45%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a failed call > a failure whose view renders nothing answers one empty text item,line=180,column=46::AssertionError: expected { resultType: 'complete', …(4) } to deeply equal { …(3) }%0A%0A- Expected%0A+ Received%0A%0A@@ -1,13 +1,20 @@%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "calls",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": true,%0A+   "resultType": "complete",%0A    "structuredContent": {%0A      "exitCode": 1,%0A      "failure": {%0A        "code": "silent",%0A        "exitCode": 1,%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:180:46%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a failed call > a missing required argument reports by name%2C with an invalid-input form,line=191,column=48::AssertionError: expected { resultType: 'complete', …(4) } to deeply equal { content: [ { …(2) } ], …(2) }%0A%0A- Expected%0A+ Received%0A%0A@@ -1,14 +1,21 @@%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "calls",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "calls: Argument \"word\" requires a value. Supply a value for \"word\".%0A  ",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": true,%0A+   "resultType": "complete",%0A    "structuredContent": {%0A      "exitCode": 2,%0A      "failure": {%0A        "code": "invalid-input",%0A        "exitCode": 2,%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:191:48%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a failed call > a key outside the input schema is a tool execution error%2C and no run starts,line=220,column=70::AssertionError: expected { resultType: 'complete', …(3) } to deeply equal { Object (content, isError) }%0A%0A- Expected%0A+ Received%0A%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "name": "calls",%0A+       "version": "2.0.0",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "Tool \"echo\" takes no argument \"extra\". Use a property its input schema lists.",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": true,%0A+   "resultType": "complete",%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:220:70%0A%0A
+
+::error file=/Users/admin/hugi/workspace/typescript/packages/plugins/tests/mcp-calls.test.ts,title=packages/plugins/tests/mcp-calls.test.ts > a failed call > a hidden or control option's name is outside the input schema,line=233,column=76::AssertionError: expected { resultType: 'complete', …(3) } to deeply equal { Object (content, isError) }%0A%0A- Expected%0A+ Received%0A%0A  {%0A+   "_meta": {%0A+     "io.modelcontextprotocol/serverInfo": {%0A+       "description": "A fixture kit.",%0A+       "name": "kit",%0A+       "version": "1.2.3",%0A+     },%0A+   },%0A    "content": [%0A      {%0A        "text": "Tool \"read\" takes no argument \"internal\". Use a property its input schema lists.",%0A        "type": "text",%0A      },%0A    ],%0A    "isError": true,%0A+   "resultType": "complete",%0A  }%0A%0A ❯ packages/plugins/tests/mcp-calls.test.ts:233:76%0A%0A
+[ELIFECYCLE] Command failed with exit code 1.

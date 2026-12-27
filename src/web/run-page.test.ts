@@ -141,7 +141,7 @@ const lines = (count: number) =>
 describe('what it printed', () => {
   test('is the last 40 lines of the step that explains the run, and all of it on request', () => {
     const markup = runPart(finished({ steps: [step(1, 'failure')] }, [text(`${lines(49)}\n`)]));
-    const [all, tail] = markup.split('</details>');
+    const [all, tail] = (markup.split('What it printed</h2>')[1] ?? '').split('</details>');
     expect(all).toContain('Show all 49 lines');
     expect(all).toContain('<code>line 1 line 2');
     expect(tail).toContain('<code>line 10 ');

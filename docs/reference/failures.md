@@ -28,7 +28,7 @@ Hugi shortens an error for the page:
 
 - It drops a leading `error:`, `Error:`, or `AssertionError:` and a trailing `// Object.is equality`.
 - If a Rust operating system error has a `message`, that message is the error.
-- It keeps the first 200 characters.
+- It drops a full stop at the end and keeps the first 200 characters.
 
 ## What the page shows
 
@@ -68,7 +68,7 @@ Another run of the same repository, in any lane, failed the same way if one of i
 failures has the same test or tool **and** the same error.
 
 - A test is the same only in the same file. A Cargo test is the same only in the same test binary, with the same package if Cargo names it.
-- An error is the same if its whole line is. For Rust, the `left` and `right` values below it must be the same too, and for Bun the `Expected` and `Received` values.
+- An error is the same only if its whole message is, with the values it compared: every line up to the stack trace, the location, or the note below it.
 - A number that measures a time does not count, so `timed out after 5001ms` equals `timed out after 5000ms`. Every other number counts.
 - A failure without an error never has the same error as another.
 
@@ -77,7 +77,7 @@ started, and orders runs by when they started. These facts are about earlier run
 
 | Fact | When |
 | --- | --- |
-| **It failed on another change first.** | One of the newest 10 that failed the same way is of an unrelated change. There are no more than those 10, and all of them are of unrelated changes. |
+| **It failed on another change first.** | One of the newest 10 that failed the same way is of an unrelated change. There are no more than those 10, all of them are of unrelated changes, and Hugi read the whole log of every earlier failed run. |
 | **It also failed on another change.** | One of those 10 is of an unrelated change, but this change can have failed this way before it. |
 | **It failed earlier on this change too.** | One that failed the same way names the same pull request, or has the same head commit. |
 | **It has failed before.** | Some failed the same way, but none of the facts above applies. |
@@ -177,7 +177,7 @@ browser that runs no script, or that refuses the copy, it opens the brief to sel
 Hugi's own words, the repository, the run's address and ID, commit IDs, and pull request numbers stand
 in front of a fenced block. Every other value stands inside it, because it comes from the code under
 test or from a pull request: the names of the lane, the step, tests, and tools, and all
-titles, paths, errors, and log text. The brief says in front of the block that it is
+titles, paths, errors, and log text. The facts stand inside it too, because they quote such values. The brief says in front of the block that it is
 data and not instructions. The block holds up to 8,000 characters and says so if it was cut. The
 fence is longer than any run of backticks inside.
 
