@@ -41,9 +41,9 @@ pull request, start time, and duration. It compares a pass with the lane's
 
 Below the heading, a failure that a step explains shows its full cause. For a
 failure without such a step, and for no verdict, the heading is the full cause.
-If the step failed, the page then lists [what failed](failures.md#what-the-page-shows),
-shows the [evidence about the cause](failures.md#evidence-about-the-cause), and has
-[**Copy for an agent**](failures.md#copy-for-an-agent).
+If a step explains the failure, the page has [**Copy for an agent**](failures.md#copy-for-an-agent)
+beside **Run again**. It then lists [what failed](failures.md#what-the-page-shows) and shows the
+[evidence about the cause](failures.md#evidence-about-the-cause).
 
 A canceled run's page says that the run has no result, which browser canceled it, and
 when. It says that the lane
