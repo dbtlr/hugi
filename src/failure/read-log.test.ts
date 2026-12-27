@@ -276,11 +276,22 @@ describe('a log that names every failure', () => {
     const cargo = [
       cargoRuns('a-1111111111111111'),
       'test one ... FAILED',
+      'test result: FAILED. 0 passed; 1 failed; 0 ignored',
       'error: test failed, to rerun pass `-p a --lib`',
       cargoRuns('b-2222222222222222'),
     ];
     expect(isAll(...cargo)).toBe(true);
-    expect(isAll(...cargo, 'error: test failed, to rerun pass `-p b --lib`')).toBe(false);
+    // A binary that aborts has no result, whether a test of it had failed by then or not.
+    const rerun = 'error: test failed, to rerun pass `-p b --lib`';
+    expect(isAll(...cargo, rerun)).toBe(false);
+    expect(isAll(...cargo, 'test two ... FAILED', rerun)).toBe(false);
+  });
+
+  test('is not one of a Bun that stopped before its end', () => {
+    const bun = ['bun test v1.4.4 (38afee6c8)', 'a.test.ts:', '(fail) one', 'b.test.ts:'];
+    expect(isAll(...bun)).toBe(false);
+    expect(isAll(...bun, 'Ran 1 test across 1 file. [2.00ms]')).toBe(true);
+    expect(isAll(...bun, ...bun, 'Ran 1 test across 1 file. [2.00ms]')).toBe(false);
   });
 
   test('is not one in which two runners failed', () => {
@@ -339,6 +350,7 @@ describe('the same error', () => {
     expect(mise('404 Not Found')?.error).toBe('HTTP status error');
     expect(mise('404 Not Found')?.errorKey).not.toBe(mise('503 Unavailable')?.errorKey);
     expect(mise('404 Not Found')?.errorKey).toBe(mise('404 Not Found')?.errorKey);
+    expect(mise('no answer in 30.1s')?.errorKey).toBe(mise('no answer in 30.2s')?.errorKey);
   });
 
   test('can differ in the time it took', () => {
@@ -356,6 +368,13 @@ describe('the same error', () => {
 });
 
 const short = (error: string) => shortError({ error });
+
+test.each(['bun-assertion.log', 'bun-timeout.log', 'cargo-two.log', 'vitest-many.log', 'mise.log'])(
+  'Hugi reads every failure of the real log %s',
+  (name) => {
+    expect(readFailures(fixture(name)).isAll).toBe(true);
+  },
+);
 
 describe('an error for the page', () => {
   test('leaves out what says nothing about the failure', () => {

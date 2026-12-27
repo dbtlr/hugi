@@ -86,6 +86,15 @@ export function failedStep(run: FinishedRecord): RecordedStep | undefined {
   return step?.outcome === 'failure' || step?.outcome === 'timeout' ? step : undefined;
 }
 
+/** Whether a step besides `step` failed the run too, which the log of `step` says nothing of. */
+const hasOtherFailedStep = ({ steps }: FinishedRecord, step: RecordedStep) =>
+  steps.some(
+    (each) =>
+      each !== step &&
+      (each.outcome === 'failure' || each.outcome === 'timeout') &&
+      each.continuedOnError !== true,
+  );
+
 export type EvidenceReader = {
   /**
    * The evidence for a failed run among `runs`, newest first. `comparing` once the page has waited
@@ -196,9 +205,13 @@ const isSameFailure = (own: Failure, other: Failure) =>
 const isOtherError = (own: Failure, other: Failure) =>
   isSameTest(own, other) && own.errorKey !== undefined && other.errorKey !== undefined;
 
-/** Whether two failures of one run have the same error, or the system gave them the same one. */
+/** Errors that many causes share, so that one says nothing of another. */
+const GENERAL_ERROR = /\btimed out\b|\btime-?out\b|\bENOENT\b|\bNo such file or directory\b/iu;
+
+/** Whether two failures have one error, or the system gave them one, that names a cause. */
 const isSameCause = (one: Failure, two: Failure) =>
-  isSameError(one, two) || (one.systemError !== undefined && one.systemError === two.systemError);
+  !GENERAL_ERROR.test(one.error ?? '') &&
+  (isSameError(one, two) || (one.systemError !== undefined && one.systemError === two.systemError));
 
 /** Whether each failure is one of `known`, or has the same cause as one that is. */
 const areExplained = (failures: readonly Failure[], known: ReadonlySet<Failure>) =>
@@ -249,7 +262,7 @@ async function runFacts(
     return {
       kind,
       run: other.run,
-      ...(first === undefined || shared.length === own.failures.length
+      ...(first === undefined || (own.isAll && shared.length === own.failures.length)
         ? {}
         : { matched: { count: shared.length, name: first.name } }),
     };
@@ -289,7 +302,7 @@ async function runFacts(
     facts.push(fact(isOther ? 'other-error' : 'same-test', test, isSameTest));
   } else if (error !== undefined) {
     facts.push(fact('same-error', error, isSameError));
-  } else if (earlier.every(({ log }) => log?.isAll === true)) {
+  } else if (own.isAll && earlier.every(({ log }) => log?.isAll === true)) {
     facts.push({ kind: 'new', ...since });
   }
   const next = having(later, isSameFailure).at(-1);
@@ -371,7 +384,8 @@ export function createEvidenceReader(deps: EvidenceDeps): EvidenceReader {
     ]);
     const lane = laneFact(run, step, runs);
     return {
-      mayNotBeCause: touch?.kind === 'untouched' && others.isExplained,
+      mayNotBeCause:
+        touch?.kind === 'untouched' && others.isExplained && !hasOtherFailedStep(run, step),
       runs: others.facts,
       ...(touch === undefined ? {} : { touch }),
       ...(lane === undefined ? {} : { lane }),

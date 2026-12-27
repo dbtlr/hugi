@@ -44,11 +44,12 @@ function countOf({ failures, isAll }: LogFailures): string {
 export function headingError(read: LogFailures): string | undefined {
   const errors = new Set(read.failures.map(shortError));
   const [error] = errors;
-  if (errors.size === 1 && error !== undefined) {
+  if (read.isAll && errors.size === 1 && error !== undefined) {
     // Only a plain word loses its capital, not a name such as `TypeError`.
     return error.replace(/^[A-Z][a-z]*(?=\s|$)/u, (word) => word.toLowerCase());
   }
-  return read.failures.length > 1 ? countOf(read) : undefined;
+  const { length } = read.failures;
+  return length > 1 || (length === 1 && !read.isAll) ? countOf(read) : undefined;
 }
 
 const failureItem = (failure: Failure): SafeHtml => {

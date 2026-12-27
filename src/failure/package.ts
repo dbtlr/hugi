@@ -17,10 +17,11 @@ export function packageOf({ binary, cargoPackage, file }: Failure): string | und
     return undefined;
   }
   const directory = parts[at - 1] ?? '';
-  // A Rust test can panic in a helper of another crate, whose path says nothing of its own. An
-  // integration test's binary can have the name of another crate, so Cargo's own word comes first.
-  const crate = cargoPackage ?? binary;
-  const isOwn = crate === undefined || crateName(crate) === crateName(directory);
+  // A Rust test can panic in a helper of another crate, whose path says nothing of its own. The
+  // binary does not tell either: an integration test's can have the name of any crate.
+  const isOwn =
+    binary === undefined ||
+    (cargoPackage !== undefined && crateName(cargoPackage) === crateName(directory));
   return isOwn ? parts.slice(0, at).join('/') : undefined;
 }
 

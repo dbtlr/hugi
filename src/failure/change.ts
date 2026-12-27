@@ -73,7 +73,9 @@ export function createChanges(history: History, runs: readonly RunRecord[]): Cha
     if (own === undefined || own.isWhole) {
       return own;
     }
-    const number = numberIn(SQUASHED, own.tested.title);
+    // A merge can end in a number too, but it adds more than a squash does.
+    const number =
+      own.tested.parents.length === 1 ? numberIn(SQUASHED, own.tested.title) : undefined;
     const source =
       number === undefined
         ? undefined

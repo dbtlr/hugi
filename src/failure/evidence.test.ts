@@ -32,6 +32,8 @@ type Ran = {
   readonly change?: number;
   readonly step?: string;
   readonly outcome?: 'timeout';
+  /** Another step that failed too. */
+  readonly alsoFailed?: 'allowed' | 'not-allowed';
   readonly lane?: string;
   readonly repository?: string;
 };
@@ -59,6 +61,16 @@ function recordOf(ran: Ran): FinishedRecord {
         name: ran.step ?? 'Test',
         outcome: isPass ? 'success' : (ran.outcome ?? 'failure'),
       },
+      ...(ran.alsoFailed === undefined
+        ? []
+        : [
+            {
+              index: 2,
+              name: 'Lint',
+              outcome: 'failure',
+              ...(ran.alsoFailed === 'allowed' ? { continuedOnError: true as const } : {}),
+            },
+          ]),
     ],
     verdict: isPass ? 'pass' : 'fail',
     ...(ran.change === undefined ? {} : { pullRequest: pullRequest(ran.change) }),
@@ -202,6 +214,7 @@ const cargoLog = (...panics: string[][]) =>
   [
     '     Running unittests src/lib.rs (target/debug/deps/a-1111111111111111)',
     ...panics.flat(),
+    'test result: FAILED. 0 passed; 1 failed; 0 ignored',
     'error: test failed, to rerun pass `-p a --lib`',
   ].join('\n');
 
@@ -221,7 +234,28 @@ const mayNotBe = async (own: string, ...earlier: string[]) =>
     )
   ).mayNotBeCause;
 
+test('a second step that failed is not explained by the first', async () => {
+  const other: Ran = { change: 2, daysAgo: 1, id: 'b', log: logOf(FLAKE) };
+  const isCleared = async (alsoFailed: Ran['alsoFailed']) =>
+    (await evidenceOf([other], alsoFailed === undefined ? {} : { alsoFailed })).mayNotBeCause;
+  expect(await isCleared(undefined)).toBe(true);
+  expect(await isCleared('allowed')).toBe(true);
+  expect(await isCleared('not-allowed')).toBe(false);
+});
+
 describe('several failures', () => {
+  test.each([
+    'this test timed out after 5000ms',
+    'Error: Timeout',
+    'ENOENT: no such file',
+    'No such file or directory',
+  ])('are not explained by an error as general as %s', async (general) => {
+    const flake = `packages/z/src/z.test.ts: opens a port: ${general.replace(': ', ', ')}`;
+    const other = `packages/z/src/b.test.ts: counts: ${general.replace(': ', ', ')}`;
+    expect(await mayNotBe(logOf(flake, other), logOf(flake))).toBe(false);
+    expect(await mayNotBe(logOf(flake), logOf(flake))).toBe(true);
+  });
+
   const NEW = 'packages/z/src/b.test.ts: counts';
 
   test('are all explained before the change may not be the cause', async () => {
@@ -322,6 +356,12 @@ describe('the same failure in other runs', () => {
     expect(factsOf(evidence)).toEqual(['same-test b']);
   });
 
+  test('is not called new, and is counted, when Hugi did not read every failure of this run', async () => {
+    expect(factsOf(await evidenceOf([], { cut: true }))).toEqual([]);
+    const [fact] = (await evidenceOf([same('other', 1, 2)], { cut: true })).runs;
+    expect(fact).toMatchObject({ matched: { count: 1, name: 'opens a port' } });
+  });
+
   test('says which of several failures it is', async () => {
     const both = logOf('packages/z/src/a.test.ts: adds: no', FLAKE);
     const [fact] = (await evidenceOf([same('other', 1, 2)], { log: both })).runs;
@@ -364,6 +404,7 @@ const cargo = (path: string, rerun: string) =>
     'test one ... FAILED',
     `thread 'one' (1) panicked at ${path}:4:5:`,
     'boom',
+    'test result: FAILED. 0 passed; 1 failed; 0 ignored',
     rerun,
   ].join('\n');
 
@@ -400,6 +441,12 @@ describe('whether the change touches the failing code', () => {
       packages: ['crates/norn-serve'],
     });
     expect(await touch('crates/test-support/src/port.rs')).toBeUndefined();
+    // An integration test's binary can have the name of the crate that it tests.
+    const unnamed = cargo(
+      'crates/norn-serve/src/start.rs',
+      'error: test failed, to rerun pass `--lib`',
+    );
+    expect((await evidenceOf([], { log: unnamed })).touch).toBeUndefined();
   });
 });
 

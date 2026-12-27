@@ -183,6 +183,9 @@ const BUN_DURATION = / \[\d{1,12}(?:\.\d{1,4})?m?s\]$/u;
 /** A stack frame, which ends in its place. */
 const isFrame = (line: string) => /^\s+at /u.test(line) && /:\d{1,9}\)?$/u.test(line);
 
+/** The line that ends Bun's output, unless something stopped it first. */
+const BUN_END = /^Ran \d{1,9} tests? across /u;
+
 const isBunEnd = (line: string) => isFrame(line) || line.startsWith('::') || BUN_RESULT.test(line);
 
 /** The file that a line says Bun goes on to, if it does; without a path if Hugi cannot be sure. */
@@ -201,11 +204,19 @@ const readBun: Reader = (log, found) => {
   let file: string | undefined;
   let errorAt: number | undefined;
   let isSummary = false;
+  /** Whether a run of Bun has begun and not ended. */
+  let isOpen = false;
   for (const [index, line] of lines.entries()) {
     if (line === '# Unhandled error between tests') {
       found.miss();
     } else if (line.startsWith('bun test v')) {
       isSummary = false;
+      if (isOpen) {
+        found.miss();
+      }
+      isOpen = true;
+    } else if (BUN_END.test(line)) {
+      isOpen = false;
     } else if (BUN_SUMMARY.test(line)) {
       isSummary = true;
     }
@@ -236,6 +247,9 @@ const readBun: Reader = (log, found) => {
       const next = bunFileOf(line);
       file = next === undefined ? file : next.path;
     }
+  }
+  if (isOpen) {
+    found.miss();
   }
 };
 
@@ -283,6 +297,8 @@ const readCargo: Reader = (log, found) => {
   let failed = new Map<string, number>();
   let panics = new Map<string, { readonly line: number; readonly path: string }>();
   let cargoPackage: string | undefined;
+  /** Whether the binary came to its end, which it does not if a test aborts it. */
+  let hasResult = false;
   const endBinary = () => {
     for (const [name, line] of failed) {
       const panic = panics.get(name);
@@ -300,6 +316,7 @@ const readCargo: Reader = (log, found) => {
     failed = new Map();
     panics = new Map();
     cargoPackage = undefined;
+    hasResult = false;
   };
   for (const [index, line] of log.cut.entries()) {
     const next = binaryOf(line);
@@ -313,9 +330,10 @@ const readCargo: Reader = (log, found) => {
       if (failed.size < MOST_FAILURES && !failed.has(name)) {
         failed.set(name, index);
       }
+    } else if (line.startsWith('test result: ')) {
+      hasResult = true;
     } else if (line.startsWith(CARGO_RERUN)) {
-      if (failed.size === 0) {
-        // The binary ended before it could say which test failed.
+      if (!hasResult) {
         found.miss();
       }
       cargoPackage ??= /^-p (?<name>[^\s`]+)/u.exec(line.slice(CARGO_RERUN.length))?.groups?.name;
@@ -351,7 +369,9 @@ const readMise: Reader = ({ cut: lines, whole }, found) => {
         line: index,
         name,
         ...shown,
-        ...(shown.error === undefined ? {} : { errorKey: keyOf(cause.trim()) }),
+        ...(shown.error === undefined
+          ? {}
+          : { errorKey: keyOf(cause.trim().replaceAll(TIME, '#')) }),
       });
     }
   }

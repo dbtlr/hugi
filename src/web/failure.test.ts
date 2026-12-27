@@ -101,6 +101,11 @@ describe('the heading of a failed run', () => {
     expect(headingOf(page(log, { cut: true }))).toBe('Port probe failed: at least 2 tests');
   });
 
+  test('gives no error for all when Hugi read only some', () => {
+    const log = 'a.test.ts:\nerror: a\n(fail) one\n# Unhandled error between tests';
+    expect(headingOf(page(log))).toBe('Port probe failed: at least 1 test');
+  });
+
   test('keeps a name as it is written', () => {
     const log = 'a.test.ts:\nerror: TypeError: x is not a function\n(fail) one';
     expect(headingOf(page(log))).toBe('Port probe failed: TypeError: x is not a function');

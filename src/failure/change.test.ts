@@ -268,6 +268,18 @@ test('a branch that merged main keeps its own change, although main is what the 
   expect(await read.isUnrelated(current, earlier)).toBe(false);
 });
 
+test('a merge of main into a branch is not a squash merge, although its title names one', async () => {
+  const { changes, commit, git, testedMerge } = await story();
+  await git('checkout', '--quiet', '-b', 'forty-two');
+  const docs = await commit('docs: x', 'docs/x.md');
+  const recorded = run({ head: docs, merge: await testedMerge(docs) }, 42);
+  await git('checkout', '--quiet', '-b', 'seven', 'main');
+  await commit('feat: change a', 'packages/a/src/a.ts');
+  await git('merge', '--quiet', '--no-ff', '-m', 'Merge main into seven (#42)', 'forty-two');
+  const current = run({ head: await git('rev-parse', 'HEAD') });
+  expect(await changes([current, recorded]).of(current)).toMatchObject({ isWhole: false });
+});
+
 test('a merged pull request on the default branch is a whole change', async () => {
   const { changes, commit, git } = await story();
   await git('checkout', '--quiet', '-b', 'seven');
