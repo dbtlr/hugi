@@ -27,9 +27,11 @@ const BRIEF_LIMIT = 8000;
 
 const NOTHING: LogFailures = { failures: [], isAll: false };
 
-/** What the log of the step that explains a run says. */
-export const readLogView = (log: StepLogView | undefined): LogFailures =>
-  log?.kind === 'text' ? failuresOf(log) : NOTHING;
+/** What the log of the step that failed a run says. */
+export const readLogView = (
+  step: RecordedStep | undefined,
+  log: StepLogView | undefined,
+): LogFailures => (step !== undefined && log?.kind === 'text' ? failuresOf(step, log) : NOTHING);
 
 /** `19 tests`, or `at least 19 tests` when Hugi did not see them all. */
 function countOf({ failures, isAll }: LogFailures): string {
@@ -72,7 +74,9 @@ export function failedSection(read: LogFailures): HtmlValue {
       ${
         rest.length > 0 &&
         html`<details>
-          <summary class="link">Show all ${countOf(read)}</summary>
+          <summary class="link">
+            ${read.isAll ? 'Show all' : 'Show more of'} ${countOf(read)}
+          </summary>
           <ul>
             ${rest.map(failureItem)}
           </ul>
@@ -107,10 +111,18 @@ const LEADS: Readonly<Record<Exclude<RunFact['kind'], 'new'>, string>> = {
   also: 'It also failed on another change.',
   before: 'It has failed before.',
   first: 'It failed on another change first.',
+  'other-error': 'The same test failed before, with another error.',
   'same-error': 'The same error appeared before, in another test.',
-  'same-test': 'The same test failed before, with another error.',
+  'same-test': 'The same test failed before.',
   since: 'It has failed since.',
   'this-change': 'It failed earlier on this change too.',
+};
+
+/** What the named failure did in the other run, unless it failed the same way there. */
+const MATCHED_VERBS: Partial<Record<RunFact['kind'], string>> = {
+  'other-error': 'failed on',
+  'same-error': 'has that error, as on',
+  'same-test': 'failed on',
 };
 
 /** The change that another run tested, linked to that run, and when it started. */
@@ -138,20 +150,19 @@ function runFactOf(view: View, run: RunRecord, read: LogFailures, fact: RunFact)
   }
   const { kind, matched } = fact;
   const other = otherRun(view, run, fact.run);
-  const lead = LEADS[kind];
+  const isTool = read.failures[0]?.kind === 'tool';
+  const lead = isTool ? LEADS[kind].replace('test', 'tool') : LEADS[kind];
   if (matched === undefined) {
     return { lead, rest: ['That was on ', ...other] };
   }
-  const verb = { 'same-error': 'has that error, as on', 'same-test': 'failed on' };
-  const does =
-    kind === 'same-error' || kind === 'same-test' ? verb[kind] : 'failed the same way on';
+  const { length } = read.failures;
   return {
     lead,
     rest: [
       { code: matched.name },
-      ` ${does} `,
+      ` ${MATCHED_VERBS[kind] ?? 'failed the same way on'} `,
       ...other,
-      ` That is ${matched.count} of the ${read.failures.length} failures here.`,
+      ` That is ${matched.count} of ${read.isAll ? 'the' : 'at least'} ${length} failures here.`,
     ],
   };
 }
@@ -184,22 +195,20 @@ function touchFact(touch: Touch, read: LogFailures): Fact {
       };
 }
 
-function timesOf(count: number): string {
-  return { 1: 'once', 2: 'twice' }[count] ?? `${count} times`;
-}
-
 const LANE_LEADS: Readonly<Record<LaneFact['kind'], string>> = {
-  once: 'The lane has not failed otherwise.',
-  'other-ways': 'The lane has failed in other ways too.',
-  'this-step': 'The lane fails only at this step.',
+  once: 'Up to this run, the lane had not failed otherwise.',
+  'other-ways': 'Up to this run, the lane also failed in other ways.',
+  'this-step': 'Up to this run, the lane failed only at this step.',
 };
 
 function laneFactOf(view: View, { failed, kind, runs, since }: LaneFact): Fact {
   const period =
-    since === undefined ? 'In 30 days' : `Since ${shortWhen(new Date(since), view.now)}`;
+    since === undefined ? 'in 30 days' : `since ${shortWhen(new Date(since), view.now)}`;
   return {
     lead: LANE_LEADS[kind],
-    rest: [`${period} it has failed ${timesOf(failed)} in ${runs} runs.`],
+    rest: [
+      `That is ${failed} failure${failed === 1 ? '' : 's'} in ${runs} runs ${period}, this one included.`,
+    ],
   };
 }
 
@@ -208,15 +217,24 @@ function loadFact(view: View, run: FinishedRecord): Fact | undefined {
   const start = run.host?.start;
   const load = start?.loadAverage?.m1;
   const usual = view.paces.loadOf(laneOf(run), run.startedAt);
-  const usually = usual === undefined ? [] : [`${usual.toFixed(1)} is usual for this lane.`];
-  const reading = saturationOf(start, view.loadLimit);
-  if (reading.kind === 'saturated') {
-    return {
-      lead: 'The Mac was busy.',
-      rest: [[`It started at ${reading.reading}.`, ...usually].join(' ')],
-    };
+  const usually =
+    load === undefined || usual === undefined
+      ? []
+      : [`${usual.toFixed(1)} is usual for this lane.`];
+  if (saturationOf(start, view.loadLimit).kind === 'saturated') {
+    const pressure = start?.memoryPressure;
+    const words = [
+      ...(load === undefined ? [] : [`Its load was ${load.toFixed(1)} at the start.`]),
+      ...usually,
+      ...(pressure === undefined || pressure === 'normal' || pressure === 1
+        ? []
+        : [
+            `Memory pressure was ${typeof pressure === 'number' ? `level ${pressure}` : pressure}.`,
+          ]),
+    ];
+    return { lead: 'The Mac was busy.', rest: [words.join(' ')] };
   }
-  return load === undefined || usual === undefined
+  return load === undefined || usually.length === 0
     ? undefined
     : { lead: `The Mac’s load was ${load.toFixed(1)} at the start.`, rest: usually };
 }
@@ -324,10 +342,10 @@ function briefOf(
   data: FinishedData,
   step: RecordedStep,
   log: StepLogView | undefined,
+  read: LogFailures,
 ): string {
   const { address, record } = data;
   const { commit, detail, lane, pullRequest, reason, repository, runId } = record;
-  const read = readLogView(log);
   const { facts, heading, note } = saidOf(view, data, read);
   const more = read.failures.length - LISTED;
   const failed = read.failures.slice(0, LISTED).map((failure) => {
@@ -387,11 +405,12 @@ export function briefAction(
   data: FinishedData,
   step: RecordedStep,
   log: StepLogView | undefined,
+  read: LogFailures,
 ): SafeHtml {
   return html`<details class="brief" id="brief-${data.record.runId}">
     <summary class="ghostbtn" id="copy-${data.record.runId}">
       <span role="status">Copy for an agent</span>
     </summary>
-    <pre tabindex="0">${briefOf(view, data, step, log)}</pre>
+    <pre tabindex="0">${briefOf(view, data, step, log, read)}</pre>
   </details>`;
 }

@@ -171,12 +171,16 @@ const EVIDENCE: Evidence = {
 };
 const LOG = fixture('cargo-two.log');
 
-const loadAt = (m1: number) => ({
-  start: { loadAverage: { m1, m15: m1, m5: m1 }, takenAt: STARTED.toISOString() },
+const loadAt = (m1: number, memoryPressure: 'normal' | 'warning' = 'normal') => ({
+  start: { loadAverage: { m1, m15: m1, m5: m1 }, memoryPressure, takenAt: STARTED.toISOString() },
 });
 
-const wordsAt = (m1: number, runs: readonly FinishedRecord[]) => {
-  const run = record({ host: loadAt(m1) });
+const wordsAt = (
+  m1: number,
+  runs: readonly FinishedRecord[],
+  memoryPressure?: 'normal' | 'warning',
+) => {
+  const run = record({ host: loadAt(m1, memoryPressure) });
   const data: RunPageData = {
     evidence: EVIDENCE,
     kind: 'finished',
@@ -199,7 +203,7 @@ describe('the evidence', () => {
       'This change does not touch that code. The tests are in crates/norn-serve, where it changes no files.',
     );
     expect(words).toContain(
-      'The lane fails only at this step. In 30 days it has failed twice in 324 runs.',
+      'Up to this run, the lane failed only at this step. That is 2 failures in 324 runs in 30 days, this one included.',
     );
     expect(markup).toContain(`<a href="/runs/${OTHER.runId}">#540</a>`);
   });
@@ -218,7 +222,7 @@ describe('the evidence', () => {
     expect(words).toContain('Dec 1');
     expect(words).toContain('This change touches that code. It changes 2 files in packages/a.');
     expect(words).toContain(
-      'The lane has not failed otherwise. Since Dec 1 it has failed once in 12 runs.',
+      'Up to this run, the lane had not failed otherwise. That is 1 failure in 12 runs since Dec 1, this one included.',
     );
   });
 
@@ -234,7 +238,12 @@ describe('the evidence', () => {
     );
     expect(wordsAt(4.3, passes)).toContain('The Mac’s load was 4.3 at the start. 2.2 is usual');
     expect(wordsAt(4.3, [])).not.toContain('load');
-    expect(wordsAt(27.1, [])).toContain('The Mac was busy.');
+    expect(wordsAt(27.1, passes)).toContain(
+      'The Mac was busy. Its load was 27.1 at the start. 2.2 is usual for this lane.',
+    );
+    expect(wordsAt(1.2, passes, 'warning')).toContain(
+      'The Mac was busy. Its load was 1.2 at the start. 2.2 is usual for this lane. Memory pressure was warning.',
+    );
   });
 
   test('is still being compared, or could not be found', () => {
@@ -243,6 +252,30 @@ describe('the evidence', () => {
     );
     expect(page(LOG)).not.toContain('What Hugi knows');
   });
+});
+
+test('a tool that failed before is not called a test', () => {
+  const evidence: Evidence = { mayNotBeCause: false, runs: [{ kind: 'other-error', run: OTHER }] };
+  const words = sectionOf(
+    page(fixture('mise.log'), { evidence }),
+    'What Hugi knows about this failure',
+  );
+  expect(words).toContain('The same tool failed before, with another error.');
+});
+
+test('the counts beside a fact say at least when Hugi did not see every failure', () => {
+  const words = sectionOf(
+    page(LOG, { cut: true, evidence: EVIDENCE }),
+    'The change may not be the cause',
+  );
+  expect(words).toContain('That is 1 of at least 2 failures here.');
+});
+
+test('a hostile log holds up a page no longer than another of its size', () => {
+  const log = `${'test a ... FAILED\n'.repeat(100)}thread 'a' panicked at b:1:2:\nc${'\n'.repeat(1024 * 1024)}`;
+  const started = performance.now();
+  page(log);
+  expect(performance.now() - started).toBeLessThan(500);
 });
 
 describe('the brief for an agent', () => {

@@ -11,18 +11,23 @@ statuses, and `hugi logs` do not use any of this.
 ## What Hugi reads from the log
 
 Hugi reads the [log text](run-page.md#log-text) of that step, so only its last 1 MiB. It
-tries these formats in order and uses the first that finds a failure.
+tries these formats in order and uses the first that finds a failure. If a later format
+finds one too, two runners failed, and Hugi did not read every failure.
 
 | Format | What failed | Error |
 | --- | --- | --- |
 | Vitest | Each `FAIL` line below the `Failed Tests` or `Failed Suites` heading: the file and the test, or the file alone if it did not load. | The first line below it that is neither blank nor another `FAIL` line. |
 | Bun | Each `(fail)` line, with the file whose tests ran then. | The timeout on the line below it. Without one, the last line since the previous result that starts with `error:`. |
 | Cargo | Each `test <name> ... FAILED` line, with the test binary that ran then. The hash that Cargo adds to the binary's name does not count. | The first line of the test's panic message. |
-| mise | Each tool on a line with `✗` and `failed:`, if mise also printed `mise ERROR`. | The text after the first `failed:`, up to the next colon or semicolon. |
+| mise | Each tool on a line with `✗` and `failed:`, if mise also printed `mise ERROR`. | The text after the first `failed:`. The page shows it up to the next colon or semicolon. |
 
 Bun repeats its failures in a summary at the end, which Hugi skips. A test that a log names
 twice counts once. Hugi keeps the first 100 failures of a log. A failure can have no error, such as
 a Rust test that returns `Err`.
+
+Something can also break without a failed test: a file that does not load in Bun, an
+unhandled error in Vitest, a Cargo test binary that aborts, or whatever ran when a step timed out.
+Hugi then did not read every failure.
 
 Hugi shortens an error for the page:
 
@@ -43,8 +48,9 @@ Test source failed: 19 tests
 ```
 
 Below the full cause, the page lists the first three failures, each with its test or tool,
-its file, and its error. A control with the total number opens the rest. If Hugi read
-only part of the log, or reached 100 failures, each number is `at least` that many.
+its file, and its error. A control with the total number opens the rest. If Hugi did
+not [read every failure](#what-hugi-reads-from-the-log), each number is `at least` that many. That
+includes a log that was cut, and one with 100 failures.
 
 **What it printed** starts 10 lines before the first error, or before the first line that
 names a failure if there is no error. It shows up to 40 lines, and marks the lines that
@@ -57,7 +63,7 @@ shows the last 40 lines.
 
 The facts stand under one of two headings.
 
-- **The change may not be the cause**, if an earlier run of an [unrelated change](#unrelated-changes) failed the same way **and** this change does not touch the failing code. Both facts must be on the page.
+- **The change may not be the cause**, if unrelated changes [explain every failure](#failures-that-are-explained) **and** this change does not touch the failing code. The facts for both must be on the page.
 - **What Hugi knows about this failure**, in every other case.
 
 The page shows the facts in the order of the sections below.
@@ -71,19 +77,20 @@ failures has the same test or tool **and** the same error.
 - An error is the same only if its whole message is, with the values it compared: every line up to the stack trace, the location, or the note below it.
 - A number that measures a time does not count, so `timed out after 5001ms` equals `timed out after 5000ms`. Every other number counts.
 - A failure without an error never has the same error as another.
+- For mise, the message is all of the text after the first `failed:`.
 
 Hugi compares the failed runs that it still has. It starts 30 days before this run
 started, and orders runs by when they started. These facts are about earlier runs. All that apply are shown.
 
 | Fact | When |
 | --- | --- |
-| **It failed on another change first.** | One of the newest 10 that failed the same way is of an unrelated change. There are no more than those 10, all of them are of unrelated changes, and Hugi read the whole log of every earlier failed run. |
+| **It failed on another change first.** | One of the newest 10 that failed the same way is of an unrelated change. There are no more than those 10, all of them are of unrelated changes, and Hugi [read every failure](#what-hugi-reads-from-the-log) of every earlier failed run. |
 | **It also failed on another change.** | One of those 10 is of an unrelated change, but this change can have failed this way before it. |
 | **It failed earlier on this change too.** | One that failed the same way names the same pull request, or has the same head commit. |
 | **It has failed before.** | Some failed the same way, but none of the facts above applies. |
-| **The same test failed before, with another error.** | None failed the same way, but one has a failure with the same test or tool. |
+| **The same test failed before, with another error.** | None failed the same way, but one has a failure with the same test or tool. If Hugi could not read both errors, the fact does not say `with another error`. |
 | **The same error appeared before, in another test.** | None failed the same way or has the same test or tool, but one has a failure with the same error. |
-| **This failure is new to Hugi.** | None of the facts above applies, and Hugi read the whole log of every earlier failed run and found fewer than 100 failures in each. The fact gives the date from which Hugi has runs of the repository, or 30 days. |
+| **This failure is new to Hugi.** | None of the facts above applies, and Hugi read every failure of every earlier failed run. The fact gives the date from which Hugi has runs of the repository, or 30 days. |
 
 Each fact about another run names its change and when it started, and links to the newest such run.
 The change is its pull request, or its head commit if the run names none. If this run has several
@@ -94,6 +101,16 @@ later failure never counts as evidence that this change is not the cause. This c
 can be in the later run.
 
 If the log has no failure that Hugi can read, the page has none of these facts.
+
+### Failures that are explained
+
+Unrelated changes explain a failure if it failed the same way in an earlier run of an
+[unrelated change](#unrelated-changes). They also explain a failure that has the same error as
+one of those. Two Rust errors are the same for this if the operating system gave the
+same message, whatever the test says around it.
+
+So one known failure cannot clear a change that broke other tests. Hugi looks at the newest
+10 runs that failed the same way.
 
 ### Whether the change touches the failing code
 
@@ -108,12 +125,13 @@ path in front of the first `src`, `test`, or `tests` directory.
 | `packages/host/e2e/start.test.ts` | Unknown, because no such directory marks where the package starts. |
 
 A Rust test can panic in a helper of another crate. So Hugi knows the package of a Cargo
-test only if its directory has the name of the test binary, or of the package that Cargo
-says to run again with `-p` for that binary. Hugi drops the path of the workspace in the VM from a file's
-path. It does not know the package of any other absolute path.
+test only if its directory has the name of the package that Cargo says to run again with
+`-p` for that binary. If Cargo names none, the name of the test binary counts. Hugi drops the
+path of the workspace in the VM from a file's path. It does not know the package of any other
+absolute path.
 
 - **This change touches that code** names the file, or the number of files in the package.
-- **This change does not touch that code** names the packages. Hugi must know [the whole change](#this-change) and the package of every failure. It must have read the whole log and found fewer than 100 failures.
+- **This change does not touch that code** names the packages. Hugi must know [the whole change](#this-change) and the package of every failure. It must also have [read every failure](#what-hugi-reads-from-the-log).
 
 A log can give a path from a directory below the repository's root. So a changed file is
 the failing file if its path ends with that file's path. It is in the package if the
@@ -131,25 +149,26 @@ runs, and the period. The period is shorter if Hugi has no older runs of the rep
 
 | Failed runs | Fact |
 | --- | --- |
-| This one only. | **The lane has not failed otherwise.** |
-| Several, all explained by a step with this name. | **The lane fails only at this step.** |
-| Any other. | **The lane has failed in other ways too.** |
+| This one only. | **Up to this run, the lane had not failed otherwise.** |
+| Several, all explained by a step with this name. | **Up to this run, the lane failed only at this step.** |
+| Any other. | **Up to this run, the lane also failed in other ways.** |
 
 ### The Mac's load
 
 If Hugi knows them, the page gives the [load at the start](records.md#host-load) and the
 load that is [usual for the lane](dashboard.md#usual-pace). The fact is **The Mac was busy**
 if the host was not [quiet](coordinator.md#quiet-host-waits) at the start, by the same rule and the
-limit that is configured now. That fact needs no usual load.
+limit that is configured now. That fact needs no usual load, and gives the memory pressure if it
+was above normal.
 
 ## This change
 
 | Run | The change |
 | --- | --- |
 | Pull request | What the tested merge adds to its first parent, the base. |
-| Push of a merge commit | What the commit adds to its first parent. |
+| Push of a merge commit with a title that starts with `Merge pull request #<number>` | What the commit adds to its first parent. |
 | Push of a commit with a title that ends in `(#<number>)`, as a squash merge leaves it | What the commit adds to its first parent, and the change of the newest run that records that pull request. Without such a run, Hugi does not know the whole change. |
-| Any other push | Hugi does not know the whole change. A rebase merge puts several commits on the branch, and only the last one is tested. |
+| Any other push | Hugi does not know the whole change. A rebase merge puts several commits on the branch, and only the last one is tested. In a merge of `main` into a branch, the first parent is the branch itself. |
 
 If Hugi does not know the whole change, it calls no other change unrelated. It can still say that
 the tested commit touches the failing code.

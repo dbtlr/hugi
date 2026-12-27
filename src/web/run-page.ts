@@ -1,9 +1,9 @@
-import { failedStep } from '../failure/evidence';
-import type { LogFailures } from '../failure/evidence';
 /**
  * One run's page (docs/reference/run-page.md), beside the run list. Every value from a record or a
  * log goes through `html`, which escapes it.
  */
+import { failedStep } from '../failure/evidence';
+import type { LogFailures } from '../failure/evidence';
 import { canceledStep, explainingStep, isCanceled } from '../runs/describe';
 import type {
   AskedBy,
@@ -388,7 +388,7 @@ function finishedBody(
   const step = explainingStep(run);
   const log = step && logs[run.steps.indexOf(step)];
   const failed = failedStep(run);
-  const read = readLogView(failed && log);
+  const read = readLogView(failed, log);
   const heading = headingOf(run, step, read);
   // A cause that is the whole heading is not repeated below it.
   const lede = (run.verdict === 'fail' && step !== undefined) || run.verdict === 'pass';
@@ -396,7 +396,7 @@ function finishedBody(
     body: html`${crumbOf(view, run)}
       <h1>${heading}</h1>
       ${lede && ledeOf(view, run)}
-      ${runActions(view, run, failed && briefAction(view, data, failed, log))}
+      ${runActions(view, run, failed && briefAction(view, data, failed, log, read))}
       ${cancelNote(view, run)} ${failedSection(read)} ${failed && evidenceSection(view, data, read)}
       ${step && !isCanceled(run) && printedSection(step, log, read)} ${timeSection(view, run, logs)}
       ${macSection(view, run)} ${ranSection(view, run)}`,

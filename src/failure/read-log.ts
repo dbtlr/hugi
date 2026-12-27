@@ -9,7 +9,7 @@ import { GUEST_RUNNER_PATHS } from '../vm/guest-paths';
 /** The most failures kept of one log. */
 export const MOST_FAILURES = 100;
 
-/** The most of a line that a reader looks at. */
+/** The most of a line that a reader matches. A message is compared to the end of its lines. */
 const LINE_LIMIT = 2000;
 
 const NAME_LIMIT = 500;
@@ -30,6 +30,8 @@ export type Failure = {
   readonly error?: string;
   /** Equal for two errors with the same whole message, but for the times in it. */
   readonly errorKey?: string;
+  /** What the operating system said, if the error is one of its errors in Rust. */
+  readonly systemError?: string;
   /** The log's lines, from 0, that name the failure and its error. */
   readonly line: number;
   readonly errorLine?: number;
@@ -37,8 +39,8 @@ export type Failure = {
 
 export type ReadFailures = {
   readonly failures: readonly Failure[];
-  /** The log named so many that Hugi did not keep them all, or may not have. */
-  readonly isFull: boolean;
+  /** Whether these are all, as far as the log says: no limit was reached, and nothing else broke. */
+  readonly isAll: boolean;
 };
 
 /** An error's message as a reader found it: its lines, and where it starts. */
@@ -56,8 +58,15 @@ function workspacePath(path: string): string | undefined {
 /** An amount of time, whose number says nothing about which error it is. */
 const TIME = /\b\d+(?:\.\d+)?\s?(?:ns|[µu]s|ms|s|secs?|seconds?|mins?|minutes?)\b/gu;
 
-function errorOf(message: Message | undefined): Pick<Failure, 'error' | 'errorKey' | 'errorLine'> {
-  const first = message?.lines[0]?.trim();
+/** The `message` of a Rust operating system error. */
+const OS_MESSAGE = /\bOs \{ code: \d+, kind: \w+, message: "(?<message>[^"]*)" \}/u;
+
+const keyOf = (text: string) => new Bun.CryptoHasher('sha256').update(text).digest('hex');
+
+function errorOf(
+  message: Message | undefined,
+): Pick<Failure, 'error' | 'errorKey' | 'errorLine' | 'systemError'> {
+  const first = message?.lines[0]?.slice(0, LINE_LIMIT).trim();
   if (message === undefined || first === undefined || first === '') {
     return {};
   }
@@ -66,29 +75,31 @@ function errorOf(message: Message | undefined): Pick<Failure, 'error' | 'errorKe
     .join('\n')
     .trim()
     .replaceAll(TIME, '#');
+  const systemError = OS_MESSAGE.exec(first)?.groups?.message;
   return {
     error: first,
-    errorKey: new Bun.CryptoHasher('sha256').update(whole).digest('hex'),
+    errorKey: keyOf(whole),
     errorLine: message.line,
+    ...(systemError === undefined ? {} : { systemError }),
   };
 }
 
+/** A log's lines: whole, and as far as a reader matches them. */
+type Lines = { readonly whole: readonly string[]; readonly cut: readonly string[] };
+
 /** The message that starts at `from` and ends before the first line that `isEnd`. */
-function messageAt(
-  lines: readonly string[],
-  from: number,
-  isEnd: (line: string) => boolean,
-): Message {
+function messageAt({ cut, whole }: Lines, from: number, isEnd: (line: string) => boolean): Message {
   let end = from + 1;
-  while (end < lines.length && !isEnd(lines[end] ?? '')) {
+  while (end < cut.length && !isEnd(cut[end] ?? '')) {
     end += 1;
   }
-  return { line: from, lines: lines.slice(from, end) };
+  return { line: from, lines: whole.slice(from, end) };
 }
 
 /** Collects the failures of one log: each once, and no more than the limit. */
 function collector() {
   const found = new Map<string, Failure>();
+  let hasMissed = false;
   return {
     add: ({ name, ...rest }: Omit<Failure, 'id'>) => {
       const where = rest.binary === undefined ? rest.file : [rest.binary, rest.cargoPackage];
@@ -98,12 +109,17 @@ function collector() {
       }
     },
     failures: () => [...found.values()],
+    isAll: () => !hasMissed && found.size < MOST_FAILURES,
     isFull: () => found.size === MOST_FAILURES,
+    /** The log says that something broke that is no failed test or tool. */
+    miss: () => {
+      hasMissed = true;
+    },
   };
 }
 
 type Collector = ReturnType<typeof collector>;
-type Reader = (lines: readonly string[], found: Collector) => void;
+type Reader = (log: Lines, found: Collector) => void;
 
 const isVitestHeading = (line: string) =>
   line.startsWith('⎯') && (line.includes(' Failed Tests ') || line.includes(' Failed Suites '));
@@ -112,7 +128,14 @@ const isVitestFailure = (line: string) => line.startsWith(' FAIL  ');
 const isVitestEnd = (line: string) =>
   line.startsWith(' ❯ ') || line.startsWith('⎯') || isVitestFailure(line);
 
-const readVitest: Reader = (lines, found) => {
+/** A project's name, which Vitest puts before the file: in bars, or colored between spaces. */
+const VITEST_PROJECT = /^(?:\|[^|]*\| | [^ ]+(?: [^ ]+)* {2})/u;
+
+const readVitest: Reader = (log, found) => {
+  const lines = log.cut;
+  if (lines.some((line) => line.startsWith('⎯') && line.includes(' Unhandled Errors '))) {
+    found.miss();
+  }
   let index = lines.findIndex(isVitestHeading);
   while (index !== -1 && index < lines.length && !found.isFull()) {
     if (!isVitestFailure(lines[index] ?? '')) {
@@ -129,12 +152,11 @@ const readVitest: Reader = (lines, found) => {
     }
     const message =
       index < lines.length && !isVitestEnd(lines[index] ?? '')
-        ? messageAt(lines, index, isVitestEnd)
+        ? messageAt(log, index, isVitestEnd)
         : undefined;
     const error = errorOf(message);
     for (const line of named) {
-      // A project's name can stand in bars before the file.
-      const text = (lines[line] ?? '').slice(' FAIL  '.length).replace(/^\|[^|]*\| /u, '');
+      const text = (lines[line] ?? '').slice(' FAIL  '.length).replace(VITEST_PROJECT, '');
       const split = text.indexOf(' > ');
       const [path = ''] = (split === -1 ? text : text.slice(0, split)).split(' ', 1);
       const file = workspacePath(path);
@@ -151,21 +173,38 @@ const readVitest: Reader = (lines, found) => {
 };
 
 const BUN_RESULT = /^\((?<result>pass|fail|skip|todo)\) (?<name>.*)$/u;
-const BUN_FILE = /^(?:::group::)?(?<file>[^\s:]+\.[cm]?[jt]sx?):$/u;
+/** The line above a file's results. On GitHub's runner, they are a group. */
+const BUN_FILE = /^(?<group>::group::)?(?<file>[^\s:].*\.[cm]?[jt]sx?):$/u;
 const BUN_SUMMARY = /^\d{1,9} tests? (?:failed|skipped|todo):$/u;
 const BUN_TIMEOUT = '  ^ this test timed out after ';
 /** How long the test took, which Bun puts after its name. */
 const BUN_DURATION = / \[\d{1,12}(?:\.\d{1,4})?m?s\]$/u;
 
-const isBunEnd = (line: string) =>
-  /^\s+at /u.test(line) || line.startsWith('::') || BUN_RESULT.test(line);
+/** A stack frame, which ends in its place. */
+const isFrame = (line: string) => /^\s+at /u.test(line) && /:\d{1,9}\)?$/u.test(line);
 
-const readBun: Reader = (lines, found) => {
+const isBunEnd = (line: string) => isFrame(line) || line.startsWith('::') || BUN_RESULT.test(line);
+
+/** The file that a line says Bun goes on to, if it does; without a path if Hugi cannot be sure. */
+function bunFileOf(line: string): { readonly path?: string } | undefined {
+  const { file, group } = BUN_FILE.exec(line)?.groups ?? {};
+  if (file === undefined) {
+    return line.startsWith('::group::') ? {} : undefined;
+  }
+  // Outside a group, words that end in a file's name can be a test's own.
+  const path = group === undefined && /[\s:]/u.test(file) ? undefined : workspacePath(file);
+  return path === undefined ? {} : { path };
+}
+
+const readBun: Reader = (log, found) => {
+  const lines = log.cut;
   let file: string | undefined;
   let errorAt: number | undefined;
   let isSummary = false;
   for (const [index, line] of lines.entries()) {
-    if (line.startsWith('bun test v')) {
+    if (line === '# Unhandled error between tests') {
+      found.miss();
+    } else if (line.startsWith('bun test v')) {
       isSummary = false;
     } else if (BUN_SUMMARY.test(line)) {
       isSummary = true;
@@ -182,7 +221,7 @@ const readBun: Reader = (lines, found) => {
         name: (result.name ?? '').replace(BUN_DURATION, ''),
         ...(file === undefined ? {} : { file }),
         ...errorOf(
-          timeout ?? (errorAt === undefined ? undefined : messageAt(lines, errorAt, isBunEnd)),
+          timeout ?? (errorAt === undefined ? undefined : messageAt(log, errorAt, isBunEnd)),
         ),
       });
       if (found.isFull()) {
@@ -194,8 +233,8 @@ const readBun: Reader = (lines, found) => {
     } else if (line.startsWith('error:')) {
       errorAt = index;
     } else {
-      const path = BUN_FILE.exec(line)?.groups?.file;
-      file = path === undefined ? file : workspacePath(path);
+      const next = bunFileOf(line);
+      file = next === undefined ? file : next.path;
     }
   }
 };
@@ -205,9 +244,9 @@ const CARGO_RERUN = 'error: test failed, to rerun pass `';
 const CARGO_HASH = /-[0-9a-f]{16}$/u;
 
 const isCargoEnd = (line: string) =>
-  line.startsWith('note: ') ||
+  line.startsWith('note: run with `RUST_BACKTRACE') ||
   line.startsWith('stack backtrace:') ||
-  line.startsWith('---- ') ||
+  (line.startsWith('---- ') && line.endsWith(' ----')) ||
   line.startsWith("thread '") ||
   line === 'failures:';
 
@@ -238,13 +277,14 @@ function panicOf(line: string): { readonly test: string; readonly path: string }
   return path === undefined || !test.endsWith("'") ? undefined : { path, test: test.slice(0, -1) };
 }
 
-const readCargo: Reader = (lines, found) => {
+const readCargo: Reader = (log, found) => {
   let binary: string | undefined;
-  let failed: { readonly line: number; readonly name: string }[] = [];
+  /** The line that names each failed test of the binary. */
+  let failed = new Map<string, number>();
   let panics = new Map<string, { readonly line: number; readonly path: string }>();
   let cargoPackage: string | undefined;
   const endBinary = () => {
-    for (const { line, name } of failed) {
+    for (const [name, line] of failed) {
       const panic = panics.get(name);
       const file = panic && workspacePath(panic.path);
       found.add({
@@ -254,26 +294,30 @@ const readCargo: Reader = (lines, found) => {
         ...(binary === undefined ? {} : { binary }),
         ...(cargoPackage === undefined ? {} : { cargoPackage }),
         ...(file === undefined ? {} : { file }),
-        ...errorOf(panic && messageAt(lines, panic.line + 1, isCargoEnd)),
+        ...errorOf(panic && messageAt(log, panic.line + 1, isCargoEnd)),
       });
     }
-    failed = [];
+    failed = new Map();
     panics = new Map();
     cargoPackage = undefined;
   };
-  for (const [index, line] of lines.entries()) {
+  for (const [index, line] of log.cut.entries()) {
     const next = binaryOf(line);
     if (next !== undefined) {
       endBinary();
       binary = next;
     } else if (line.startsWith('test ') && line.endsWith(CARGO_FAILED)) {
-      if (failed.length < MOST_FAILURES) {
-        const name = line
-          .slice('test '.length, -CARGO_FAILED.length)
-          .replace(/ - should panic$/u, '');
-        failed.push({ line: index, name });
+      const name = line
+        .slice('test '.length, -CARGO_FAILED.length)
+        .replace(/ - should panic$/u, '');
+      if (failed.size < MOST_FAILURES && !failed.has(name)) {
+        failed.set(name, index);
       }
     } else if (line.startsWith(CARGO_RERUN)) {
+      if (failed.size === 0) {
+        // The binary ended before it could say which test failed.
+        found.miss();
+      }
       cargoPackage ??= /^-p (?<name>[^\s`]+)/u.exec(line.slice(CARGO_RERUN.length))?.groups?.name;
     } else {
       const panic = panicOf(line);
@@ -287,7 +331,7 @@ const readCargo: Reader = (lines, found) => {
 
 const MISE_FAILED = 'failed: ';
 
-const readMise: Reader = (lines, found) => {
+const readMise: Reader = ({ cut: lines, whole }, found) => {
   if (!lines.some((line) => line.startsWith('mise ERROR'))) {
     return;
   }
@@ -299,38 +343,50 @@ const readMise: Reader = (lines, found) => {
         .slice(mark + 2)
         .trimStart()
         .split(' ', 1);
-      const [cause = ''] = line.slice(failed + MISE_FAILED.length).split(/[:;]/u, 1);
-      found.add({ kind: 'tool', line: index, name, ...errorOf({ line: index, lines: [cause] }) });
+      const cause = (whole[index] ?? '').slice(failed + MISE_FAILED.length);
+      const [error = ''] = cause.slice(0, LINE_LIMIT).split(/[:;]/u, 1);
+      const shown = errorOf({ line: index, lines: [error] });
+      found.add({
+        kind: 'tool',
+        line: index,
+        name,
+        ...shown,
+        ...(shown.error === undefined ? {} : { errorKey: keyOf(cause.trim()) }),
+      });
     }
   }
 };
 
 const READERS: readonly Reader[] = [readVitest, readBun, readCargo, readMise];
 
-/** The failures that `log`, as the run page shows it, names in the first format that has any. */
+/**
+ * The failures that `log`, as the run page shows it, names in the first format that has any. If a
+ * later format has some too, these are not all.
+ */
 export function readFailures(log: string): ReadFailures {
-  const lines = log.split('\n').map((line) => line.slice(0, LINE_LIMIT));
-  for (const read of READERS) {
+  const whole = log.split('\n');
+  const lines: Lines = { cut: whole.map((line) => line.slice(0, LINE_LIMIT)), whole };
+  const read = READERS.map((reader) => {
     const found = collector();
-    read(lines, found);
-    const failures = found.failures();
-    if (failures.length > 0) {
-      return { failures, isFull: found.isFull() };
-    }
-  }
-  return { failures: [], isFull: false };
+    reader(lines, found);
+    return found;
+  });
+  const [first, ...others] = read.filter((found) => found.failures().length > 0);
+  return {
+    failures: first?.failures() ?? [],
+    isAll: others.length === 0 && read.every((found) => found.isAll()),
+  };
 }
 
-/** The `message` of a Rust operating system error. */
-const OS_MESSAGE = /\bOs \{ code: \d+, kind: \w+, message: "(?<message>[^"]*)" \}/u;
-
 /** A failure's error as the page words it. */
-export function shortError({ error }: Pick<Failure, 'error'>): string | undefined {
+export function shortError({
+  error,
+  systemError,
+}: Pick<Failure, 'error' | 'systemError'>): string | undefined {
   if (error === undefined) {
     return undefined;
   }
-  const message = OS_MESSAGE.exec(error)?.groups?.message ?? error;
-  const short = message
+  const short = (systemError ?? error)
     .replace(/^(?:error|Error|AssertionError): /u, '')
     .replace(/ \/\/ Object\.is equality$/u, '')
     .replace(/\.$/u, '');

@@ -41,7 +41,7 @@ pull request, start time, and duration. It compares a pass with the lane's
 
 Below the heading, a failure that a step explains shows its full cause. For a
 failure without such a step, and for no verdict, the heading is the full cause.
-If a step explains the failure, the page has [**Copy for an agent**](failures.md#copy-for-an-agent)
+If a step explains the failure, and failed or timed out, the page has [**Copy for an agent**](failures.md#copy-for-an-agent)
 beside **Run again**. It then lists [what failed](failures.md#what-the-page-shows) and shows the
 [evidence about the cause](failures.md#evidence-about-the-cause).
 

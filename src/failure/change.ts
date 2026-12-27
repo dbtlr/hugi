@@ -41,6 +41,13 @@ const bareTitle = ({ title }: Commit) => title.replace(SQUASHED, '').trim();
 const ownCommits = (commits: readonly Commit[]) =>
   commits.filter((commit) => commit.parents.length < 2);
 
+/**
+ * Whether what a merge adds to its first parent is the whole change: GitHub's merge of a pull
+ * request into its base. In any other merge, the first parent can be the branch itself.
+ */
+const isWholeMerge = ({ event }: RunRecord, { parents, title }: Commit) =>
+  parents.length > 1 && (event === 'pull_request' || MERGED.test(title));
+
 /** What the change of a run is, among `runs`, newest first. */
 export function createChanges(history: History, runs: readonly RunRecord[]): Changes {
   /** What the tested commit adds to its first parent. */
@@ -58,7 +65,7 @@ export function createChanges(history: History, runs: readonly RunRecord[]): Cha
     ]);
     return commits === undefined || files === undefined
       ? undefined
-      : { base, commits, files, isWhole: tested.parents.length > 1, tested };
+      : { base, commits, files, isWhole: isWholeMerge(run, tested), tested };
   };
 
   const of = async (run: RunRecord): Promise<Change | undefined> => {

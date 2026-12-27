@@ -103,6 +103,14 @@ describe('a real log', () => {
 const FAILED_TESTS = '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯';
 
 describe('Vitest', () => {
+  test('a project’s name in front of the file is not part of it', () => {
+    for (const line of [' FAIL   unit  a.test.ts > one', ' FAIL  |unit| a.test.ts > one']) {
+      expect(named([FAILED_TESTS, line, 'Error: no'].join('\n'))).toEqual([
+        ['one', 'a.test.ts', 'no'],
+      ]);
+    }
+  });
+
   test('failures that share one error each have it', () => {
     const log = [FAILED_TESTS, '', ' FAIL  a.test.ts > one', ' FAIL  a.test.ts > two', 'Error: no'];
     expect(named(log.join('\n'))).toEqual([
@@ -141,6 +149,26 @@ describe('Vitest', () => {
 });
 
 describe('Bun', () => {
+  test('a file is named with the spaces in its path', () => {
+    const log = [
+      '::group::packages/a/src/one.test.ts:',
+      '(pass) x [0.02ms]',
+      '::endgroup::',
+      '::group::packages/b/src/my page/two.test.ts:',
+      'error: boom',
+      '(fail) y [0.13ms]',
+    ];
+    expect(named(log.join('\n'))).toEqual([['y', 'packages/b/src/my page/two.test.ts', 'boom']]);
+    // Without a group, Hugi cannot tell the path from a test's words, but it is not the file before.
+    const plain = log.map((line) => line.replace('::group::', ''));
+    expect(named(plain.join('\n'))).toEqual([['y', undefined, 'boom']]);
+  });
+
+  test('a file outside the workspace is not taken for the one before it', () => {
+    const log = ['::group::a.test.ts:', '(pass) x', '::group::../b.test.ts:', '(fail) y'];
+    expect(named(log.join('\n'))).toEqual([['y', undefined, undefined]]);
+  });
+
   test('an error that a test before it printed is not its error', () => {
     const log = ['a.test.ts:', 'error: connection refused', '(pass) one', '(fail) two'];
     expect(named(log.join('\n'))).toEqual([['two', 'a.test.ts', undefined]]);
@@ -235,6 +263,52 @@ const bunKey = (...message: string[]) =>
 const vitestKey = (...message: string[]) =>
   keyOf(FAILED_TESTS, ' FAIL  a.test.ts > one', ...message, ' ❯ a.test.ts:1:2');
 
+const isAll = (...lines: string[]) => readFailures(lines.join('\n')).isAll;
+
+describe('a log that names every failure', () => {
+  test('is not one with a break that has no test', () => {
+    expect(isAll('a.test.ts:', '(fail) one')).toBe(true);
+    expect(isAll('a.test.ts:', '(fail) one', '# Unhandled error between tests')).toBe(false);
+    expect(isAll('# Unhandled error between tests')).toBe(false);
+    const vitest = [FAILED_TESTS, ' FAIL  a.test.ts > one', 'Error: no', ' ❯ a.test.ts:1:2'];
+    expect(isAll(...vitest)).toBe(true);
+    expect(isAll(...vitest, '⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯')).toBe(false);
+    const cargo = [
+      cargoRuns('a-1111111111111111'),
+      'test one ... FAILED',
+      'error: test failed, to rerun pass `-p a --lib`',
+      cargoRuns('b-2222222222222222'),
+    ];
+    expect(isAll(...cargo)).toBe(true);
+    expect(isAll(...cargo, 'error: test failed, to rerun pass `-p b --lib`')).toBe(false);
+  });
+
+  test('is not one in which two runners failed', () => {
+    const log = [
+      FAILED_TESTS,
+      ' FAIL  a.test.ts > one',
+      'Error: no',
+      '⎯⎯⎯⎯[1/1]⎯',
+      cargoRuns('a-1111111111111111'),
+      'test two ... FAILED',
+    ].join('\n');
+    expect(named(log)).toEqual([['one', 'a.test.ts', 'no']]);
+    expect(readFailures(log).isAll).toBe(false);
+  });
+});
+
+const long = (end: string) => `  left: "${'x'.repeat(3000)}${end}"`;
+
+const received = (cause: string) => [
+  'error: expect(received).toBe(expected)',
+  'Received: "lines',
+  '  at the start',
+  `${cause}"`,
+];
+
+const mise = (status: string) =>
+  readFailures(`mise ✗ a@1  2s · failed: HTTP status error: ${status}\nmise ERROR no`).failures[0];
+
 describe('the same error', () => {
   test('has the same values in every line of its message', () => {
     const equal = 'assertion `left == right` failed';
@@ -248,6 +322,23 @@ describe('the same error', () => {
     const deep = 'AssertionError: expected { a: 1, …(3) } to deeply equal { a: 1, …(3) }';
     expect(vitestKey(deep, '', '- b', '+ c')).not.toBe(vitestKey(deep, '', '- b', '+ d'));
     expect(vitestKey(deep, '', '- b', '+ c')).toBe(vitestKey(deep, '', '- b', '+ c'));
+  });
+
+  test('is compared to its end, however long a line is', () => {
+    expect(cargoKey('no', long('a'))).not.toBe(cargoKey('no', long('b')));
+  });
+
+  test('does not end at a line of a value that only looks like a stack trace or a note', () => {
+    expect(bunKey(...received('one'))).not.toBe(bunKey(...received('two')));
+    expect(cargoKey('left: "a', 'note: b', 'one"')).not.toBe(
+      cargoKey('left: "a', 'note: b', 'two"'),
+    );
+  });
+
+  test('of mise is its whole cause, not only the part that the page shows', () => {
+    expect(mise('404 Not Found')?.error).toBe('HTTP status error');
+    expect(mise('404 Not Found')?.errorKey).not.toBe(mise('503 Unavailable')?.errorKey);
+    expect(mise('404 Not Found')?.errorKey).toBe(mise('404 Not Found')?.errorKey);
   });
 
   test('can differ in the time it took', () => {
@@ -285,8 +376,8 @@ describe('a hostile log', () => {
     const lines = Array.from({ length: 5000 }, (_, index) => `(fail) test ${index}`);
     const read = readFailures(['a.test.ts:', ...lines].join('\n'));
     expect(read.failures).toHaveLength(MOST_FAILURES);
-    expect(read.isFull).toBe(true);
-    expect(readFailures(lines.slice(0, 99).join('\n')).isFull).toBe(false);
+    expect(read.isAll).toBe(false);
+    expect(readFailures(lines.slice(0, 99).join('\n')).isAll).toBe(true);
   });
 
   test('of a megabyte takes no longer than the coordinator can spare', () => {
@@ -298,6 +389,9 @@ describe('a hostile log', () => {
       `(fail) ${' ['.repeat(size / 2)}`,
       `(fail) ${'9'.repeat(size)}`,
       'thread '.repeat(size / 7),
+      `${'test a ... FAILED\n'.repeat(100)}thread 'a' panicked at b:1:2:\nc${'\n'.repeat(size)}`,
+      `a.test.ts:\nerror: ${'9'.repeat(size)}\n(fail) one`,
+      `a.test.ts:\nerror: a\n${'  at :1'.repeat(size / 7)}\n(fail) one`,
       `thread '${"' panicked at ".repeat(size / 14)}`,
       `     Running ${'('.repeat(size)}`,
       `test ${' ... '.repeat(size / 5)}`,

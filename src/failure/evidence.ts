@@ -38,6 +38,7 @@ export type RunFact =
         | 'this-change'
         | 'before'
         | 'same-test'
+        | 'other-error'
         | 'same-error'
         | 'since';
       /** The run that the fact links to. */
@@ -72,10 +73,11 @@ export type LogFailures = { readonly failures: readonly Failure[]; readonly isAl
 
 type LogText = { readonly text: string; readonly cut: boolean };
 
-/** What a log as the page shows it says of its failures. */
-export function failuresOf({ cut, text }: LogText): LogFailures {
-  const { failures, isFull } = readFailures(text);
-  return { failures, isAll: !cut && !isFull };
+/** What the log of `step`, as the page shows it, says of its failures. */
+export function failuresOf({ outcome }: RecordedStep, { cut, text }: LogText): LogFailures {
+  const { failures, isAll } = readFailures(text);
+  // What ran when the time was up is a failure too, and no log names it.
+  return { failures, isAll: isAll && !cut && outcome !== 'timeout' };
 }
 
 /** The step that failed a run, with a fail verdict; undefined for a run that Hugi cannot explain. */
@@ -191,6 +193,17 @@ const isSameError = (own: Failure, other: Failure) =>
   own.errorKey !== undefined && own.errorKey === other.errorKey;
 const isSameFailure = (own: Failure, other: Failure) =>
   isSameTest(own, other) && isSameError(own, other);
+const isOtherError = (own: Failure, other: Failure) =>
+  isSameTest(own, other) && own.errorKey !== undefined && other.errorKey !== undefined;
+
+/** Whether two failures of one run have the same error, or the system gave them the same one. */
+const isSameCause = (one: Failure, two: Failure) =>
+  isSameError(one, two) || (one.systemError !== undefined && one.systemError === two.systemError);
+
+/** Whether each failure is one of `known`, or has the same cause as one that is. */
+const areExplained = (failures: readonly Failure[], known: ReadonlySet<Failure>) =>
+  failures.length > 0 &&
+  failures.every((each) => known.has(each) || [...known].some((one) => isSameCause(one, each)));
 
 /** The first of `items` that `holds`, asked one after the other. */
 async function firstWhere<Item>(
@@ -206,6 +219,12 @@ async function firstWhere<Item>(
   return undefined;
 }
 
+type OtherRuns = {
+  readonly facts: RunFact[];
+  /** Whether unrelated changes failed before in a way that explains every failure of the run. */
+  readonly isExplained: boolean;
+};
+
 /** The facts about the runs before this one and after it, each newest first. */
 async function runFacts(
   run: FinishedRecord,
@@ -216,9 +235,9 @@ async function runFacts(
   }: { readonly earlier: readonly Compared[]; readonly later: readonly Compared[] },
   changes: Changes,
   since: { readonly since?: string },
-): Promise<RunFact[]> {
+): Promise<OtherRuns> {
   if (own.failures.length === 0) {
-    return [];
+    return { facts: [], isExplained: false };
   }
   const fact = (
     kind: Exclude<RunFact['kind'], 'new'>,
@@ -243,7 +262,9 @@ async function runFacts(
   const checked = await Promise.all(
     same.slice(0, MOST_CHECKED).map((other) => changes.isUnrelated(run, other.run)),
   );
-  const unrelated = same[checked.indexOf(true)];
+  const elsewhere = same.filter((_other, index) => checked[index] === true);
+  const [unrelated] = elsewhere;
+  const known = new Set(elsewhere.flatMap((other) => sharedBy(own, other, isSameFailure)));
   if (unrelated !== undefined) {
     const isFirst =
       same.length <= MOST_CHECKED &&
@@ -263,14 +284,19 @@ async function runFacts(
   } else if (newest !== undefined) {
     facts.push(fact('before', newest));
   } else if (test !== undefined) {
-    facts.push(fact('same-test', test, isSameTest));
+    const all = sharedBy(own, test, isSameTest).length;
+    const isOther = sharedBy(own, test, isOtherError).length === all;
+    facts.push(fact(isOther ? 'other-error' : 'same-test', test, isSameTest));
   } else if (error !== undefined) {
     facts.push(fact('same-error', error, isSameError));
   } else if (earlier.every(({ log }) => log?.isAll === true)) {
     facts.push({ kind: 'new', ...since });
   }
   const next = having(later, isSameFailure).at(-1);
-  return next === undefined ? facts : [...facts, fact('since', next)];
+  return {
+    facts: next === undefined ? facts : [...facts, fact('since', next)],
+    isExplained: areExplained(own.failures, known),
+  };
 }
 
 export function createEvidenceReader(deps: EvidenceDeps): EvidenceReader {
@@ -282,18 +308,18 @@ export function createEvidenceReader(deps: EvidenceDeps): EvidenceReader {
   let turn: Promise<unknown> = Promise.resolve();
 
   /** The failures in the log of the step that failed `run`; undefined when it cannot be read. */
-  const take = async (run: FinishedRecord, log: string | undefined, before: Promise<unknown>) => {
+  const take = async (run: FinishedRecord, step: RecordedStep, before: Promise<unknown>) => {
     try {
       await before;
     } catch {
       // Whoever asked for that log hears of it.
     }
     const known = read.get(run.runId);
-    if (known !== undefined || log === undefined) {
+    if (known !== undefined || step.log === undefined) {
       return known;
     }
-    const text = await deps.readLog(run.runId, log);
-    const found = text && failuresOf(text);
+    const text = await deps.readLog(run.runId, step.log);
+    const found = text && failuresOf(step, text);
     if (found !== undefined) {
       read.set(run.runId, found);
     }
@@ -306,7 +332,7 @@ export function createEvidenceReader(deps: EvidenceDeps): EvidenceReader {
       // It failed without a step, so no log can name the failure.
       return { failures: [], isAll: true };
     }
-    const next = take(run, step.log, turn);
+    const next = take(run, step, turn);
     turn = next;
     return next;
   };
@@ -345,10 +371,8 @@ export function createEvidenceReader(deps: EvidenceDeps): EvidenceReader {
     ]);
     const lane = laneFact(run, step, runs);
     return {
-      mayNotBeCause:
-        touch?.kind === 'untouched' &&
-        others.some(({ kind }) => kind === 'first' || kind === 'also'),
-      runs: others,
+      mayNotBeCause: touch?.kind === 'untouched' && others.isExplained,
+      runs: others.facts,
       ...(touch === undefined ? {} : { touch }),
       ...(lane === undefined ? {} : { lane }),
     };

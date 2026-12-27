@@ -31,6 +31,7 @@ type Ran = {
   /** The change it tested; runs of one change share it. */
   readonly change?: number;
   readonly step?: string;
+  readonly outcome?: 'timeout';
   readonly lane?: string;
   readonly repository?: string;
 };
@@ -56,7 +57,7 @@ function recordOf(ran: Ran): FinishedRecord {
         index: 1,
         log: '01-test.log',
         name: ran.step ?? 'Test',
-        outcome: isPass ? 'success' : 'failure',
+        outcome: isPass ? 'success' : (ran.outcome ?? 'failure'),
       },
     ],
     verdict: isPass ? 'pass' : 'fail',
@@ -167,6 +168,12 @@ describe('the change may not be the cause', () => {
       CHANGE,
     ],
     [
+      'the step timed out, so another test can have hung',
+      [{ change: 2, daysAgo: 1, id: 'b', log: logOf(FLAKE) }],
+      { outcome: 'timeout' },
+      CHANGE,
+    ],
+    [
       'the test failed with another error',
       [
         {
@@ -181,6 +188,67 @@ describe('the change may not be the cause', () => {
     ],
   ])('not when %s', async (_name, others, own, change) => {
     expect((await evidenceOf(others, own, change)).mayNotBeCause).toBe(false);
+  });
+});
+
+const panic = (name: string, words: string) => [
+  `test ${name} ... FAILED`,
+  `thread '${name}' (1) panicked at crates/a/src/lib.rs:1:2:`,
+  `${words}: Os { code: 48, kind: AddrInUse, message: "Address already in use" }`,
+  'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace',
+];
+
+const cargoLog = (...panics: string[][]) =>
+  [
+    '     Running unittests src/lib.rs (target/debug/deps/a-1111111111111111)',
+    ...panics.flat(),
+    'error: test failed, to rerun pass `-p a --lib`',
+  ].join('\n');
+
+const assertion = (name: string, value: number) =>
+  `packages/z/src/${name}.test.ts:\nerror: expect(received).toBe(expected)\nReceived: ${value}\n(fail) ${name}`;
+
+const mayNotBe = async (own: string, ...earlier: string[]) =>
+  (
+    await evidenceOf(
+      earlier.map((log, index) => ({
+        change: index + 2,
+        daysAgo: index + 1,
+        id: `${index}`,
+        log,
+      })),
+      { log: own },
+    )
+  ).mayNotBeCause;
+
+describe('several failures', () => {
+  const NEW = 'packages/z/src/b.test.ts: counts';
+
+  test('are all explained before the change may not be the cause', async () => {
+    expect(await mayNotBe(logOf(FLAKE, `${NEW}: no`), logOf(FLAKE))).toBe(false);
+    expect(await mayNotBe(logOf(FLAKE, `${NEW}: no`), logOf(FLAKE), logOf(`${NEW}: no`))).toBe(
+      true,
+    );
+  });
+
+  test('are explained by an error that a known failure has too', async () => {
+    expect(await mayNotBe(logOf(FLAKE, `${NEW}: address in use`), logOf(FLAKE))).toBe(true);
+  });
+
+  test('are explained by one system error, whatever the test says of it', async () => {
+    const known = panic('one', 'a free port');
+    const own = cargoLog(known, panic('two', 'a socket'));
+    const evidence = await evidenceOf(
+      [{ change: 2, daysAgo: 1, id: 'b', log: cargoLog(known) }],
+      { log: own },
+      { ...CHANGE, files: ['docs/a.md'] },
+    );
+    expect(evidence.mayNotBeCause).toBe(true);
+  });
+
+  test('with one assertion are not one error when they compared other values', async () => {
+    const own = [assertion('a', 1), assertion('b', 2)].join('\n');
+    expect(await mayNotBe(own, assertion('a', 1))).toBe(false);
   });
 });
 
@@ -244,8 +312,14 @@ describe('the same failure in other runs', () => {
       id: 'error',
       log: logOf('b.test.ts: b: address in use'),
     };
-    expect(factsOf(await evidenceOf([test1, error]))).toEqual(['same-test test']);
+    expect(factsOf(await evidenceOf([test1, error]))).toEqual(['other-error test']);
     expect(factsOf(await evidenceOf([error]))).toEqual(['same-error error']);
+  });
+
+  test('says nothing of an error that Hugi could not read', async () => {
+    const log = 'packages/z/src/z.test.ts:\n(fail) opens a port';
+    const evidence = await evidenceOf([{ change: 2, daysAgo: 1, id: 'b', log }], { log });
+    expect(factsOf(evidence)).toEqual(['same-test b']);
   });
 
   test('says which of several failures it is', async () => {

@@ -253,6 +253,34 @@ describe('an earlier run is not of an unrelated change', () => {
   });
 });
 
+test('a branch that merged main keeps its own change, although main is what the merge added', async () => {
+  const { changes, commit, git, testedMerge } = await story();
+  await git('checkout', '--quiet', '-b', 'seven');
+  const seven = await commit('feat: change a', 'packages/a/src/a.ts');
+  const earlier = run({ head: seven, merge: await testedMerge(seven) }, 7);
+  await git('checkout', '--quiet', 'main');
+  await commit('docs: x', 'docs/x.md');
+  await git('checkout', '--quiet', 'seven');
+  await git('merge', '--quiet', '--no-ff', '-m', "Merge branch 'main' into seven", 'main');
+  const current = run({ head: await git('rev-parse', 'HEAD') });
+  const read = changes([current, earlier]);
+  expect(await read.of(current)).toMatchObject({ isWhole: false });
+  expect(await read.isUnrelated(current, earlier)).toBe(false);
+});
+
+test('a merged pull request on the default branch is a whole change', async () => {
+  const { changes, commit, git } = await story();
+  await git('checkout', '--quiet', '-b', 'seven');
+  await commit('feat: change a', 'packages/a/src/a.ts');
+  await git('checkout', '--quiet', 'main');
+  await git('merge', '--quiet', '--no-ff', '-m', 'Merge pull request #7 from o/seven', 'seven');
+  const current = run({ head: await git('rev-parse', 'HEAD') });
+  expect(await changes([current]).of(current)).toMatchObject({
+    files: ['packages/a/src/a.ts'],
+    isWhole: true,
+  });
+});
+
 test('a pull request’s change is what its merge adds to the base, however the base moved', async () => {
   const { changes, commit, git, testedMerge } = await story();
   await git('checkout', '--quiet', '-b', 'one');
