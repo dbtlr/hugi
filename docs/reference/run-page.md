@@ -34,13 +34,16 @@ pull request, start time, and duration. It compares a pass with the lane's
 | Result | Heading |
 | --- | --- |
 | Pass | `Passed` and the duration. |
-| Fail, with a step that explains it | The step's name and `failed` or `timed out`. |
+| Fail, with a step that explains it | The step's name and `failed` or `timed out`. After `failed`, the [error](failures.md#what-the-page-shows) if Hugi can read one. |
 | Fail, without one | `detail` or, if absent, `reason`. |
 | Canceled | `Canceled during` and the step that ran then, or `Canceled` if none did. |
 | No verdict | `No verdict:` and the cause. |
 
 Below the heading, a failure that a step explains shows its full cause. For a
 failure without such a step, and for no verdict, the heading is the full cause.
+If the step failed, the page then lists [what failed](failures.md#what-the-page-shows),
+shows the [evidence about the cause](failures.md#evidence-about-the-cause), and has
+[**Copy for an agent**](failures.md#copy-for-an-agent).
 
 A canceled run's page says that the run has no result, which browser canceled it, and
 when. It says that the lane
@@ -51,7 +54,8 @@ before Hugi could cancel it, the page says that the result stands.
 The page of a finished run has [**Run again**](controls.md#run-again). If someone asked
 for the run, the page says which browser did.
 
-**What it printed** shows the last 40 lines of the [step that explains the run](records.md#which-step-explains-a-run).
+**What it printed** shows part of the log of the [step that explains the run](records.md#which-step-explains-a-run):
+the lines around the [failure](failures.md#what-the-page-shows) if Hugi can read one, and the last 40 otherwise.
 A control opens the rest. If that step has no log, the page says so. The page of a
 canceled run does not have this part.
 
@@ -64,7 +68,8 @@ stopped is `canceled`, although its record says that it failed. Unknown outcomes
 or more steps that passed in under five seconds are together in one group at the
 end. Skipped steps that are then adjacent form a group too.
 
-**What the Mac was doing** shows the [load](records.md#host-load) at the start
+**What the Mac was doing** shows the [load](records.md#host-load) at the start, the load that is
+[usual for the lane](dashboard.md#usual-pace),
 and any [wait for a quiet host](records.md#host-wait). **How it ran** shows the
 tool choice, the [image](records.md#image), and the version of Hugi. The page
 leaves out each fact that an older record lacks.
@@ -239,4 +244,4 @@ its version in the query string, so a browser keeps the file until Hugi changes 
 Cache-Control: private, max-age=31536000, immutable
 ```
 
-[Find the logs from the terminal](../guides/logs.md)
+[Why a run failed](failures.md) · [Find the logs from the terminal](../guides/logs.md)
