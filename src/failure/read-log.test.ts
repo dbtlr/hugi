@@ -103,6 +103,21 @@ describe('a real log', () => {
 const FAILED_TESTS = '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯';
 
 describe('Vitest', () => {
+  test('a file is named with the spaces in its path', () => {
+    const log = [
+      FAILED_TESTS,
+      ' FAIL  packages/ui/tests/my page.test.ts > renders',
+      'Error: no',
+      ' ❯ packages/ui/tests/my page.test.ts:1:2',
+      ' FAIL  packages/ui/tests/my panel.test.ts [ packages/ui/tests/my panel.test.ts ]',
+      'Error: no',
+    ];
+    expect(named(log.join('\n'))).toEqual([
+      ['renders', 'packages/ui/tests/my page.test.ts', 'no'],
+      ['packages/ui/tests/my panel.test.ts', 'packages/ui/tests/my panel.test.ts', 'no'],
+    ]);
+  });
+
   test('a project’s name in front of the file is not part of it', () => {
     for (const line of [' FAIL   unit  a.test.ts > one', ' FAIL  |unit| a.test.ts > one']) {
       expect(named([FAILED_TESTS, line, 'Error: no'].join('\n'))).toEqual([
@@ -265,6 +280,8 @@ const vitestKey = (...message: string[]) =>
 
 const isAll = (...lines: string[]) => readFailures(lines.join('\n')).isAll;
 
+const block = (error: string) => [' FAIL  a.test.ts > one', `Error: ${error}`, ' ❯ a.test.ts:1:2'];
+
 describe('a log that names every failure', () => {
   test('is not one with a break that has no test', () => {
     expect(isAll('a.test.ts:', '(fail) one')).toBe(true);
@@ -280,7 +297,9 @@ describe('a log that names every failure', () => {
       'error: test failed, to rerun pass `-p a --lib`',
       cargoRuns('b-2222222222222222'),
     ];
-    expect(isAll(...cargo)).toBe(true);
+    expect(isAll(...cargo.slice(0, -1))).toBe(true);
+    // The second binary was stopped before it had a result, as when the run is killed.
+    expect(isAll(...cargo)).toBe(false);
     // A binary that aborts has no result, whether a test of it had failed by then or not.
     const rerun = 'error: test failed, to rerun pass `-p b --lib`';
     expect(isAll(...cargo, rerun)).toBe(false);
@@ -292,6 +311,23 @@ describe('a log that names every failure', () => {
     expect(isAll(...bun)).toBe(false);
     expect(isAll(...bun, 'Ran 1 test across 1 file. [2.00ms]')).toBe(true);
     expect(isAll(...bun, ...bun, 'Ran 1 test across 1 file. [2.00ms]')).toBe(false);
+  });
+
+  test('is not one of a test that failed with two errors', () => {
+    expect(isAll(FAILED_TESTS, ...block('flake'), ...block('flake'))).toBe(true);
+    expect(isAll(FAILED_TESTS, ...block('flake'), ...block('new'))).toBe(false);
+  });
+
+  test('is not one with a name that is too long to tell from another', () => {
+    const long = 'x'.repeat(2100);
+    expect(isAll('a.test.ts:', `(fail) ${long}`)).toBe(false);
+    expect(isAll(FAILED_TESTS, ` FAIL  a.test.ts > ${long}`)).toBe(false);
+    expect(isAll(`test ${long} ... FAILED`)).toBe(false);
+    expect(isAll(`error: ${long}`, 'a.test.ts:', '(fail) one')).toBe(true);
+  });
+
+  test('is one with words of another tool that only look like Cargo’s', () => {
+    expect(isAll('     Running checks (fast)', 'a.test.ts:', '(fail) one')).toBe(true);
   });
 
   test('is not one in which two runners failed', () => {
@@ -337,6 +373,13 @@ describe('the same error', () => {
 
   test('is compared to its end, however long a line is', () => {
     expect(cargoKey('no', long('a'))).not.toBe(cargoKey('no', long('b')));
+  });
+
+  test('has the same spaces in its values', () => {
+    const [near, far] = ['  second"', '    second"'].map((second) =>
+      bunKey('error: no', 'Received: "first', second),
+    );
+    expect(near).not.toBe(far);
   });
 
   test('does not end at a line of a value that only looks like a stack trace or a note', () => {

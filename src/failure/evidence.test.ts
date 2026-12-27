@@ -243,6 +243,11 @@ test('a second step that failed is not explained by the first', async () => {
   expect(await isCleared('not-allowed')).toBe(false);
 });
 
+const commandFailed = (name: string) =>
+  ` FAIL  packages/z/src/${name}.test.ts > ${name}\nError: Command failed\nENOENT: open x\n ❯ a:1:2`;
+const vitestLog = (...names: string[]) =>
+  ['⎯⎯ Failed Tests 2 ⎯⎯', ...names.map(commandFailed)].join('\n');
+
 describe('several failures', () => {
   test.each([
     'this test timed out after 5000ms',
@@ -267,6 +272,21 @@ describe('several failures', () => {
 
   test('are explained by an error that a known failure has too', async () => {
     expect(await mayNotBe(logOf(FLAKE, `${NEW}: address in use`), logOf(FLAKE))).toBe(true);
+  });
+
+  test('are not explained when only a later line says that the error is general', async () => {
+    expect(await mayNotBe(vitestLog('a', 'b'), vitestLog('a'))).toBe(false);
+    expect(await mayNotBe(vitestLog('a'), vitestLog('a'))).toBe(true);
+  });
+
+  test('are not explained by a system error when their own is general', async () => {
+    const known = panic('one', 'a free port');
+    const evidence = await evidenceOf(
+      [{ change: 2, daysAgo: 1, id: 'b', log: cargoLog(known) }],
+      { log: cargoLog(known, panic('two', 'timed out')) },
+      { ...CHANGE, files: ['docs/a.md'] },
+    );
+    expect(evidence.mayNotBeCause).toBe(false);
   });
 
   test('are explained by one system error, whatever the test says of it', async () => {

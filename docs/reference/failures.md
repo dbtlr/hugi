@@ -30,8 +30,10 @@ knows of these cases:
 
 - In Bun, a file did not load, or Bun stopped before its closing `Ran <number> tests` line.
 - In Vitest, there was an unhandled error.
-- In Cargo, a test binary ended without a `test result` line, as when a test aborts it.
+- In Cargo, a test binary ended without a `test result` line, as when a test aborts it. A binary with a harness of its own can always do so.
 - The step timed out, and whatever ran then is not in the log.
+- A test failed with more than one error. Hugi keeps the first.
+- A line that names a failure has more than 2,000 characters. Hugi does not read the rest of it.
 
 Hugi cannot notice what else broke in the step, such as a compiler that ran beside the tests.
 The facts and headings below do not account for it.
@@ -120,8 +122,8 @@ Unrelated changes explain a failure if it failed the same way in an earlier run 
 one of those. Two Rust errors are the same for this if the operating system gave the
 same message, whatever the test says around it.
 
-General errors do not explain another failure, because many causes share them. These are errors
-that say `timed out`, `timeout`, `ENOENT`, or `No such file or directory`, in any case. A test that failed with one must
+General errors do not explain another failure, because many causes share them, and no other failure explains them. These are errors
+whose message says `timed out`, `timeout`, `ENOENT`, or `No such file or directory`, in any case. A test that failed with one must
 itself have failed the same way before.
 
 So one known failure cannot clear a change that broke other tests. Hugi looks at the newest
@@ -182,7 +184,7 @@ was above normal.
 | --- | --- |
 | Pull request | What the tested merge adds to its first parent, the base. |
 | Push of a merge commit with a title that starts with `Merge pull request #<number>` | What the commit adds to its first parent. |
-| Push of a commit with one parent and a title that ends in `(#<number>)`, as a squash merge leaves it | What the commit adds to its first parent, and the change of the newest run that records that pull request. Without such a run, Hugi does not know the whole change. |
+| Push of a commit with one parent and a title that ends in `(#<number>)`, as a squash merge leaves it | What the commit adds to its first parent, and the change of the newest run that records that pull request. Without such a run, or if the pull request landed with other files than that run tested, Hugi does not know the whole change. It cannot notice a last push that changed only titles. |
 | Any other push | Hugi does not know the whole change. A rebase merge puts several commits on the branch, and only the last one is tested. In a merge of `main` into a branch, the first parent is the branch itself. |
 
 If Hugi does not know the whole change, it calls no other change unrelated. It can still say that

@@ -24,6 +24,9 @@ export type Changes = {
   readonly isUnrelated: (run: RunRecord, earlier: RunRecord) => Promise<boolean>;
 };
 
+/** What a commit adds to its first parent. */
+type Added = Change & { readonly tested: Commit };
+
 const testedOf = ({ commit }: RunRecord) => commit.merge ?? commit.head;
 
 /** The pull request that a squash merge names at the end of a commit's title. */
@@ -51,9 +54,7 @@ const isWholeMerge = ({ event }: RunRecord, { parents, title }: Commit) =>
 /** What the change of a run is, among `runs`, newest first. */
 export function createChanges(history: History, runs: readonly RunRecord[]): Changes {
   /** What the tested commit adds to its first parent. */
-  const added = async (
-    run: RunRecord,
-  ): Promise<(Change & { readonly tested: Commit }) | undefined> => {
+  const added = async (run: RunRecord): Promise<Added | undefined> => {
     const tested = await history.commit(run.repository, testedOf(run));
     const base = tested?.parents[0];
     if (tested === undefined || base === undefined) {
@@ -66,6 +67,19 @@ export function createChanges(history: History, runs: readonly RunRecord[]): Cha
     return commits === undefined || files === undefined
       ? undefined
       : { base, commits, files, isWhole: isWholeMerge(run, tested), tested };
+  };
+
+  /**
+   * Whether the pull request landed as its run tested it: what differs between the two commits is
+   * only what differs between their bases. A later push can have no run of its own.
+   */
+  const isAsTested = async (repository: string, landed: Added, source: Added) => {
+    const [apart, moved] = await Promise.all([
+      history.files(repository, source.tested.sha, landed.tested.sha),
+      history.files(repository, source.base, landed.base),
+    ]);
+    const known = new Set(moved);
+    return apart !== undefined && moved !== undefined && apart.every((path) => known.has(path));
   };
 
   const of = async (run: RunRecord): Promise<Change | undefined> => {
@@ -89,7 +103,7 @@ export function createChanges(history: History, runs: readonly RunRecord[]): Cha
           base: own.base,
           commits: [...own.commits, ...squashed.commits],
           files: [...new Set([...own.files, ...squashed.files])],
-          isWhole: squashed.isWhole,
+          isWhole: squashed.isWhole && (await isAsTested(run.repository, own, squashed)),
         };
   };
 

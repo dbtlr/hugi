@@ -234,6 +234,22 @@ describe('an earlier run is not of an unrelated change', () => {
       expect(await read.isUnrelated(current, other)).toBe(true);
     });
 
+    test('and its last commits were never tested', async () => {
+      const { changes, commit, current, git, other, own, stacked, testedMerge } =
+        await squashStory();
+      // Main moved on between the test and the merge, which changes nothing of the pull request.
+      expect(await changes([current, other, own]).of(current)).toMatchObject({ isWhole: true });
+      await git('checkout', '--quiet', '-b', 'thirteen');
+      await commit('draft', 'packages/a/src/a.ts');
+      const draft = await git('rev-parse', 'HEAD');
+      const tested = run({ head: draft, merge: await testedMerge(draft) }, 13);
+      await git('checkout', '--quiet', 'main');
+      const landed = run({ head: await commit('Another a (#13)', 'packages/a/src/a.ts') });
+      const read = changes([landed, stacked, tested]);
+      expect(await read.of(landed)).toMatchObject({ isWhole: false });
+      expect(await read.isUnrelated(landed, stacked)).toBe(false);
+    });
+
     test('and no run that Hugi has names the pull request', async () => {
       const { changes, current, other, stacked } = await squashStory();
       const read = changes([current, other, stacked]);

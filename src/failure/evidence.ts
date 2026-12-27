@@ -205,12 +205,10 @@ const isSameFailure = (own: Failure, other: Failure) =>
 const isOtherError = (own: Failure, other: Failure) =>
   isSameTest(own, other) && own.errorKey !== undefined && other.errorKey !== undefined;
 
-/** Errors that many causes share, so that one says nothing of another. */
-const GENERAL_ERROR = /\btimed out\b|\btime-?out\b|\bENOENT\b|\bNo such file or directory\b/iu;
-
 /** Whether two failures have one error, or the system gave them one, that names a cause. */
 const isSameCause = (one: Failure, two: Failure) =>
-  !GENERAL_ERROR.test(one.error ?? '') &&
+  one.isGeneral !== true &&
+  two.isGeneral !== true &&
   (isSameError(one, two) || (one.systemError !== undefined && one.systemError === two.systemError));
 
 /** Whether each failure is one of `known`, or has the same cause as one that is. */

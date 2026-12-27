@@ -32,6 +32,8 @@ export type Failure = {
   readonly errorKey?: string;
   /** What the operating system said, if the error is one of its errors in Rust. */
   readonly systemError?: string;
+  /** The message says something that many causes share, so it says nothing of another failure. */
+  readonly isGeneral?: true;
   /** The log's lines, from 0, that name the failure and its error. */
   readonly line: number;
   readonly errorLine?: number;
@@ -61,26 +63,31 @@ const TIME = /\b\d+(?:\.\d+)?\s?(?:ns|[µu]s|ms|s|secs?|seconds?|mins?|minutes?)
 /** The `message` of a Rust operating system error. */
 const OS_MESSAGE = /\bOs \{ code: \d+, kind: \w+, message: "(?<message>[^"]*)" \}/u;
 
+/** What a general error says, in any line of its message. */
+const GENERAL_ERROR = /\btimed out\b|\btime-?out\b|\bENOENT\b|\bNo such file or directory\b/iu;
+
 const keyOf = (text: string) => new Bun.CryptoHasher('sha256').update(text).digest('hex');
 
 function errorOf(
   message: Message | undefined,
-): Pick<Failure, 'error' | 'errorKey' | 'errorLine' | 'systemError'> {
+): Pick<Failure, 'error' | 'errorKey' | 'errorLine' | 'isGeneral' | 'systemError'> {
   const first = message?.lines[0]?.slice(0, LINE_LIMIT).trim();
   if (message === undefined || first === undefined || first === '') {
     return {};
   }
-  const whole = message.lines
-    .map((line) => line.trim())
-    .join('\n')
-    .trim()
-    .replaceAll(TIME, '#');
+  // Spaces within the message can be all that differs between two values.
+  const lines = [...message.lines];
+  while (lines.at(-1)?.trim() === '') {
+    lines.pop();
+  }
+  const whole = lines.join('\n');
   const systemError = OS_MESSAGE.exec(first)?.groups?.message;
   return {
     error: first,
-    errorKey: keyOf(whole),
+    errorKey: keyOf(whole.replaceAll(TIME, '#')),
     errorLine: message.line,
     ...(systemError === undefined ? {} : { systemError }),
+    ...(GENERAL_ERROR.test(whole) ? { isGeneral: true } : {}),
   };
 }
 
@@ -97,14 +104,22 @@ function messageAt({ cut, whole }: Lines, from: number, isEnd: (line: string) =>
 }
 
 /** Collects the failures of one log: each once, and no more than the limit. */
-function collector() {
+function collector({ whole }: Lines) {
   const found = new Map<string, Failure>();
   let hasMissed = false;
   return {
     add: ({ name, ...rest }: Omit<Failure, 'id'>) => {
       const where = rest.binary === undefined ? rest.file : [rest.binary, rest.cargoPackage];
       const id = JSON.stringify([rest.kind, where, name]);
-      if (found.size < MOST_FAILURES && !found.has(id)) {
+      const known = found.get(id);
+      // A test can fail with two errors, and two names can differ only where the line was cut.
+      if (
+        (known !== undefined && known.errorKey !== rest.errorKey) ||
+        (whole[rest.line]?.length ?? 0) > LINE_LIMIT
+      ) {
+        hasMissed = true;
+      }
+      if (found.size < MOST_FAILURES && known === undefined) {
         found.set(id, { ...rest, id, name: name.slice(0, NAME_LIMIT) });
       }
     },
@@ -158,7 +173,9 @@ const readVitest: Reader = (log, found) => {
     for (const line of named) {
       const text = (lines[line] ?? '').slice(' FAIL  '.length).replace(VITEST_PROJECT, '');
       const split = text.indexOf(' > ');
-      const [path = ''] = (split === -1 ? text : text.slice(0, split)).split(' ', 1);
+      // A file that did not load is named twice, the second time in brackets.
+      const end = split === -1 && text.endsWith(' ]') ? text.lastIndexOf(' [ ') : split;
+      const path = end === -1 ? text : text.slice(0, end);
       const file = workspacePath(path);
       found.add({
         kind: 'test',
@@ -270,13 +287,15 @@ function binaryOf(line: string): string | undefined {
   if (text.startsWith('Doc-tests ')) {
     return text;
   }
-  return text.startsWith('Running ') && text.endsWith(')')
-    ? text
-        .slice(text.lastIndexOf('(') + 1, -1)
-        .split('/')
-        .at(-1)
-        ?.replace(CARGO_HASH, '')
-    : undefined;
+  const file =
+    text.startsWith('Running ') && text.endsWith(')')
+      ? text
+          .slice(text.lastIndexOf('(') + 1, -1)
+          .split('/')
+          .at(-1)
+      : undefined;
+  // Without the hash, the words can be another tool's.
+  return file !== undefined && CARGO_HASH.test(file) ? file.replace(CARGO_HASH, '') : undefined;
 }
 
 /** The test whose thread panicked, and where. */
@@ -300,6 +319,9 @@ const readCargo: Reader = (log, found) => {
   /** Whether the binary came to its end, which it does not if a test aborts it. */
   let hasResult = false;
   const endBinary = () => {
+    if ((binary !== undefined || failed.size > 0) && !hasResult) {
+      found.miss();
+    }
     for (const [name, line] of failed) {
       const panic = panics.get(name);
       const file = panic && workspacePath(panic.path);
@@ -323,19 +345,15 @@ const readCargo: Reader = (log, found) => {
     if (next !== undefined) {
       endBinary();
       binary = next;
-    } else if (line.startsWith('test ') && line.endsWith(CARGO_FAILED)) {
-      const name = line
-        .slice('test '.length, -CARGO_FAILED.length)
-        .replace(/ - should panic$/u, '');
+    } else if (line.startsWith('test ') && log.whole[index]?.endsWith(CARGO_FAILED) === true) {
+      const end = Math.min(line.length, (log.whole[index]?.length ?? 0) - CARGO_FAILED.length);
+      const name = line.slice('test '.length, end).replace(/ - should panic$/u, '');
       if (failed.size < MOST_FAILURES && !failed.has(name)) {
         failed.set(name, index);
       }
     } else if (line.startsWith('test result: ')) {
       hasResult = true;
     } else if (line.startsWith(CARGO_RERUN)) {
-      if (!hasResult) {
-        found.miss();
-      }
       cargoPackage ??= /^-p (?<name>[^\s`]+)/u.exec(line.slice(CARGO_RERUN.length))?.groups?.name;
     } else {
       const panic = panicOf(line);
@@ -387,7 +405,7 @@ export function readFailures(log: string): ReadFailures {
   const whole = log.split('\n');
   const lines: Lines = { cut: whole.map((line) => line.slice(0, LINE_LIMIT)), whole };
   const read = READERS.map((reader) => {
-    const found = collector();
+    const found = collector(lines);
     reader(lines, found);
     return found;
   });
