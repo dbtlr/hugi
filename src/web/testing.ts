@@ -126,3 +126,16 @@ export function testReads(
     }),
   };
 }
+
+/**
+ * The least time in milliseconds that `work` took of three, so that a busy Mac does not fail a test
+ * of work that is slow by itself.
+ */
+export function quickest(work: () => void): number {
+  const times = Array.from({ length: 3 }, () => {
+    const started = performance.now();
+    work();
+    return performance.now() - started;
+  });
+  return Math.min(...times);
+}

@@ -17,7 +17,7 @@ finds one too, two runners failed, and Hugi did not read every failure.
 | Format | What failed | Error |
 | --- | --- | --- |
 | Vitest | Each `FAIL` line below the `Failed Tests` or `Failed Suites` heading: the file and the test, or the file alone if it did not load. | The first line below it that is neither blank nor another `FAIL` line. |
-| Bun | Each `(fail)` line, with the file whose tests ran then. | The timeout on the line below it. Without one, the last line since the previous result that starts with `error:`. |
+| Bun | Each `(fail)` line, with the file whose tests ran then. | The timeout on the line below it. Without one, the last line that starts with `error:` since the previous result, or since that run of Bun began. |
 | Cargo | Each `test <name> ... FAILED` line, with the test binary that ran then. The hash that Cargo adds to the binary's name does not count. | The first line of the test's panic message. |
 | mise | Each tool on a line with `✗` and `failed:`, if mise also printed `mise ERROR`. | The text after the first `failed:`. The page shows it up to the next colon or semicolon. |
 

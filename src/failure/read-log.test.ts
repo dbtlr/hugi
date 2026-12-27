@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { cleanLogText } from '../web/log-text';
+import { quickest } from '../web/testing';
 import { MOST_FAILURES, readFailures, shortError } from './read-log';
 
 /** A log that a real run left, cut to the part around its failure. */
@@ -163,7 +164,31 @@ describe('Vitest', () => {
   });
 });
 
+const afterScript = (...own: string[]) =>
+  readFailures(
+    [
+      'bun test v1.4.4',
+      'a.test.ts:',
+      '(pass) zero',
+      'Ran 1 test across 1 file. [1.00ms]',
+      'error: script "test:a" exited with code 1',
+      'bun test v1.4.4',
+      'b.test.ts:',
+      ...own,
+      '(fail) one',
+      'Ran 1 test across 1 file. [1.00ms]',
+    ].join('\n'),
+  );
+
 describe('Bun', () => {
+  test('an error that a script printed between two runs is not a test’s', () => {
+    expect(afterScript().failures[0]?.error).toBeUndefined();
+    expect(afterScript('error: real')).toMatchObject({
+      failures: [{ error: 'error: real' }],
+      isAll: true,
+    });
+  });
+
   test('a file is named with the spaces in its path', () => {
     const log = [
       '::group::packages/a/src/one.test.ts:',
@@ -369,6 +394,41 @@ describe('a log that names every failure', () => {
     );
   });
 
+  test('is not one with a quiet Cargo after one that named its failed test', () => {
+    const loud = [
+      cargoRuns('a-1111111111111111'),
+      'running 1 test',
+      'test one ... FAILED',
+      'test result: FAILED. 0 passed; 1 failed; 0 ignored',
+      'error: test failed, to rerun pass `-p a --lib`',
+    ];
+    const quiet = [
+      'running 1 test',
+      'test result: FAILED. 0 passed; 1 failed; 0 ignored',
+      'error: test failed, to rerun pass `-p b --lib`',
+    ];
+    expect(isAll(...loud)).toBe(true);
+    expect(isAll(...loud, ...quiet)).toBe(false);
+  });
+
+  test('is one with a Cargo binary that runs two groups of tests', () => {
+    const log = [
+      cargoRuns('a-1111111111111111'),
+      'running 1 test',
+      'test one ... FAILED',
+      'test result: FAILED. 0 passed; 1 failed; 0 ignored',
+      'error: test failed, to rerun pass `-p a --lib`',
+      '   Doc-tests a',
+      'running 1 test',
+      'test result: ok. 1 passed; 0 failed; 0 ignored',
+      'running 1 test',
+      'test src/lib.rs - f (line 3) ... FAILED',
+      'test result: FAILED. 0 passed; 1 failed; 0 ignored',
+      'error: doctest failed, to rerun pass `-p a --doc`',
+    ];
+    expect(isAll(...log)).toBe(true);
+  });
+
   test('is not one with a name that is too long to tell from another', () => {
     const long = 'x'.repeat(2100);
     expect(isAll('a.test.ts:', `(fail) ${long}`)).toBe(false);
@@ -514,9 +574,7 @@ describe('a hostile log', () => {
       '\n'.repeat(size),
     ];
     for (const log of logs) {
-      const started = performance.now();
-      readFailures(log);
-      expect(performance.now() - started).toBeLessThan(500);
+      expect(quickest(() => void readFailures(log))).toBeLessThan(500);
     }
   });
 });

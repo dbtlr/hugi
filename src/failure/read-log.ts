@@ -228,6 +228,9 @@ const readBun: Reader = (log, found) => {
     if (line === '# Unhandled error between tests') {
       found.miss();
     } else if (line.startsWith('bun test v')) {
+      // What a script printed since the run before is no error of a test.
+      errorAt = undefined;
+      errors = 0;
       isSummary = false;
       if (isOpen) {
         found.miss();
@@ -331,6 +334,8 @@ const readCargo: Reader = (log, found) => {
   let isOpen = false;
   /** Whether the last result, for which Cargo has not said yet what to run again, is a failure. */
   let hasFailed = false;
+  /** Whether a line has named a failed test since these tests began. */
+  let hasNamed = false;
   const endBinary = () => {
     if (isOpen || [...failed.keys()].some((name) => again.has(name))) {
       found.miss();
@@ -359,12 +364,15 @@ const readCargo: Reader = (log, found) => {
       endBinary();
       binary = next;
       isOpen = true;
+      hasNamed = false;
     } else if (CARGO_TESTS.test(line)) {
       // A quiet Cargo names no binary, so this is all that says that one begins.
       isOpen = true;
+      hasNamed = false;
     } else if (line.startsWith('test ') && log.whole[index]?.endsWith(CARGO_FAILED) === true) {
       const end = Math.min(line.length, (log.whole[index]?.length ?? 0) - CARGO_FAILED.length);
       const name = line.slice('test '.length, end).replace(/ - should panic$/u, '');
+      hasNamed = true;
       if (failed.size < MOST_FAILURES && !failed.has(name)) {
         failed.set(name, index);
       }
@@ -372,7 +380,7 @@ const readCargo: Reader = (log, found) => {
       isOpen = false;
       hasFailed = line.startsWith(`${CARGO_RESULT}FAILED`);
     } else if (line.startsWith(CARGO_RERUN)) {
-      if (!hasFailed || failed.size === 0) {
+      if (!hasFailed || !hasNamed) {
         // The binary aborted, or no line names the test that failed.
         found.miss();
       }

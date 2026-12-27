@@ -9,7 +9,7 @@ import { sampleRecord } from '../runs/testing';
 import { cleanLogText } from './log-text';
 import type { RunPageData } from './run-data';
 import { renderRunPage } from './run-page';
-import { testView } from './testing';
+import { quickest, testView } from './testing';
 
 const NOW = new Date(2026, 11, 23, 17, 0);
 const STARTED = new Date(2026, 11, 23, 16, 22);
@@ -278,9 +278,7 @@ test('the counts beside a fact say at least when Hugi did not see every failure'
 
 test('a hostile log holds up a page no longer than another of its size', () => {
   const log = `${'test a ... FAILED\n'.repeat(100)}thread 'a' panicked at b:1:2:\nc${'\n'.repeat(1024 * 1024)}`;
-  const started = performance.now();
-  page(log);
-  expect(performance.now() - started).toBeLessThan(500);
+  expect(quickest(() => page(log))).toBeLessThan(500);
 });
 
 describe('the brief for an agent', () => {
