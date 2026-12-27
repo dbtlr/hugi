@@ -254,6 +254,10 @@ describe('several failures', () => {
     'Error: Timeout',
     'ENOENT: no such file',
     'No such file or directory',
+    'TimeoutError: no answer',
+    'connect_timeout',
+    'connect ETIMEDOUT 10.0.0.1',
+    'a port: Kind(TimedOut)',
   ])('are not explained by an error as general as %s', async (general) => {
     const flake = `packages/z/src/z.test.ts: opens a port: ${general.replace(': ', ', ')}`;
     const other = `packages/z/src/b.test.ts: counts: ${general.replace(': ', ', ')}`;
@@ -334,6 +338,16 @@ describe('the same failure in other runs', () => {
 
   test('has happened before, when nothing says on which change', async () => {
     expect(factsOf(await evidenceOf([same('b', 1), same('c', 2)]))).toEqual(['before b']);
+  });
+
+  test('has happened since on another change, although this one ran again first', async () => {
+    const [again, other, later] = [
+      same('again', -1, 1),
+      same('other', -2, 2),
+      same('later', -3, 3),
+    ];
+    expect(factsOf(await evidenceOf([again, other, later]))).toEqual(['new', 'since other']);
+    expect(factsOf(await evidenceOf([again]))).toEqual(['new', 'since again']);
   });
 
   test('has happened since, in the first run after this one', async () => {
@@ -488,6 +502,8 @@ describe('how often the lane fails', () => {
     expect((await evidenceOf([...passes, { ...failed, step: 'Build' }])).lane).toMatchObject({
       kind: 'other-ways',
     });
+    const both: Ran = { ...failed, alsoFailed: 'not-allowed' };
+    expect((await evidenceOf([...passes, both])).lane).toMatchObject({ kind: 'other-ways' });
   });
 });
 

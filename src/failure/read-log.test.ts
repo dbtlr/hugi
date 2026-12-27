@@ -282,6 +282,19 @@ const isAll = (...lines: string[]) => readFailures(lines.join('\n')).isAll;
 
 const block = (error: string) => [' FAIL  a.test.ts > one', `Error: ${error}`, ' ❯ a.test.ts:1:2'];
 
+const bunError = (text: string) => [`error: ${text}`, '      at <anonymous> (a.test.ts:1:2)'];
+
+const allRead = (...panicked: string[]) =>
+  isAll(
+    cargoRuns('a-1111111111111111'),
+    'test one ... FAILED',
+    ...panicked.flatMap((name) => [
+      `thread '${name}' (1) panicked at crates/a/src/lib.rs:1:2:`,
+      'no',
+    ]),
+    'test result: FAILED. 1 passed; 1 failed; 0 ignored',
+  );
+
 describe('a log that names every failure', () => {
   test('is not one with a break that has no test', () => {
     expect(isAll('a.test.ts:', '(fail) one')).toBe(true);
@@ -316,6 +329,44 @@ describe('a log that names every failure', () => {
   test('is not one of a test that failed with two errors', () => {
     expect(isAll(FAILED_TESTS, ...block('flake'), ...block('flake'))).toBe(true);
     expect(isAll(FAILED_TESTS, ...block('flake'), ...block('new'))).toBe(false);
+  });
+
+  test('is not one of a Bun test that failed with two errors', () => {
+    const bun = (...lines: string[]) => isAll('a.test.ts:', ...lines, '(fail) one');
+    expect(bun(...bunError('new'), ...bunError('flake'))).toBe(false);
+    expect(bun(...bunError('of a test before'), '(pass) zero', ...bunError('flake'))).toBe(true);
+    // A test that timed out has that one error, whatever it printed until then.
+    expect(
+      isAll(
+        'a.test.ts:',
+        ...bunError('a'),
+        ...bunError('b'),
+        '(fail) one',
+        '  ^ this test timed out after 5ms.',
+      ),
+    ).toBe(true);
+  });
+
+  test('is not one of a Cargo test that panicked twice', () => {
+    expect(allRead('one')).toBe(true);
+    expect(allRead('one', 'one')).toBe(false);
+    // A test that passed can panic as often as it likes.
+    expect(allRead('one', 'two', 'two')).toBe(true);
+  });
+
+  test('is not one with a quiet Cargo binary that aborted', () => {
+    const vitest = [FAILED_TESTS, ' FAIL  a.test.ts > one', 'Error: no', ' ❯ a.test.ts:1:2'];
+    const passed = ['running 2 tests', '..', 'test result: ok. 2 passed; 0 failed; 0 ignored'];
+    const aborted = ['running 1 test', 'error: test failed, to rerun pass `-p b --lib`'];
+    expect(isAll(...vitest, ...passed)).toBe(true);
+    expect(isAll(...vitest, ...aborted)).toBe(false);
+    expect(isAll(...vitest, ...passed, ...aborted)).toBe(false);
+    expect(isAll(...vitest, ...passed, 'running 1 test')).toBe(false);
+    // A quiet Cargo does not name a failed test on a line of its own.
+    const failed = ['running 1 test', 'test result: FAILED. 0 passed; 1 failed; 0 ignored'];
+    expect(isAll(...vitest, ...failed, 'error: test failed, to rerun pass `-p b --lib`')).toBe(
+      false,
+    );
   });
 
   test('is not one with a name that is too long to tell from another', () => {

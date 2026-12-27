@@ -86,15 +86,6 @@ export function failedStep(run: FinishedRecord): RecordedStep | undefined {
   return step?.outcome === 'failure' || step?.outcome === 'timeout' ? step : undefined;
 }
 
-/** Whether a step besides `step` failed the run too, which the log of `step` says nothing of. */
-const hasOtherFailedStep = ({ steps }: FinishedRecord, step: RecordedStep) =>
-  steps.some(
-    (each) =>
-      each !== step &&
-      (each.outcome === 'failure' || each.outcome === 'timeout') &&
-      each.continuedOnError !== true,
-  );
-
 export type EvidenceReader = {
   /**
    * The evidence for a failed run among `runs`, newest first. `comparing` once the page has waited
@@ -126,6 +117,15 @@ function sinceOf(run: RunRecord, runs: readonly RunRecord[]): { readonly since?:
     : {};
 }
 
+/** Whether a step besides `step` failed the run too, which the log of `step` says nothing of. */
+const hasOtherFailedStep = ({ steps }: FinishedRecord, step: RecordedStep) =>
+  steps.some(
+    (each) =>
+      each !== step &&
+      (each.outcome === 'failure' || each.outcome === 'timeout') &&
+      each.continuedOnError !== true,
+  );
+
 const laneKeyOf = ({ lane, repository }: RunRecord) =>
   laneNameKey({ repository, statusName: lane.statusName });
 
@@ -147,9 +147,11 @@ function laneFact(
     return undefined;
   }
   const failed = counted.filter(isFailed);
-  const others = failed.every((each) => explainingStep(each)?.name === step.name)
-    ? 'this-step'
-    : 'other-ways';
+  const isAtThisStep = (each: FinishedRecord) => {
+    const own = explainingStep(each);
+    return own?.name === step.name && !hasOtherFailedStep(each, own);
+  };
+  const others = failed.every(isAtThisStep) ? 'this-step' : 'other-ways';
   return {
     failed: failed.length,
     kind: failed.length === 1 ? 'once' : others,
@@ -303,7 +305,10 @@ async function runFacts(
   } else if (own.isAll && earlier.every(({ log }) => log?.isAll === true)) {
     facts.push({ kind: 'new', ...since });
   }
-  const next = having(later, isSameFailure).at(-1);
+  // A later run of this change says little, so one of another change comes first.
+  const after = having(later, isSameFailure).toReversed();
+  const next =
+    (await firstWhere(after, async (other) => !(await changes.isSame(run, other.run)))) ?? after[0];
   return {
     facts: next === undefined ? facts : [...facts, fact('since', next)],
     isExplained: areExplained(own.failures, known),

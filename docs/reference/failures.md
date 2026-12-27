@@ -25,15 +25,15 @@ Bun repeats its failures in a summary at the end, which Hugi skips. A test that 
 twice counts once. Hugi keeps the first 100 failures of a log. A failure can have no error, such as
 a Rust test that returns `Err`.
 
-Something can also break without a failed test. Hugi then did not read every failure. It
-knows of these cases:
+Hugi did not read every failure in these cases either. In some of them, no test failed.
 
 - In Bun, a file did not load, or Bun stopped before its closing `Ran <number> tests` line.
 - In Vitest, there was an unhandled error.
 - In Cargo, a test binary ended without a `test result` line, as when a test aborts it. A binary with a harness of its own can always do so.
 - The step timed out, and whatever ran then is not in the log.
-- A test failed with more than one error. Hugi keeps the first.
-- A line that names a failure has more than 2,000 characters. Hugi does not read the rest of it.
+- A test failed with more than one error. For Vitest and Cargo, Hugi keeps the first, and for Bun the last. In Bun, it notices only errors that start with `error:`. A test that timed out has that one error.
+- Cargo says to run a binary again, but no line names a failed test, as with `--quiet`.
+- A line that names a failure has more than 2,000 characters. Hugi reads the name only up to there.
 
 Hugi cannot notice what else broke in the step, such as a compiler that ran beside the tests.
 The facts and headings below do not account for it.
@@ -109,7 +109,7 @@ failures of this run match, or Hugi did not read every one, the fact says how ma
 An earlier log in which no format finds a failure, and that shows no break that Hugi knows of, does
 not stop **first** or **new**.
 
-If later runs failed the same way, **It has failed since** links to the first of them. A
+If later runs failed the same way, **It has failed since** links to the first of them that is of another change, or to the first if none is. A
 later failure never counts as evidence that this change is not the cause. This change
 can be in the later run.
 
@@ -123,7 +123,7 @@ one of those. Two Rust errors are the same for this if the operating system gave
 same message, whatever the test says around it.
 
 General errors do not explain another failure, because many causes share them, and no other failure explains them. These are errors
-whose message says `timed out`, `timeout`, `ENOENT`, or `No such file or directory`, in any case. A test that failed with one must
+whose message says `timed out`, `timedout`, `timeout`, `time-out`, `ENOENT`, or `No such file or directory`, in any case. A test that failed with one must
 itself have failed the same way before.
 
 So one known failure cannot clear a change that broke other tests. Hugi looks at the newest
@@ -167,7 +167,7 @@ runs, and the period. The period is shorter if Hugi has no older runs of the rep
 | Failed runs | Fact |
 | --- | --- |
 | This one only. | **Up to this run, the lane had not failed otherwise.** |
-| Several, all explained by a step with this name. | **Up to this run, the lane failed only at this step.** |
+| Several, all explained by a step with this name, and no other step failed those runs. | **Up to this run, the lane failed only at this step.** |
 | Any other. | **Up to this run, the lane also failed in other ways.** |
 
 ### The Mac's load
@@ -184,7 +184,7 @@ was above normal.
 | --- | --- |
 | Pull request | What the tested merge adds to its first parent, the base. |
 | Push of a merge commit with a title that starts with `Merge pull request #<number>` | What the commit adds to its first parent. |
-| Push of a commit with one parent and a title that ends in `(#<number>)`, as a squash merge leaves it | What the commit adds to its first parent, and the change of the newest run that records that pull request. Without such a run, or if the pull request landed with other files than that run tested, Hugi does not know the whole change. It cannot notice a last push that changed only titles. |
+| Push of a commit with one parent and a title that ends in `(#<number>)`, as a squash merge leaves it | What the commit adds to its first parent, with the commits of the newest run that records that pull request. Hugi does not know the whole change without such a run, if the pull request landed with other files than that run tested, or if the base also changed one of its files since. Only what the commit adds counts then. Hugi cannot notice a last push that changed only titles. |
 | Any other push | Hugi does not know the whole change. A rebase merge puts several commits on the branch, and only the last one is tested. In a merge of `main` into a branch, the first parent is the branch itself. |
 
 If Hugi does not know the whole change, it calls no other change unrelated. It can still say that

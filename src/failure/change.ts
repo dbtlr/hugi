@@ -79,7 +79,13 @@ export function createChanges(history: History, runs: readonly RunRecord[]): Cha
       history.files(repository, source.base, landed.base),
     ]);
     const known = new Set(moved);
-    return apart !== undefined && moved !== undefined && apart.every((path) => known.has(path));
+    // What both the change and the base did to a file cannot be told apart.
+    const landedFiles = new Set(landed.files);
+    return (
+      apart !== undefined &&
+      moved !== undefined &&
+      apart.every((path) => known.has(path) && !landedFiles.has(path))
+    );
   };
 
   const of = async (run: RunRecord): Promise<Change | undefined> => {
@@ -97,13 +103,13 @@ export function createChanges(history: History, runs: readonly RunRecord[]): Cha
             (each) => each.repository === run.repository && each.pullRequest?.number === number,
           );
     const squashed = source && (await added(source));
-    return squashed === undefined
+    return squashed === undefined || !(await isAsTested(run.repository, own, squashed))
       ? own
       : {
           base: own.base,
           commits: [...own.commits, ...squashed.commits],
-          files: [...new Set([...own.files, ...squashed.files])],
-          isWhole: squashed.isWhole && (await isAsTested(run.repository, own, squashed)),
+          files: own.files,
+          isWhole: squashed.isWhole,
         };
   };
 

@@ -64,7 +64,7 @@ const TIME = /\b\d+(?:\.\d+)?\s?(?:ns|[µu]s|ms|s|secs?|seconds?|mins?|minutes?)
 const OS_MESSAGE = /\bOs \{ code: \d+, kind: \w+, message: "(?<message>[^"]*)" \}/u;
 
 /** What a general error says, in any line of its message. */
-const GENERAL_ERROR = /\btimed out\b|\btime-?out\b|\bENOENT\b|\bNo such file or directory\b/iu;
+const GENERAL_ERROR = /timed ?out|time-?out|\bENOENT\b|\bNo such file or directory\b/iu;
 
 const keyOf = (text: string) => new Bun.CryptoHasher('sha256').update(text).digest('hex');
 
@@ -220,6 +220,7 @@ const readBun: Reader = (log, found) => {
   const lines = log.cut;
   let file: string | undefined;
   let errorAt: number | undefined;
+  let errors = 0;
   let isSummary = false;
   /** Whether a run of Bun has begun and not ended. */
   let isOpen = false;
@@ -240,6 +241,9 @@ const readBun: Reader = (log, found) => {
     const result = isSummary ? undefined : BUN_RESULT.exec(line)?.groups;
     if (result?.result === 'fail') {
       const below = lines[index + 1] ?? '';
+      if (errors > 1 && !below.startsWith(BUN_TIMEOUT)) {
+        found.miss();
+      }
       const timeout: Message | undefined = below.startsWith(BUN_TIMEOUT)
         ? { line: index + 1, lines: [below.replace('^ ', '')] }
         : undefined;
@@ -258,8 +262,10 @@ const readBun: Reader = (log, found) => {
     }
     if (result !== undefined) {
       errorAt = undefined;
+      errors = 0;
     } else if (line.startsWith('error:')) {
       errorAt = index;
+      errors += 1;
     } else {
       const next = bunFileOf(line);
       file = next === undefined ? file : next.path;
@@ -310,16 +316,23 @@ function panicOf(line: string): { readonly test: string; readonly path: string }
   return path === undefined || !test.endsWith("'") ? undefined : { path, test: test.slice(0, -1) };
 }
 
+const CARGO_TESTS = /^running \d{1,9} tests?$/u;
+const CARGO_RESULT = 'test result: ';
+
 const readCargo: Reader = (log, found) => {
   let binary: string | undefined;
   /** The line that names each failed test of the binary. */
   let failed = new Map<string, number>();
   let panics = new Map<string, { readonly line: number; readonly path: string }>();
+  /** The tests whose thread panicked more than once. */
+  let again = new Set<string>();
   let cargoPackage: string | undefined;
-  /** Whether the binary came to its end, which it does not if a test aborts it. */
-  let hasResult = false;
+  /** Whether a binary has begun and has no result yet, which it never gets if a test aborts it. */
+  let isOpen = false;
+  /** Whether the last result, for which Cargo has not said yet what to run again, is a failure. */
+  let hasFailed = false;
   const endBinary = () => {
-    if ((binary !== undefined || failed.size > 0) && !hasResult) {
+    if (isOpen || [...failed.keys()].some((name) => again.has(name))) {
       found.miss();
     }
     for (const [name, line] of failed) {
@@ -337,27 +350,39 @@ const readCargo: Reader = (log, found) => {
     }
     failed = new Map();
     panics = new Map();
+    again = new Set();
     cargoPackage = undefined;
-    hasResult = false;
   };
   for (const [index, line] of log.cut.entries()) {
     const next = binaryOf(line);
     if (next !== undefined) {
       endBinary();
       binary = next;
+      isOpen = true;
+    } else if (CARGO_TESTS.test(line)) {
+      // A quiet Cargo names no binary, so this is all that says that one begins.
+      isOpen = true;
     } else if (line.startsWith('test ') && log.whole[index]?.endsWith(CARGO_FAILED) === true) {
       const end = Math.min(line.length, (log.whole[index]?.length ?? 0) - CARGO_FAILED.length);
       const name = line.slice('test '.length, end).replace(/ - should panic$/u, '');
       if (failed.size < MOST_FAILURES && !failed.has(name)) {
         failed.set(name, index);
       }
-    } else if (line.startsWith('test result: ')) {
-      hasResult = true;
+    } else if (line.startsWith(CARGO_RESULT)) {
+      isOpen = false;
+      hasFailed = line.startsWith(`${CARGO_RESULT}FAILED`);
     } else if (line.startsWith(CARGO_RERUN)) {
+      if (!hasFailed || failed.size === 0) {
+        // The binary aborted, or no line names the test that failed.
+        found.miss();
+      }
+      hasFailed = false;
       cargoPackage ??= /^-p (?<name>[^\s`]+)/u.exec(line.slice(CARGO_RERUN.length))?.groups?.name;
     } else {
       const panic = panicOf(line);
-      if (panic !== undefined && panics.size < MOST_FAILURES && !panics.has(panic.test)) {
+      if (panic !== undefined && panics.has(panic.test)) {
+        again.add(panic.test);
+      } else if (panic !== undefined && panics.size < MOST_FAILURES) {
         panics.set(panic.test, { line: index, path: panic.path });
       }
     }

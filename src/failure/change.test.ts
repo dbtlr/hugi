@@ -250,6 +250,43 @@ describe('an earlier run is not of an unrelated change', () => {
       expect(await read.isUnrelated(landed, stacked)).toBe(false);
     });
 
+    test('and its untested last push changed a file that main changed too', async () => {
+      const { changes, commit, git, testedMerge } = await story();
+      await git('checkout', '--quiet', '-b', 'thirteen');
+      const draft = await commit('draft', 'packages/a/src/a.ts');
+      const tested = run({ head: draft, merge: await testedMerge(draft) }, 13);
+      await git('checkout', '--quiet', 'main');
+      await commit('feat: main', 'packages/z/src/z.ts');
+      await git('merge', '--quiet', '--squash', 'thirteen');
+      const landed = run({ head: await commit('A (#13)', 'packages/z/src/z.ts') });
+      expect(await changes([landed, tested]).of(landed)).toMatchObject({ isWhole: false });
+    });
+
+    test('and main changed other files since its run', async () => {
+      const { changes, commit, git, testedMerge } = await story();
+      await git('checkout', '--quiet', '-b', 'thirteen');
+      const head = await commit('draft', 'packages/a/src/a.ts');
+      const tested = run({ head, merge: await testedMerge(head) }, 13);
+      await git('checkout', '--quiet', 'main');
+      await commit('feat: main', 'packages/z/src/z.ts');
+      await git('merge', '--quiet', '--squash', 'thirteen');
+      const landed = run({ head: await commit('A (#13)') });
+      expect(await changes([landed, tested]).of(landed)).toMatchObject({ isWhole: true });
+    });
+
+    test('and it dropped a file that its run had changed', async () => {
+      const { changes, commit, git, testedMerge } = await story();
+      await git('checkout', '--quiet', '-b', 'thirteen');
+      const draft = await commit('draft', 'packages/a/src/a.ts', 'packages/z/src/z.ts');
+      const tested = run({ head: draft, merge: await testedMerge(draft) }, 13);
+      await git('checkout', '--quiet', 'main');
+      const landed = run({ head: await commit('A (#13)', 'packages/a/src/a.ts') });
+      expect(await changes([landed, tested]).of(landed)).toMatchObject({
+        files: ['packages/a/src/a.ts'],
+        isWhole: false,
+      });
+    });
+
     test('and no run that Hugi has names the pull request', async () => {
       const { changes, current, other, stacked } = await squashStory();
       const read = changes([current, other, stacked]);
