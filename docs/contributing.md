@@ -75,3 +75,12 @@ Loom generates [the installer](../install.sh). To regenerate it, use Loom's temp
 ```sh
 bun x loom init --only install
 ```
+
+## Update the Loom skills
+
+Loom also generates the agent skills in [.agents/skills](../.agents/skills/). The entries in
+`.claude/skills` link to them. After you upgrade `@loomcli/loom`, refresh the skills.
+
+```sh
+bun x loom init --only skill
+```
