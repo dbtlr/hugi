@@ -25,7 +25,7 @@
   "devDependencies": {
     "@dbtlr/tooling": "0.6.0",
     "@loomcli/eslint-plugin": "0.23.0",
-    "@loomcli/loom": "0.22.0",
+    "@loomcli/loom": "0.23.0",
     "@loomcli/testing": "0.23.0",
     "@types/bun": "^1.4.4",
     "@types/node": "26.6.5",
