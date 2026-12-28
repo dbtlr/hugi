@@ -78,7 +78,8 @@ hugi config check
 ## Start the service
 
 Run the installed binary from a shell that can find Tart and Git.
-The launchd user agent starts immediately. It can now post real statuses.
+If you are logged in to the Mac's desktop, the launchd user agent starts
+immediately. Otherwise it starts at your next login. It can then post real statuses.
 [Startup cleanup](../reference/coordinator.md#startup) removes VMs named `hugi-svc-*`.
 Reserve that prefix for Hugi.
 

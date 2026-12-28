@@ -1,9 +1,9 @@
 /**
  * The rows `hugi service status` adds under the unit: what the service wrote to its state file,
- * plus the VMs left behind and the log's path. The state describes the last time the service wrote
- * it, so it is live only while the `hugi serve` that wrote it still holds the single-instance lock,
- * whether launchd started it or not; otherwise the rows read from it say they are stale. Every
- * input comes in through `ProbeInput`.
+ * plus the VMs left behind. The state describes the last time the service wrote it, so it is live
+ * only while the `hugi serve` that wrote it still holds the single-instance lock, whether launchd
+ * started it or not; otherwise the rows read from it say they are stale. Every input comes in
+ * through `ProbeInput`.
  */
 import type { StatusContext } from '@loomcli/plugins/service';
 
