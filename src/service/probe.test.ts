@@ -35,18 +35,12 @@ const STALE = ' (stale: the hugi serve that wrote it no longer runs)';
 
 const listVms = async () => ['hugi-svc-run1', 'hugi-svc-old', 'hugi-run-x', 'golden'];
 
-const byName = async (overrides: Partial<ProbeInput> = {}) =>
-  Object.fromEntries((await serviceRows(input(overrides))).map((row) => [row.name, row.value]));
+const STATE_ROWS = ['run', 'queue', 'host wait', 'last poll', 'start'] as const;
+
+const byName = (overrides: Partial<ProbeInput> = {}) => serviceRows(input(overrides));
 
 test('the rows come in the documented order, leaving the log to Loom', async () => {
-  expect((await serviceRows(input())).map((row) => row.name)).toEqual([
-    'run',
-    'queue',
-    'host wait',
-    'last poll',
-    'start',
-    'leftover VMs',
-  ]);
+  expect(Object.keys(await serviceRows(input()))).toEqual([...STATE_ROWS, 'leftover VMs']);
 });
 
 test('a running service shows its run, queue, poll and start', async () => {
@@ -89,7 +83,7 @@ test('a refused start shows when and why, and is stale, since its process has ex
 
 test('unless the process that wrote it holds the lock, every row read from the state says it is stale', async () => {
   const rows = await byName({ lockHolder: undefined });
-  for (const name of ['run', 'queue', 'host wait', 'last poll', 'start']) {
+  for (const name of STATE_ROWS) {
     expect(rows[name]).toEndWith('(stale: the hugi serve that wrote it no longer runs)');
   }
   expect(rows['leftover VMs']).not.toContain('stale');
@@ -97,7 +91,7 @@ test('unless the process that wrote it holds the lock, every row read from the s
 
 test('a missing state says there is no state yet', async () => {
   const rows = await byName({ state: undefined });
-  for (const name of ['run', 'queue', 'host wait', 'last poll', 'start']) {
+  for (const name of STATE_ROWS) {
     expect(rows[name]).toBe('no state yet');
   }
 });
@@ -106,7 +100,7 @@ test('an unreadable state says so in each state row', async () => {
   const rows = await byName({
     state: { kind: 'error', message: 'service.json is not valid JSON' },
   });
-  for (const name of ['run', 'queue', 'host wait', 'last poll', 'start']) {
+  for (const name of STATE_ROWS) {
     expect(rows[name]).toBe('state unreadable: service.json is not valid JSON');
   }
 });
@@ -143,7 +137,7 @@ test('relative and elapsed times read short', () => {
 
 /** The service manager's word on whether a process runs, which the probe does not trust. */
 const manager = (running: boolean) => ({
-  state: {
+  result: {
     installed: true,
     label: 'dev.hugi',
     notes: [],
@@ -160,12 +154,10 @@ const probeWith = (lockHolder: () => Promise<number | undefined>) =>
     now: () => NOW,
     readState: async () => state,
   });
-const rowsOf = async (rows: Promise<readonly { name: string; value: string }[]>) =>
-  Object.fromEntries((await rows).map((row) => [row.name, row.value]));
 
 describe('whether the state is live', () => {
   test('a hugi serve run by hand, with the agent stopped, is live: its VM is not a leftover', async () => {
-    const rows = await rowsOf(probeWith(async () => 42)(manager(false)));
+    const rows = await probeWith(async () => 42)(manager(false));
     expect(rows.start).not.toContain('stale');
     expect(rows['leftover VMs']).toBe('hugi-svc-old');
   });
@@ -173,7 +165,7 @@ describe('whether the state is live', () => {
   test('just after a crash the dead instance is stale, though launchd runs a new process', async () => {
     for (const holder of [undefined, 99]) {
       // oxlint-disable-next-line no-await-in-loop -- two cases
-      const rows = await rowsOf(probeWith(async () => holder)(manager(true)));
+      const rows = await probeWith(async () => holder)(manager(true));
       expect(rows.start).toContain('stale');
       expect(rows['leftover VMs']).toBe('hugi-svc-run1, hugi-svc-old');
     }
