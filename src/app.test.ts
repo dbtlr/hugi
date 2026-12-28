@@ -196,9 +196,10 @@ describe('the launchd unit hugi service install writes (docs/guides/coordinator.
   const RUNNING = 'gui/501/com.dbtlr.hugi = {\n\tstate = running\n\tpid = 42\n}\n';
 
   /**
-   * Run a built `hugi service <child>` with this `PATH`. launchctl answers `print` with `printed`.
-   * Without it, launchctl answers as for an agent not yet loaded, and as for a running one once it
-   * has bootstrapped the agent, which is the reading Loom needs twice before install succeeds.
+   * Run a built `hugi service <child>` with this `PATH`, in a login session. launchctl answers
+   * `print` of the agent with `printed`. Without it, launchctl answers as for an agent not yet
+   * loaded, and as for a running one once it has bootstrapped the agent, which is the reading Loom
+   * needs twice before install succeeds.
    */
   async function service(child: string, PATH: string, printed?: string) {
     const launchctl: string[] = [];
@@ -212,6 +213,10 @@ describe('the launchd unit hugi service install writes (docs/guides/coordinator.
           launchctl.push(args.join(' '));
           if (args[0] !== 'print') {
             loaded ||= args[0] === 'bootstrap';
+            return { code: 0 };
+          }
+          if (!args[1]?.endsWith('/com.dbtlr.hugi')) {
+            // The user's launchd domain, which answers only while the user is logged in.
             return { code: 0 };
           }
           const answer = printed ?? (loaded ? RUNNING : undefined);
@@ -230,25 +235,18 @@ describe('the launchd unit hugi service install writes (docs/guides/coordinator.
   }
   const install = (PATH: string) => service('install', PATH);
 
-  // Loom reads the agent twice, three seconds apart, before an install succeeds.
-  const INSTALL_TEST_MS = 15_000;
-
-  test(
-    'runs hugi serve with the absolute PATH directories, its output in serve.log, a 60 s stop',
-    async () => {
-      const { exitCode, plist = '', stderr } = await install(`relative/bin:${bin}::/usr/bin`);
-      expect(exitCode).toBe(0);
-      expect(stderr).toContain('Started com.dbtlr.hugi (pid 42).');
-      expect(plistValue(plist, 'Label')).toBe('com.dbtlr.hugi');
-      expect(plist).toContain('<string>serve</string>\n  </array>');
-      expect(plistValue(plist, 'PATH')).toBe(`${bin}:/usr/bin`);
-      const output = join(home, 'Library', 'Logs', 'hugi', 'serve.log');
-      expect(plistValue(plist, 'StandardOutPath')).toBe(output);
-      expect(plistValue(plist, 'StandardErrorPath')).toBe(output);
-      expect(plistValue(plist, 'ExitTimeOut')).toBe('60');
-    },
-    INSTALL_TEST_MS,
-  );
+  test('runs hugi serve with the absolute PATH directories, its output in serve.log, a 60 s stop', async () => {
+    const { exitCode, plist = '', stdout } = await install(`relative/bin:${bin}::/usr/bin`);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain('Installed com.dbtlr.hugi and started it (pid 42).');
+    expect(plistValue(plist, 'Label')).toBe('com.dbtlr.hugi');
+    expect(plist).toContain('<string>serve</string>\n  </array>');
+    expect(plistValue(plist, 'PATH')).toBe(`${bin}:/usr/bin`);
+    const output = join(home, 'Library', 'Logs', 'hugi', 'serve.log');
+    expect(plistValue(plist, 'StandardOutPath')).toBe(output);
+    expect(plistValue(plist, 'StandardErrorPath')).toBe(output);
+    expect(plistValue(plist, 'ExitTimeOut')).toBe('60');
+  });
 
   test('refuses, writing no unit and starting nothing, when the PATH does not find tart', async () => {
     const empty = join(home, 'empty');
@@ -260,30 +258,26 @@ describe('the launchd unit hugi service install writes (docs/guides/coordinator.
     expect(stderr).toContain('Run hugi service install from a shell whose PATH finds them');
   });
 
-  test(
-    "status adds Hugi's own rows to Loom's for the installed agent",
-    async () => {
-      expect((await install(bin)).exitCode).toBe(0);
-      const { exitCode, stdout } = await service('status', bin, RUNNING);
-      expect(exitCode).toBe(0);
-      const rows = stdout
-        .split('\n')
-        .filter((line) => line.startsWith('  '))
-        .map((line) => line.trim().split(/\s{2,}/u)[0]);
-      expect(rows).toEqual([
-        'unit',
-        'output',
-        'log',
-        'run',
-        'queue',
-        'host wait',
-        'last poll',
-        'start',
-        'leftover VMs',
-      ]);
-    },
-    INSTALL_TEST_MS,
-  );
+  test("status adds Hugi's own rows to Loom's for the installed agent", async () => {
+    expect((await install(bin)).exitCode).toBe(0);
+    const { exitCode, stdout } = await service('status', bin, RUNNING);
+    expect(exitCode).toBe(0);
+    const rows = stdout
+      .split('\n')
+      .filter((line) => line.startsWith('  '))
+      .map((line) => line.trim().split(/\s{2,}/u)[0]);
+    expect(rows).toEqual([
+      'unit',
+      'output',
+      'log',
+      'run',
+      'queue',
+      'host wait',
+      'last poll',
+      'start',
+      'leftover VMs',
+    ]);
+  });
 });
 
 describe('the leftover VMs row of hugi service status', () => {
@@ -350,12 +344,12 @@ describe.skipIf(process.platform !== 'darwin')(
     });
 
     /** The `start` row, read as `hugi service status` reads it on this darwin host. */
-    async function startRow(): Promise<string | undefined> {
+    async function startRow(): Promise<string> {
       const deps = statusProbeDeps({ env: {}, home, platform: 'darwin', spawn: noSpawn });
       const rows = await createProbe({ ...deps, listVms: async () => [] })({
-        state: { installed: false, label: 'x', notes: [], running: false, state: '', unit: '' },
+        result: { installed: false, label: 'x', notes: [], running: false, state: '', unit: '' },
       });
-      return rows.find((row) => row.name === 'start')?.value;
+      return rows.start;
     }
 
     test('live while the hugi serve that wrote it holds the lock', async () => {

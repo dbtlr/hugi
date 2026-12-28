@@ -1,5 +1,5 @@
 #!/bin/sh
-# Managed by loom init. sha256:3f329cafcf659038d8b41eed213d980e013448d20cfbb8d65bfd7a57815edad6
+# Managed by loom init. sha256:e50110227f2aa6b545cb5048222363f9af57e1d269780bfd0e407494d70cb001
 # Installs this application from its GitHub releases: it downloads the binary for this platform,
 # verifies it against the release's SHA256SUMS, moves it into place, and records the installation
 # in install.json, so self-update may later replace the binary. Run it with --help for its usage.
@@ -199,11 +199,25 @@ check_install_path() {
   esac
 }
 
+# The check cannot run on an unreadable record, so it refuses only when $target exists, even as a
+# dangling link, the one case where the install could replace the recorded binary.
+refuse_unreadable_record() {
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    argument_error "$unreadable"
+  fi
+}
+
 # An unmanaged install must not replace the binary install.json records, whose digest would then
 # name other bytes.
 # The record directory below is resolved the way the installer records it.
 # The directories are compared by physical path, not the files by -ef, because a symlink at
 # <dir>/<name> is replaced by the rename and leaves the recorded binary alone.
+# A record that exists but cannot be read, or any directory on the record's path that cannot be
+# searched, where -f cannot tell a record from none, is refused only when $target exists. When no
+# record is found, the walk checks each directory from the root down to the record's directory: one
+# that is not a directory means the record is absent, because its parent was searchable, and one
+# that cannot be searched hides the record. A read that fails after the
+# -r test, which only a race produces, leaves no recorded path and installs.
 check_unrecorded_target() {
   case $(uname -s) in
     Darwin) state="$HOME/Library/Application Support" ;;
@@ -211,7 +225,27 @@ check_unrecorded_target() {
   esac
   case $state in /*) ;; *) return 0 ;; esac
   record_file="$state/$app/installation/install.json"
-  [ -f "$record_file" ] && [ -r "$record_file" ] || return 0
+  unreadable="Cannot read the installation record $record_file, so --unmanaged cannot check whether $dir holds the recorded installation. Make the file readable, then run the installer again."
+  if [ ! -f "$record_file" ]; then
+    walked=
+    rest=${record_file%/*}
+    rest=${rest#/}
+    while [ -n "$rest" ]; do
+      case $rest in
+        */*) part=${rest%%/*}; rest=${rest#*/} ;;
+        *) part=$rest; rest= ;;
+      esac
+      walked=$walked/$part
+      [ -d "$walked" ] || return 0
+      [ -x "$walked" ] || {
+        unreadable="Cannot read the installation record $record_file, because $walked cannot be searched, so --unmanaged cannot check whether $dir holds the recorded installation. Allow searching $walked, then run the installer again."
+        refuse_unreadable_record
+        return 0
+      }
+    done
+    return 0
+  fi
+  [ -r "$record_file" ] || { refuse_unreadable_record; return 0; }
   recorded=
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in

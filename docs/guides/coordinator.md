@@ -78,7 +78,8 @@ hugi config check
 ## Start the service
 
 Run the installed binary from a shell that can find Tart and Git.
-The launchd user agent starts immediately. It can now post real statuses.
+If you are logged in to the Mac's desktop, the launchd user agent starts
+immediately. Otherwise it starts at your next login. It can then post real statuses.
 [Startup cleanup](../reference/coordinator.md#startup) removes VMs named `hugi-svc-*`.
 Reserve that prefix for Hugi.
 
@@ -88,9 +89,9 @@ hugi service status
 ```
 
 The install command waits three seconds and reads the agent twice. It prints
-`Started com.dbtlr.hugi` with the process ID when the agent stays up. If the
-agent exits or restarts in that time, the command fails and leaves the unit
-installed. Read the startup error with `hugi logs --service`.
+`Installed com.dbtlr.hugi and started it` with the process ID when the agent
+stays up. If the agent exits or restarts in that time, the command fails and
+leaves the unit installed. Read the startup error with `hugi logs --service`.
 
 Look for a running agent and a successful poll. Open a pull request as an
 admitted author. Check for `hugi / test` on the head commit. If it never

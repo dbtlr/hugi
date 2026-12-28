@@ -1,11 +1,11 @@
 /**
  * The rows `hugi service status` adds under the unit: what the service wrote to its state file,
- * plus the VMs left behind and the log's path. The state describes the last time the service wrote
- * it, so it is live only while the `hugi serve` that wrote it still holds the single-instance lock,
- * whether launchd started it or not; otherwise the rows read from it say they are stale. Every
- * input comes in through `ProbeInput`.
+ * plus the VMs left behind. The state describes the last time the service wrote it, so it is live
+ * only while the `hugi serve` that wrote it still holds the single-instance lock, whether launchd
+ * started it or not; otherwise the rows read from it say they are stale. Every input comes in
+ * through `ProbeInput`.
  */
-import type { ProbeContext, ServiceDetail } from '@loomcli/plugins/service';
+import type { StatusContext } from '@loomcli/plugins/service';
 
 import { messageOf } from '../errors';
 import { SERVICE_VM_PREFIX } from '../vm/lifecycle';
@@ -108,23 +108,31 @@ function liveState(input: ProbeInput): ServiceState | undefined {
     : undefined;
 }
 
+type StateRows = Record<'run' | 'queue' | 'host wait' | 'last poll' | 'start', string>;
+
+/** What Hugi adds to `hugi service status`: each key names a row, and each value is its text. */
+export type ServiceRows = StateRows & Record<'leftover VMs', string>;
+
 /** The five rows read from the state, in order; each says why when there is no usable state. */
-function stateRows(input: ProbeInput): readonly ServiceDetail[] {
+function stateRows(input: ProbeInput): StateRows {
   const { now, state } = input;
-  const names = ['run', 'queue', 'host wait', 'last poll', 'start'] as const;
-  if (state === undefined || isServiceStateError(state)) {
-    const value = state === undefined ? 'no state yet' : `state unreadable: ${state.message}`;
-    return names.map((name) => ({ name, value }));
-  }
   const suffix = liveState(input) === undefined ? STALE : '';
-  const values = [
-    runRow(state, now),
-    queueRow(state),
-    hostWaitRow(state, now),
-    pollRow(state, now),
-    startRow(state, now),
-  ];
-  return names.map((name, index) => ({ name, value: `${values[index]}${suffix}` }));
+  const row = (read: (usable: ServiceState, now: Date) => string): string => {
+    if (state === undefined) {
+      return 'no state yet';
+    }
+    return isServiceStateError(state)
+      ? `state unreadable: ${state.message}`
+      : `${read(state, now)}${suffix}`;
+  };
+  // oxlint-disable-next-line sort-keys -- status prints the rows in the order of these keys
+  return {
+    run: row(runRow),
+    queue: row(queueRow),
+    'host wait': row(hostWaitRow),
+    'last poll': row(pollRow),
+    start: row(startRow),
+  };
 }
 
 /** The `hugi-svc-*` VMs left over, or why tart could not list them. */
@@ -141,8 +149,8 @@ async function leftoverVms(input: ProbeInput): Promise<string> {
 }
 
 /** The rows `hugi service status` shows, in the order in docs/guides/service.md. */
-export async function serviceRows(input: ProbeInput): Promise<readonly ServiceDetail[]> {
-  return [...stateRows(input), { name: 'leftover VMs', value: await leftoverVms(input) }];
+export async function serviceRows(input: ProbeInput): Promise<ServiceRows> {
+  return { ...stateRows(input), 'leftover VMs': await leftoverVms(input) };
 }
 
 export type ProbeDeps = {
@@ -154,13 +162,13 @@ export type ProbeDeps = {
 };
 
 /**
- * The `probe` for Loom's `ServiceSettings`. It ignores the manager's word on whether a process
- * runs: a `hugi serve` run by hand is live, and a process launchd restarted after a crash has not
- * yet written the state the crashed one left.
+ * The `status` callback for Loom's `ServiceSettings`. It ignores the manager's word on whether a
+ * process runs: a `hugi serve` run by hand is live, and a process launchd restarted after a crash
+ * has not yet replaced the state the crashed one left.
  */
 export function createProbe(
   deps: ProbeDeps,
-): (context: Pick<ProbeContext, 'state'>) => Promise<readonly ServiceDetail[]> {
+): (context: Pick<StatusContext, 'result'>) => Promise<ServiceRows> {
   return async () =>
     serviceRows({
       listVms: deps.listVms,

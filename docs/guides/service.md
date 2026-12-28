@@ -59,6 +59,9 @@ hugi service restart
 
 The `install`, `start`, and `restart` commands wait three seconds and read the
 agent twice. Each fails if the agent exits or restarts in that time.
+If you are not logged in to the Mac's desktop, `install` writes the agent
+without starting it, and the agent starts at your next login. `start` and
+`restart` fail until then.
 
 After moving Hugi, Tart, or Git, install the service again.
 Use a built binary. Loom refuses to install a development invocation.

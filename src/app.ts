@@ -5,7 +5,7 @@ import { format } from '@loomcli/plugins/format';
 import { help } from '@loomcli/plugins/help';
 import { logging } from '@loomcli/plugins/logging';
 import { service } from '@loomcli/plugins/service';
-import type { ProbeContext, ServiceSettings } from '@loomcli/plugins/service';
+import type { ServiceSettings, StatusContext } from '@loomcli/plugins/service';
 
 import { compareCommand } from './commands/compare';
 import type { CompareCommandOverrides } from './commands/compare';
@@ -52,15 +52,15 @@ export const SERVICE_OUTPUT = 'Library/Logs/hugi/serve.log';
  */
 export const SERVICE_STOP_TIMEOUT_MS = 60_000;
 
-const statusRows = (context: ProbeContext) => createProbe(statusProbeDeps(context.host))(context);
+const statusRows = (context: StatusContext) => createProbe(statusProbeDeps(context.host))(context);
 
 /** The launchd agent `hugi service install` writes (docs/guides/coordinator.md). */
 const SERVICE_SETTINGS = {
   environment: ({ env }: Pick<Host, 'env'>) => serviceEnvironment(env),
   label: SERVICE_LABEL,
   output: SERVICE_OUTPUT,
-  probe: statusRows,
   run: ['serve'],
+  status: statusRows,
   stopTimeout: SERVICE_STOP_TIMEOUT_MS,
 } satisfies ServiceSettings;
 
