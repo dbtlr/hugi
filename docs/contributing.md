@@ -62,13 +62,40 @@ Both Loom fixtures specify pnpm's version in the workflow. They omit the package
 ## Update the documentation
 
 Follow [the writing standard](writing.md). Check the paths in CLI help
-and the install version in [the release guide](guides/install.md).
+and the install version in [the install guide](guides/install.md).
 
-## Maintain the release files
+## Publish a release
 
 A `v<version>` tag triggers the [release workflow](../.github/workflows/release.yml).
 It builds the Apple silicon binary on Linux, writes `SHA256SUMS`, and publishes both.
-The version must match [package.json](../package.json).
+GitHub writes the release notes from the merged pull requests.
+
+The tagged commit must name its own version. The install guide on `main` therefore names a
+version that does not exist until the workflow ends. A reviewer can report this. It is expected.
+
+1. In one pull request, set the new version in [package.json](../package.json) and in every
+   example in [the install guide](guides/install.md).
+2. Run the [project checks](#build-and-test). Merge the pull request after CI passes.
+3. Tag the merge commit and push the tag. Replace `0.9.0`, here and in step 4, and `<merge commit>`.
+
+   ```sh
+   git fetch origin main
+   git tag v0.9.0 <merge commit>
+   git push origin v0.9.0
+   ```
+
+4. Wait for the release workflow to pass. In an empty directory, download the release and check it.
+
+   ```sh
+   gh release download v0.9.0 --repo dbtlr/hugi
+   shasum -a 256 -c SHA256SUMS
+   chmod +x hugi-darwin-arm64
+   ./hugi-darwin-arm64 --version
+   ```
+
+   Expect `hugi-darwin-arm64: OK` and the new version. The last command needs an Apple silicon Mac.
+
+## Maintain the installer
 
 Loom generates [the installer](../install.sh). To regenerate it, use Loom's template.
 
