@@ -76,7 +76,7 @@ version that does not exist until the workflow ends. A reviewer can report this.
 1. In one pull request, set the new version in [package.json](../package.json) and in every
    example in [the install guide](guides/install.md).
 2. Run the [project checks](#build-and-test). Merge the pull request after CI passes.
-3. Tag the merge commit and push the tag. Replace `0.9.0` and `<merge commit>`.
+3. Tag the merge commit and push the tag. Replace `0.9.0`, here and in step 4, and `<merge commit>`.
 
    ```sh
    git fetch origin main
