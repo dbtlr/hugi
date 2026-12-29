@@ -97,6 +97,8 @@ when GitHub gives them. See [ADR-0005](../decisions/0005-pull-requests-run-on-th
 | 3 | No verdict. Check source access, VM startup, guest loss, or a runner error. For a pull request, check the API and the current merge. |
 | 130 or 143 | Ctrl-C or SIGTERM. Hugi tries to delete the VM and print a report with no verdict. |
 
+A run that Ctrl-C or SIGTERM cuts short has the reason `interrupted`, before
+its VM starts as well as after. `infrastructure` means that something failed.
 A second Ctrl-C exits immediately. Cleanup stops after four minutes.
 If Hugi cannot delete a VM, it warns and reports the name without changing
 the verdict. [Check for a leftover VM](../guides/run-cleanup.md).

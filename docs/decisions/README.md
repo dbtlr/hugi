@@ -30,3 +30,4 @@ To change an accepted decision, supersede it or amend it in a new record.
 | [ADR-0008](0008-a-config-pinned-tool-wins-over-the-image-default.md) | accepted | Workflow tool variables take precedence over configuration variables, which override image defaults. This amends ADR-0006 and ADR-0007. |
 | [ADR-0009](0009-the-mise-isolation-keeps-out-the-system-config.md) | accepted | Hugi's mise isolation also keeps out the system config. This amends ADR-0007 and ADR-0008. |
 | [ADR-0010](0010-a-person-acts-on-a-lane-through-its-status.md) | accepted | Running a lane again and canceling a run are commit statuses. Hugi stores no request. This amends ADR-0005. |
+| [ADR-0011](0011-where-the-mise-isolation-ends.md) | accepted | Hugi's mise isolation covers two places, and every other mise command reads the image's configs. A mise action step cannot set `MISE_CONFIG_FILE`. This amends ADR-0007 and ADR-0009. |
