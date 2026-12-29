@@ -115,11 +115,12 @@ export async function runHostStep<Value>(
       end,
       result: { ...base, error, outcome: 'failure' },
     });
-    if (ctx.vmLost.aborted) {
-      return failed('vm-lost', `the VM exited during ${step.name}`);
-    }
+    // A terminal's Ctrl-C stops the VM too, so the interrupt is the cause when both are seen.
     if (ctx.interrupt.aborted) {
       return failed('interrupted', `interrupted during ${step.name}`);
+    }
+    if (ctx.vmLost.aborted) {
+      return failed('vm-lost', `the VM exited during ${step.name}`);
     }
     if (finished.timedOut) {
       return { end: 'job-timeout', result: { ...base, outcome: 'timeout' } };

@@ -511,6 +511,11 @@ async function runOneStep(
   const { value: waited, timedOut } = watched;
   let base = { index: step.index, name: step.name, ...stepTimes(ctx, began) };
 
+  if (ctx.interrupt.aborted && ctx.vmLost.aborted) {
+    // A terminal's Ctrl-C stops the VM too, so the interrupt is the cause when both are seen. The
+    // guest is gone, so there is no step to kill and no log to copy.
+    return { carried, end: 'interrupted', result: { ...base, outcome: 'failure' } };
+  }
   if (waited.kind === 'agent-lost' || ctx.vmLost.aborted) {
     const error = ctx.vmLost.aborted
       ? 'the VM exited while the step ran'

@@ -97,13 +97,13 @@ test('an interrupt mid-step ends it as interrupted, not as the step failing', as
   });
 });
 
-test('a VM lost and an interrupt together report the lost VM, which is the cause', async () => {
+test('a VM lost and an interrupt together report the interrupt, which stops the VM too', async () => {
   const { ctx, interrupt, vmLost } = await context();
   const pending = runHostStep(ctx, step, 5000, runsOneScript, true);
   await settle();
   vmLost.abort();
   interrupt.abort();
-  expect((await pending).end).toBe('vm-lost');
+  expect((await pending).end).toBe('interrupted');
 });
 
 test('the step log is closed and kept whichever way the step ends', async () => {

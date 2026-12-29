@@ -17,7 +17,7 @@ import {
   withoutToolEnvironment,
   settle,
 } from './fake-tart';
-import type { FakeGuest } from './fake-tart';
+import type { FakeCommand, FakeGuest } from './fake-tart';
 import { stepFiles } from './guest-paths';
 import type { HostSnapshot } from './host-snapshot';
 import { CANCEL_STEP_MARKER, KILL_GROUP_MARKER } from './housekeeping';
@@ -1514,6 +1514,73 @@ test('an interrupt during the step launch ends the launch, kills the step, and d
   expect(fake.calls.some((call) => call.args[0] === 'delete')).toBe(true);
   expect(ms).toBeLessThanOrEqual(SHUTDOWN_BUDGET_MS);
 }, 60_000);
+
+/**
+ * A run over the real tart helper on a fake spawn, up to the call that hangs in `phase`. The VM
+ * runs until something ends it.
+ */
+async function runUntilHung(phase: 'boot' | 'fetch' | 'tool environment' | 'launch' | 'step') {
+  const clock = new FakeClock();
+  const interrupt = new AbortController();
+  const hangsAtScript = { boot: 0, fetch: 1, launch: 3, step: 0, 'tool environment': 2 }[phase];
+  let scripts = 0;
+  let hung = false;
+  const hang = (): FakeCommand => {
+    hung = true;
+    return { hangs: true };
+  };
+  const fake = new FakeSpawn(clock, (args) => {
+    if (args[0] === 'run') {
+      return { hangs: true };
+    }
+    if (args.includes('bash')) {
+      scripts += 1;
+      return scripts === hangsAtScript ? hang() : {};
+    }
+    const last = args.at(-1) ?? '';
+    if (last.endsWith('/tool-environment.json')) {
+      return { output: '{"PATH":"/usr/bin"}' };
+    }
+    const probes = phase === 'boot' && last === 'true';
+    return probes || last.endsWith('/status') ? hang() : {};
+  });
+  const deps: RunDeps = {
+    clock,
+    diskWrittenAt: async () => IMAGE_BUILT,
+    interrupt: interrupt.signal,
+    newId: () => 'test1',
+    now: () => WALL_START,
+    openLog: openLogAtOnce,
+    tart: createTartCli(fake.spawn, clock),
+    warn: () => undefined,
+  };
+  const pending = runInVm(requestOf([runStep(1)]), deps);
+  await settle();
+  expect(hung).toBe(true);
+  return { fake, interrupt, result: () => advanceUntilSettled(clock, pending, 250) };
+}
+
+describe.each(['boot', 'fetch', 'tool environment', 'launch', 'step'] as const)(
+  "a terminal's Ctrl-C during the %s",
+  (phase) => {
+    test('is an interrupt, even when Hugi handles its own signal after tart has had time to exit', async () => {
+      const { fake, interrupt, result } = await runUntilHung(phase);
+      fake.pressCtrlC('exec');
+      await settle();
+      interrupt.abort();
+      expect(await result()).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+    });
+
+    test("is an interrupt, even when Hugi sees the VM's exit first", async () => {
+      const { fake, interrupt, result } = await runUntilHung(phase);
+      fake.pressCtrlC('exec');
+      fake.pressCtrlC('run');
+      await settle();
+      interrupt.abort();
+      expect(await result()).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+    });
+  },
+);
 
 describe('the tool environment (ADR-0006)', () => {
   const toolEnvironment = JSON.stringify({

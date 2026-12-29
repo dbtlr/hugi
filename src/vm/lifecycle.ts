@@ -111,6 +111,20 @@ type RunState = {
 
 type Ending = { readonly reason: RunReason; readonly detail?: string };
 
+/**
+ * How long the run waits before it acts on the VM's exit. A terminal's Ctrl-C stops the VM and
+ * signals Hugi, and a busy Hugi can see the exit first; the interrupt, which is the cause, lands
+ * within this time.
+ */
+const VM_EXIT_SETTLE_MS = 100;
+
+/** The VM's exit code, once an interrupt that came with the exit has had time to land. */
+async function settledExit(clock: Clock, process: VmProcess): Promise<number> {
+  const exitCode = await process.exited;
+  await clock.sleep(VM_EXIT_SETTLE_MS);
+  return exitCode;
+}
+
 const seconds = (clock: Clock, since: number): number => (clock.now() - since) / 1000;
 
 /** Wait for the guest agent to answer, or fail when the VM exits or the boot deadline passes. */
@@ -122,7 +136,7 @@ async function waitForGuest(
 ): Promise<Ending | undefined> {
   let exitCode: number | undefined;
   const watchExit = async (): Promise<void> => {
-    exitCode = await process.exited;
+    exitCode = await settledExit(deps.clock, process);
   };
   void watchExit();
 
@@ -196,11 +210,12 @@ async function fetchSource(
         }),
       { parent: AbortSignal.any([deps.interrupt, vmLost]), waitForWork: true },
     );
-    if (vmLost.aborted) {
-      return { detail: 'the VM exited while fetching the source', reason: 'infrastructure' };
-    }
+    // A terminal's Ctrl-C stops the VM too, so the interrupt is the cause when both are seen.
     if (deps.interrupt.aborted) {
       return { detail: 'interrupted while fetching the source', reason: 'interrupted' };
+    }
+    if (vmLost.aborted) {
+      return { detail: 'the VM exited while fetching the source', reason: 'infrastructure' };
     }
     if (fetched.timedOut) {
       return { detail: 'fetching the source timed out', reason: 'infrastructure' };
@@ -220,10 +235,10 @@ async function fetchSource(
 }
 
 /** A signal that aborts once the booted VM's `tart run` process exits. */
-function watchVm(process: VmProcess): AbortSignal {
+function watchVm(clock: Clock, process: VmProcess): AbortSignal {
   const lost = new AbortController();
   const watch = async (): Promise<void> => {
-    await process.exited;
+    await settledExit(clock, process);
     lost.abort();
   };
   void watch();
@@ -280,7 +295,7 @@ async function perform(
     return bootFailure;
   }
 
-  const vmLost = watchVm(state.vmProcess);
+  const vmLost = watchVm(clock, state.vmProcess);
   const jobDeadline = clock.now() + request.plan.timeoutMinutes * 60_000;
   const { openLog = openLogFile } = deps;
   const fetchFailure = await fetchSource(deps, request, vm, jobDeadline, vmLost, openLog);

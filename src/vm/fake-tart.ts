@@ -690,11 +690,29 @@ export type SpawnedCommand = {
 /** A fake `host.spawn`: each command behaves as `script` says, on the fake clock. */
 export class FakeSpawn {
   readonly calls: SpawnedCommand[] = [];
+  /** Ends each call as a signal from outside would, by call. */
+  private readonly enders = new Map<SpawnedCommand, (code: number) => void>();
 
   constructor(
     private readonly clock: FakeClock,
     private readonly script: (args: readonly string[]) => FakeCommand = () => ({}),
   ) {}
+
+  /**
+   * A terminal's Ctrl-C as the running `tart <subcommand>` calls meet it: one in Hugi's own process
+   * group exits, and one that leads a group of its own hears nothing.
+   */
+  pressCtrlC(subcommand: string): void {
+    for (const [call, end] of this.enders) {
+      const grouped =
+        call.options !== undefined &&
+        'processGroup' in call.options &&
+        call.options.processGroup === true;
+      if (call.args[0] === subcommand && !grouped) {
+        end(130);
+      }
+    }
+  }
 
   readonly spawn: Host['spawn'] = (command, args, options) => {
     const behavior = this.script(args);
@@ -721,6 +739,7 @@ export class FakeSpawn {
       call.endedAt = this.clock.now();
       finish(exitOf(code, behavior.output ?? ''));
     };
+    this.enders.set(call, end);
     if (behavior.takesMs !== undefined && !behavior.hangs) {
       void this.clock.sleep(behavior.takesMs).then(() => end(behavior.exitCode ?? 0));
     } else if (!behavior.hangs) {

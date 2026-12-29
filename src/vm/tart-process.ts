@@ -4,6 +4,11 @@
  * excepted, which ends only when told to), and a call that runs past it, or that its caller aborts,
  * gets SIGTERM, then SIGKILL after a grace period, so a wedged tart or guest agent cannot hold a run
  * open or keep a VM from being deleted. The result is a typed `TartOutcome`, never an exception.
+ *
+ * A call leads its own process group, so a terminal's Ctrl-C reaches Hugi alone, and Hugi ends the
+ * call. Otherwise tart could exit first, and its exit would read as a failure of the lane. `tart run`
+ * stays in Hugi's group (`inHugisGroup`): a second Ctrl-C ends Hugi before teardown, and tart refuses
+ * to delete a VM that still runs.
  */
 import { Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
@@ -78,6 +83,8 @@ export type TartCallOptions = {
   /** Aborting sends SIGTERM, then SIGKILL after the grace period. */
   readonly signal?: AbortSignal;
   readonly stdin?: string;
+  /** Keep the process in Hugi's own process group, so what ends that group ends it too. */
+  readonly inHugisGroup?: boolean;
   /** Receives the process's combined stdout and stderr as it arrives. */
   readonly onOutput?: (chunk: string) => void;
 };
@@ -143,6 +150,9 @@ async function supervise(
   }
   const child = spawn(options.command ?? 'tart', args, {
     ...(options.stdin === undefined ? {} : { input: options.stdin }),
+    processGroup: options.inHugisGroup !== true,
+    // An abort sends SIGTERM at once, even when Hugi ends in the same turn, as it does on Ctrl-\.
+    signal,
     stderr: textSink(onText),
     stdout: textSink(onText),
   });
