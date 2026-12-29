@@ -75,6 +75,30 @@ export function listProblems(
 
 export const lastSeenOf = ({ runs }: Problem) => (runs[0] === undefined ? 0 : startOf(runs[0].run));
 
+const passesByRuns = new WeakMap<readonly RunRecord[], ReadonlyMap<string, readonly number[]>>();
+
+/** When the passes of each lane started. Every row of a list asks, so it is worked out once. */
+function passesOf(runs: readonly RunRecord[]): ReadonlyMap<string, readonly number[]> {
+  const known = passesByRuns.get(runs);
+  if (known !== undefined) {
+    return known;
+  }
+  const passes = new Map<string, number[]>();
+  for (const run of runs) {
+    if (run.state === 'finished' && run.verdict === 'pass') {
+      const key = laneNameKey(laneOf(run));
+      const lane = passes.get(key);
+      if (lane === undefined) {
+        passes.set(key, [startOf(run)]);
+      } else {
+        lane.push(startOf(run));
+      }
+    }
+  }
+  passesByRuns.set(runs, passes);
+  return passes;
+}
+
 /**
  * Whether no run of the problem's lanes passed while it lasted, and whether each of them has passed
  * since.
@@ -94,22 +118,15 @@ export function blockedOf(
     const key = laneNameKey(laneOf(run));
     lanes.set(key, Math.max(lanes.get(key) ?? 0, startOf(run)));
   }
-  const passedSince = new Set<string>();
-  for (const run of all) {
-    const key = laneNameKey(laneOf(run));
-    const failedAt = lanes.get(key);
-    if (failedAt === undefined || run.state !== 'finished' || run.verdict !== 'pass') {
-      continue;
-    }
-    const at = startOf(run);
-    if (at > startOf(oldest) && at < startOf(newest)) {
-      return undefined;
-    }
-    if (at > failedAt) {
-      passedSince.add(key);
-    }
+  const passes = passesOf(all);
+  const has = (key: string, isIn: (at: number) => boolean) => passes.get(key)?.some(isIn) === true;
+  const [from, to] = [startOf(oldest), startOf(newest)];
+  if ([...lanes.keys()].some((key) => has(key, (at) => at > from && at < to))) {
+    return undefined;
   }
-  return passedSince.size === lanes.size ? 'stopped' : 'blocked';
+  return [...lanes].every(([key, failedAt]) => has(key, (at) => at > failedAt))
+    ? 'stopped'
+    : 'blocked';
 }
 
 /** The loads at the start of a problem's runs; undefined unless each run recorded one. */

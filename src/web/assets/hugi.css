@@ -1062,6 +1062,9 @@ dt {
 .clock .over dd {
   color: #ffbf45;
 }
+.runs .chg {
+  margin-top: 6px;
+}
 .probs {
   margin: 14px 0 8px;
 }
