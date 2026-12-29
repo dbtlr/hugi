@@ -9,8 +9,8 @@ import { stepTimes } from './clock';
 import type { WallTime } from './clock';
 import { withDeadline } from './deadline';
 import { readGuestFile } from './housekeeping';
-import { openLogFile, stepLogName } from './logs';
-import type { LogFile } from './logs';
+import { stepLogName } from './logs';
+import type { LogFile, OpenLogFile } from './logs';
 import type { StepResult } from './run-request';
 import type { Clock, Tart } from './tart';
 
@@ -21,6 +21,7 @@ export type HostStepContext = {
   readonly wallTime: WallTime;
   readonly vm: string;
   readonly logDir: string;
+  readonly openLog: OpenLogFile;
   readonly interrupt: AbortSignal;
   /** Aborts when the VM process exits after boot. */
   readonly vmLost: AbortSignal;
@@ -67,7 +68,7 @@ export async function runHostStep<Value>(
   body: (tools: HostStepTools) => Promise<HostStepVerdict<Value>>,
   failureIsInfrastructure = false,
 ): Promise<HostStepRun<Value>> {
-  const log = await openLogFile(ctx.logDir, stepLogName(step.index, step.name));
+  const log = await ctx.openLog(ctx.logDir, stepLogName(step.index, step.name));
   const began = ctx.clock.now();
   try {
     const finished = await withDeadline(

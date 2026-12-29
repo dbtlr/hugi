@@ -1,5 +1,8 @@
 /* oxlint-disable node/no-sync, promise/avoid-new, promise/prefer-await-to-then, typescript/parameter-properties -- test support: simple fixtures and a hand-rolled fake */
 /** Test doubles for the tart port and the clock: a scripted guest and a virtual timeline. */
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import type { Child, ChildExit, Host } from '@loomcli/core';
 
 import { GUEST_RUNNER_PATHS, GUEST_TOOL_FILES, miseActionFiles, stepFiles } from './guest-paths';
@@ -9,6 +12,8 @@ import {
   LIVE_READ_MARKER,
   READ_FILE_MARKER,
 } from './housekeeping';
+import { logFileOver } from './logs';
+import type { OpenLogFile } from './logs';
 import type { RunResult } from './run-request';
 import { TartCallError } from './tart';
 import type {
@@ -64,21 +69,31 @@ export class FakeClock implements Clock {
   }
 }
 
-/** Let pending promise callbacks run. */
+/**
+ * A run's log writer for tests on a `FakeClock`: each write is on disk when it returns. The clock
+ * moves on after a few turns of the event loop, whether or not the disk has answered by then, so a
+ * run that waited for a real write would see time pass that no step took.
+ */
+export const openLogAtOnce: OpenLogFile = async (logDir, fileName) => {
+  mkdirSync(logDir, { recursive: true });
+  const path = join(logDir, fileName);
+  writeFileSync(path, '');
+  return logFileOver(path, {
+    append: (text) => appendFileSync(path, text),
+    finish: async () => undefined,
+  });
+};
+
+/**
+ * Let pending promise callbacks run. This takes no real time, so it never waits for a disk or a
+ * process: a test whose code does real work waits for that work itself.
+ */
 export const settle = async (): Promise<void> => {
   for (let round = 0; round < 5; round += 1) {
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setImmediate(resolve));
   }
 };
-
-/** `settle` until `ready` holds: on a loaded host one `settle` may not reach the awaited event. */
-export async function settleUntil(ready: () => boolean, rounds = 200): Promise<void> {
-  for (let round = 0; round < rounds && !ready(); round += 1) {
-    // oxlint-disable-next-line no-await-in-loop -- sequential by design
-    await settle();
-  }
-}
 
 /**
  * Drive the fake clock forward until `work` settles, one `stepMs` at a time. Work still pending after

@@ -1,20 +1,21 @@
 /* oxlint-disable node/no-sync, promise/avoid-new, promise/prefer-await-to-then, typescript/parameter-properties -- test support: simple fixtures and a hand-rolled fake */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 
 import { SHUTDOWN_BUDGET_MS } from '../app';
 import type { ActionStep, PlanStep, RunStep, StepPlan } from '../lane/step-plan';
+import { systemClock } from './clock';
 import {
   advanceUntilSettled,
   FakeClock,
   FakeSpawn,
   FakeTart,
+  openLogAtOnce,
   readableGuestScript,
   withoutToolEnvironment,
   settle,
-  settleUntil,
 } from './fake-tart';
 import type { FakeGuest } from './fake-tart';
 import { stepFiles } from './guest-paths';
@@ -22,6 +23,7 @@ import type { HostSnapshot } from './host-snapshot';
 import { CANCEL_STEP_MARKER, KILL_GROUP_MARKER } from './housekeeping';
 import { runInVm as runInVmAsIs, SERVICE_VM_PREFIX, VM_NAME_PREFIX } from './lifecycle';
 import type { RunDeps } from './lifecycle';
+import type { OpenLogFile } from './logs';
 import type { RunRequest } from './run-request';
 import { createTartCli } from './tart-cli';
 import { TEARDOWN_BUDGET_MS } from './teardown';
@@ -103,6 +105,7 @@ function harness(guest: FakeGuest = { steps: {} }): Harness {
     interrupt: interrupt.signal,
     newId: () => 'test1',
     now: () => new Date(WALL_START.getTime() + clock.now()),
+    openLog: openLogAtOnce,
     tart,
     warn: (message) => warnings.push(message),
   };
@@ -906,7 +909,7 @@ describe('a step cut short by a timeout still has its command files applied, as 
       steps: { 1: { appendsEnv: 'A=1\nbroken line\n', hangs: true } },
     });
     const pending = runInVm(requestOf([runStep(1), runStep(2, { when: 'always' })]), h.deps);
-    await settleUntil(() => h.tart.events.includes('step 1'));
+    await settle();
     expect(h.tart.events).toContain('step 1');
     h.interrupt.abort();
     const result = await advanceUntilSettled(h.clock, pending);
@@ -1151,7 +1154,7 @@ test('an error thrown mid-run becomes infrastructure, keeps the finished steps, 
 test('an interrupt during a step kills it, cleans up, and reports interrupted with no verdict', async () => {
   const h = harness({ steps: { 1: { hangs: true } } });
   const pending = runInVm(requestOf([runStep(1), runStep(2, { when: 'always' })]), h.deps);
-  await settleUntil(() => h.tart.events.includes('step 1'));
+  await settle();
   expect(h.tart.events).toContain('step 1');
   h.interrupt.abort();
   const result = await advanceUntilSettled(h.clock, pending);
@@ -1294,7 +1297,7 @@ test('an interrupt during a hung tart set reaches it as its signal, and the run 
     throw new Error('tart set was aborted');
   };
   const work = run(h, requestOf([runStep(1)]));
-  await settleUntil(() => received !== undefined);
+  await settle();
   expect(received?.aborted).toBe(false);
   h.interrupt.abort();
   const result = await work;
@@ -1315,6 +1318,7 @@ test('an interrupt during a hung tart clone deletes the VM within the shutdown b
     interrupt: interrupt.signal,
     newId: () => 'test1',
     now: () => WALL_START,
+    openLog: openLogAtOnce,
     tart: createTartCli(fake.spawn, clock),
     warn: () => undefined,
   };
@@ -1379,6 +1383,7 @@ async function msFromInterruptToReturn(trigger: 'launch' | 'command-file') {
     interrupt: interrupt.signal,
     newId: () => 'test1',
     now: () => WALL_START,
+    openLog: openLogAtOnce,
     tart: createTartCli(fake.spawn, clock),
     warn: () => undefined,
   };
@@ -1489,7 +1494,7 @@ describe('a step that exited just before the interrupt', () => {
   test('a continue-on-error step the interrupt cut short is not marked as continued', async () => {
     const h = harness({ steps: { 1: { hangs: true } } });
     const pending = runInVm(requestOf([runStep(1, { continueOnError: true })]), h.deps);
-    await settleUntil(() => h.tart.events.includes('step 1'));
+    await settle();
     h.interrupt.abort();
     const result = await advanceUntilSettled(h.clock, pending);
     expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
@@ -2011,6 +2016,55 @@ const stopsSlowly = (h: Harness, ms: number) => {
   };
 };
 
+const logged = (h: Harness, openLog: OpenLogFile, steps: PlanStep[]) =>
+  advanceUntilSettled(h.clock, runInVm(requestOf(steps), { ...h.deps, openLog }));
+
+describe('the log writer a run is given', () => {
+  test('opens every log of the run, whoever runs the step', async () => {
+    const opened: string[] = [];
+    const openLog: OpenLogFile = (dir, fileName) => {
+      opened.push(fileName);
+      return openLogAtOnce(dir, fileName);
+    };
+    await logged(harness(), openLog, [checkout(), runStep(2)]);
+    expect(opened).toEqual([
+      '00-checkout.log',
+      '00-tool-environment.log',
+      '01-actions-checkout-v7.log',
+      '02-step-2.log',
+    ]);
+    expect(readdirSync(logDir).toSorted()).toEqual(opened.toSorted());
+  });
+
+  test('is the one that streams to disk when none is given', async () => {
+    // On the real clock, since these writes take real time.
+    const { openLog: _atOnce, ...deps } = harness({ steps: { 1: { output: 'hello\n' } } }).deps;
+    const result = await runInVm(requestOf([runStep(1)]), { ...deps, clock: systemClock });
+    expect(result).toMatchObject({ reason: 'passed', verdict: 'pass' });
+    expect(readFileSync(join(logDir, '00-checkout.log'), 'utf8')).toBe('cloning\n');
+    expect(readFileSync(result.steps[0]!.logFile!, 'utf8')).toBe('hello\n');
+  });
+
+  test("a slow log write changes no step's outcome or length", async () => {
+    const h = harness({ steps: { 1: { output: 'hello\n', takesMs: 2000 }, 2: { takesMs: 3000 } } });
+    const openSlowly: OpenLogFile = async (dir, fileName) => {
+      await h.clock.sleep(4000);
+      const log = await openLogAtOnce(dir, fileName);
+      return {
+        ...log,
+        close: async () => {
+          await h.clock.sleep(4000);
+          await log.close();
+        },
+      };
+    };
+    const result = await logged(h, openSlowly, [runStep(1), runStep(2)]);
+    expect(result).toMatchObject({ reason: 'passed', verdict: 'pass' });
+    expect(result.steps.map((step) => step.seconds)).toEqual([2, 3]);
+    expect(readFileSync(result.steps[0]!.logFile!, 'utf8')).toBe('hello\n');
+  });
+});
+
 describe('when each step ran', () => {
   test('steps carry the wall time they started and ended, in order, as long as they took', async () => {
     const h = harness({ steps: { 1: { takesMs: 4000 }, 2: { takesMs: 9000 } } });
@@ -2069,7 +2123,7 @@ describe('when each step ran', () => {
     const h = harness({ steps: { 1: { hangs: true } } });
     stopsSlowly(h, 4000);
     const pending = runInVm(requestOf([runStep(1)]), h.deps);
-    await settleUntil(() => h.tart.events.includes('step 1'));
+    await settle();
     const interruptedAt = WALL_START.getTime() + h.clock.now();
     h.interrupt.abort();
     const { reason, steps } = await advanceUntilSettled(h.clock, pending);
