@@ -6,6 +6,7 @@ import { FakeClock } from '../vm/fake-tart';
 import type { Change, Changes } from './change';
 import { createEvidenceReader } from './evidence';
 import type { Evidence } from './evidence';
+import { createFailureLogs } from './failure-logs';
 
 const DAY = 24 * 3_600_000;
 const NOON = Date.UTC(2026, 11, 20, 12);
@@ -101,10 +102,10 @@ async function evidenceOf(
   const reader = createEvidenceReader({
     changesAmong: () => changes,
     clock: new FakeClock(),
-    readLog: async (runId) => {
+    logs: createFailureLogs(async (runId) => {
       const { cut = false, log } = all.find(({ id }) => id === runId) ?? {};
       return log === undefined || log === null ? undefined : { cut, text: log };
-    },
+    }),
     warn: (message) => {
       throw new Error(message);
     },
@@ -520,10 +521,10 @@ test('a page does not wait for a slow log, and a later one has the evidence', as
       of: async () => CHANGE,
     }),
     clock,
-    readLog: async () => {
+    logs: createFailureLogs(async () => {
       reads += 1;
       return promise;
-    },
+    }),
     warn: () => undefined,
   });
   const pages = [reader.read(run, runs), reader.read(run, runs)];

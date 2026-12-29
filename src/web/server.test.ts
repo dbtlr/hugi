@@ -136,11 +136,11 @@ test('a form pairs a browser over the listener’s own address', async () => {
   expect(response.headers.get('location')).toBe(`${address}/pair`);
 });
 
-test('a form larger than 4 KiB is refused before it is read', async () => {
+test('a form larger than 20 KiB is refused before it is read', async () => {
   const listener = await start(async () => ({ kind: 'not-found' }));
   const address = `http://127.0.0.1:${listener.port}`;
   const response = await fetch(`${address}/pair`, {
-    body: `code=${'A'.repeat(5000)}`,
+    body: `code=${'A'.repeat(21_000)}`,
     headers: { origin: address },
     method: 'POST',
   });

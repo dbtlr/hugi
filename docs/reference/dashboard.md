@@ -2,7 +2,7 @@
 
 With [web settings](configuration.md#web-origin), the coordinator serves pages
 that show what the Mac is doing and every run it keeps. Two [controls](controls.md)
-cancel the active run and run a lane again. Only a [paired browser](pairing.md) can see
+cancel the active run and run a lane again. A person can also write a [note](problems.md#notes) on a problem. Only a [paired browser](pairing.md) can see
 or use them.
 
 | Address | Page |
@@ -10,6 +10,9 @@ or use them.
 | `/` | [Home](#home): the active run, today's runs, the queue, and the last runs. |
 | `/runs` | [Run list](#run-list), with search and filters. |
 | `/runs/<run id>` | [One run](run-page.md). |
+| `/problems` | [Problems](problems.md): failed runs grouped by the error they share. |
+
+Every page links to home, the run list, and the problems, unless it only says what is missing or went wrong.
 
 No page or search holds up a poll, a run, or a status. Hugi reads files for a page
 without blocking the coordinator, and gives way to it between files.
@@ -150,9 +153,11 @@ by its record. No log is skipped.
 
 The pages load one script, `/hugi.js`. Every 10 seconds, while the page is visible,
 it asks for the page again and shows what changed. Home, the run list without a
-search, an unfinished run's page, and a finished run's page while its lane waits to
+search, the list of [problems](problems.md), every page of problems while Hugi still reads the logs, an unfinished run's page, and a finished run's page while its lane waits to
 [run again](controls.md#run-again) update this way. The [live output](run-page.md#live-output)
 has a cycle of its own, every two seconds.
+
+Once Hugi has read the logs, the problem beside the list does not update, so an update never touches a note that someone is typing.
 
 If two requests in a row fail, of either kind, the page says that it lost contact, and since
 when. It keeps what it last showed, stops counting time, and keeps trying. An answer
@@ -160,7 +165,7 @@ with a status below 500 is not a failure, even if it says that something is miss
 A browser that is no longer paired gets the pairing page.
 
 In a browser that runs no script, home, an unfinished run's page, and the page of a run
-whose lane waits to run again reload every 30 seconds. The run list does not, because a reload would clear a search that someone
+whose lane waits to run again reload every 30 seconds. So does a page of problems while Hugi still reads the logs. The run list and the other pages of problems do not, because a reload would clear what someone
 is typing.
 
 [Pair a browser](../guides/pair.md) · [Run page](run-page.md) · [Run records](records.md)

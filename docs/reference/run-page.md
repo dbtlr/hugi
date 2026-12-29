@@ -162,7 +162,7 @@ return remains. All record and log values are HTML-escaped.
 ## HTTP responses
 
 The server can reject malformed HTTP with a plain 400 before Hugi handles it.
-It rejects a request body over 4 KiB with a plain 413.
+It rejects a request body over 20 KiB with a plain 413.
 Hugi checks the host, the pairing, the path, and the method, in that order,
 before looking up a run.
 
@@ -195,20 +195,26 @@ A paired request gets the first answer that applies.
 | 200 | GET or HEAD on `/hugi.js`, or on `/hugi.css`, the pages' styles. |
 | 303 | GET or HEAD on `/pair`. The browser goes to `/`. |
 | 303 | GET or HEAD on `/runs/<run id>/cancel` or `/runs/<run id>/again`. The browser goes to the run's page. |
-| 303 | POST on `/`, `/pair`, `/runs`, or `/runs/<run id>`. The browser goes to the same address. A second tab that still shows the pairing page sends one. The code stays unused. |
-| 303 | POST with a code on a control's address, from such a tab. The control does nothing, and the code stays unused. The browser goes to the run's page. |
-| 404 | A path that this table does not name. A trailing slash or partial ID is invalid. Only the [run list's queries](dashboard.md#run-list) have an effect. |
-| 403 | POST on a control's address from [another origin](controls.md#who-can-use-them). |
+| 303 | GET or HEAD on `/problems/<id>/note`. The browser goes to the problem's page. |
+| 303 | POST on `/`, `/pair`, `/runs`, `/runs/<run id>`, `/problems`, or `/problems/<id>`. The browser goes to the same address. A second tab that still shows the pairing page sends one. The code stays unused. |
+| 303 | POST with a code on a control's or a note's address, from such a tab, or without a note on a note's address. Nothing changes, and the code stays unused. The browser goes to the page of the run or the problem. |
+| 404 | A path that this table does not name. A trailing slash or partial ID is invalid. Only the queries of the [run list](dashboard.md#run-list) and of [problems](problems.md) have an effect. |
+| 403 | POST on a control's or a note's address from [another origin](controls.md#who-can-use-them). |
 | 404 | POST on a control's address for a run that does not exist. |
 | 303 | POST on a control's address that Hugi accepts, or that asks again for what was asked. The browser goes to the run's page. |
 | 409 | POST on a control's address that the run's state rules out. The answer is the run's page, which says why. |
 | 503 | POST on `/runs/<run id>/again` during a [rate-limit wait](coordinator.md#rate-limit-waits), or one that starts it. The answer is the run's page, which says when to try again. The response includes `Retry-After`. |
 | 502 | POST on `/runs/<run id>/again` when GitHub cannot be read or does not take the status. The answer is the run's page, which says why. |
-| 405 | Another method. The response includes `Allow: GET, HEAD`, and `POST` on a control's address. |
+| 404 | POST on `/problems/<id>/note`, if no error of a problem has that ID. Nothing changes. The answer shows the text that was sent. |
+| 413 | POST on `/problems/<id>/note` with more than 2,000 characters. Nothing changes. The answer is the problem's page, with the text in the form. |
+| 303 | POST on `/problems/<id>/note` that Hugi saved. The browser goes to the problem's page. |
+| 500 | POST on `/problems/<id>/note` that Hugi could not save. The answer is the problem's page, with the text in the form. |
+| 405 | Another method. The response includes `Allow: GET, HEAD`, and `POST` on a control's or a note's address. |
 | 200 | `/runs/<run id>/output` for the active run: the [live output](#live-output) and its step, as a part of a page. Before the first step and after the last, it says that no step runs. |
 | 404 | `/runs/<run id>/output` for any other run. |
 | 503 | A [search](dashboard.md#search) on `/runs` or `/runs/<run id>` while four others wait. The response includes `Retry-After: 5`. |
-| 200 | `/` or `/runs`. |
+| 200 | `/`, `/runs`, or `/problems`, or `/problems/<id>` for a problem. While Hugi still [reads the logs](problems.md#limits), each page of problems says so, whatever the ID. |
+| 404 | `/problems/<id>`, if no error of a problem has that ID. |
 | 404 | The run does not exist or retention removed it. A run must be a real direct child of the runs directory. |
 | 500 | Hugi refuses the record or cannot read it. The reason uses paths relative to the runs directory. |
 | 200 | Valid run or orphan. An orphan page explains the missing record. An unreadable, missing, or unsafe step log produces a message beside that step. |

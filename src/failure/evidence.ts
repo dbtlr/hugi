@@ -1,8 +1,7 @@
 /**
  * What Hugi knows about the cause of a failed run (docs/reference/failures.md, "Evidence about the
  * cause"): the same failure in other runs, whether the change touches the failing code, and how
- * often the lane fails. It shares its process with the coordinator, so it reads one log at a time
- * without blocking, and no page waits long for it.
+ * often the lane fails. No page waits long for it.
  */
 import { messageOf } from '../errors';
 import { explainingStep } from '../runs/describe';
@@ -11,8 +10,9 @@ import { laneNameKey } from '../runs/usual-pace';
 import { resolvesWithin } from '../vm/deadline';
 import type { Clock } from '../vm/tart';
 import type { Changes } from './change';
+import { failedStep, isFailed } from './failure-logs';
+import type { FailureLogs, LogFailures } from './failure-logs';
 import { isFile, isInside, packageOf } from './package';
-import { readFailures } from './read-log';
 import type { Failure } from './read-log';
 
 /** How far back Hugi compares. */
@@ -68,24 +68,6 @@ export type Evidence = {
   readonly lane?: LaneFact;
 };
 
-/** The failures in a step's log, and whether Hugi read all of it. */
-export type LogFailures = { readonly failures: readonly Failure[]; readonly isAll: boolean };
-
-type LogText = { readonly text: string; readonly cut: boolean };
-
-/** What the log of `step`, as the page shows it, says of its failures. */
-export function failuresOf({ outcome }: RecordedStep, { cut, text }: LogText): LogFailures {
-  const { failures, isAll } = readFailures(text);
-  // What ran when the time was up is a failure too, and no log names it.
-  return { failures, isAll: isAll && !cut && outcome !== 'timeout' };
-}
-
-/** The step that failed a run, with a fail verdict; undefined for a run that Hugi cannot explain. */
-export function failedStep(run: FinishedRecord): RecordedStep | undefined {
-  const step = run.verdict === 'fail' ? explainingStep(run) : undefined;
-  return step?.outcome === 'failure' || step?.outcome === 'timeout' ? step : undefined;
-}
-
 export type EvidenceReader = {
   /**
    * The evidence for a failed run among `runs`, newest first. `comparing` once the page has waited
@@ -98,16 +80,13 @@ export type EvidenceReader = {
 };
 
 export type EvidenceDeps = {
-  readonly readLog: (runId: string, log: string) => Promise<LogText | undefined>;
+  readonly logs: FailureLogs;
   readonly changesAmong: (runs: readonly RunRecord[]) => Changes;
   readonly clock: Clock;
   readonly warn: (message: string) => void;
 };
 
 const startOf = ({ startedAt }: RunRecord) => Date.parse(startedAt);
-
-const isFailed = (run: RunRecord): run is FinishedRecord =>
-  run.state === 'finished' && run.verdict === 'fail';
 
 /** When Hugi's runs of the repository start, if that is after the window does. */
 function sinceOf(run: RunRecord, runs: readonly RunRecord[]): { readonly since?: string } {
@@ -316,57 +295,17 @@ async function runFacts(
 }
 
 export function createEvidenceReader(deps: EvidenceDeps): EvidenceReader {
-  /** The failures of each failed run whose log was read. A finished run's log never changes. */
-  const read = new Map<string, LogFailures>();
   /** The evidence that is being found, by run, so that two pages ask for it once. */
   const underWay = new Map<string, Promise<{ readonly evidence?: Evidence }>>();
-  /** The end of the last read, so that logs are read one after the other. */
-  let turn: Promise<unknown> = Promise.resolve();
-
-  /** The failures in the log of the step that failed `run`; undefined when it cannot be read. */
-  const take = async (run: FinishedRecord, step: RecordedStep, before: Promise<unknown>) => {
-    try {
-      await before;
-    } catch {
-      // Whoever asked for that log hears of it.
-    }
-    const known = read.get(run.runId);
-    if (known !== undefined || step.log === undefined) {
-      return known;
-    }
-    const text = await deps.readLog(run.runId, step.log);
-    const found = text && failuresOf(step, text);
-    if (found !== undefined) {
-      read.set(run.runId, found);
-    }
-    return found;
-  };
-
-  const logOf = async (run: FinishedRecord): Promise<LogFailures | undefined> => {
-    const step = failedStep(run);
-    if (step === undefined) {
-      // It failed without a step, so no log can name the failure.
-      return { failures: [], isAll: true };
-    }
-    const next = take(run, step, turn);
-    turn = next;
-    return next;
-  };
-
   const compare = async (runs: readonly FinishedRecord[]): Promise<Compared[]> =>
-    Promise.all(runs.map(async (run) => ({ log: await logOf(run), run })));
+    Promise.all(runs.map(async (run) => ({ log: await deps.logs.of(run), run })));
 
   const find = async (
     run: FinishedRecord,
     step: RecordedStep,
     runs: readonly RunRecord[],
   ): Promise<Evidence> => {
-    const kept = new Set(runs.map(({ runId }) => runId));
-    for (const runId of read.keys()) {
-      if (!kept.has(runId)) {
-        read.delete(runId);
-      }
-    }
+    deps.logs.keepOnly(runs);
     const failed = runs
       .filter(isFailed)
       .filter(
@@ -376,7 +315,7 @@ export function createEvidenceReader(deps: EvidenceDeps): EvidenceReader {
           startOf(each) >= startOf(run) - WINDOW_MS,
       );
     const changes = deps.changesAmong(runs);
-    const own = (await logOf(run)) ?? { failures: [], isAll: false };
+    const own = (await deps.logs.of(run)) ?? { failures: [], isAll: false };
     const [earlier, later] = await Promise.all([
       compare(failed.filter((each) => startOf(each) < startOf(run))),
       compare(failed.filter((each) => startOf(each) >= startOf(run))),

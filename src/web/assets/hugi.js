@@ -271,6 +271,11 @@ const keepCurrent = (page, address) => {
       currentStep = answer.fresh.querySelector('#splits')?.dataset.current;
       show(answer.fresh);
     }
+    if (answer?.found === false && document.querySelector('#problem[data-live]') !== null) {
+      // Hugi has read the logs, and none has the problem. Its own page says so.
+      reload();
+      return;
+    }
     // A region that is gone from the page, as when a run finishes, ends the updates.
     if (document.querySelector('[data-live]') !== null) {
       timer = setTimeout(() => void refreshIfSeen(), REFRESH_MS);

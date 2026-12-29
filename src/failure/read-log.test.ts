@@ -578,3 +578,12 @@ describe('a hostile log', () => {
     }
   });
 });
+
+const messageLines = (name: string) => readFailures(fixture(name)).failures[0]?.errorLines;
+
+test('an error has as many lines as its message', () => {
+  expect(['mise.log', 'bun-timeout.log', 'cargo-earlier.log'].map(messageLines)).toEqual([1, 1, 1]);
+  const log =
+    'error: expect(received).toBe(expected)\n\nExpected: 1\nReceived: 2\n\n      at <anonymous> (/a.test.ts:1:2)\n(fail) a\n';
+  expect(readFailures(log).failures[0]?.errorLines).toBe(4);
+});

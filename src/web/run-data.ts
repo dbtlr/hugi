@@ -6,6 +6,9 @@
 import { join, sep } from 'node:path';
 
 import type { Evidence } from '../failure/evidence';
+import { failedStep } from '../failure/failure-logs';
+import { errorIdOf } from '../failure/problems';
+import type { Problem } from '../failure/problems';
 import type { FinishedRecord, RunningRecord } from '../runs/record';
 import { readStepLog } from '../runs/step-log';
 import type { StepLogProblem } from '../runs/step-log';
@@ -37,6 +40,8 @@ export type RunPageData =
       readonly logs: readonly (StepLogView | undefined)[];
       /** For a failed run, what is known of the cause; absent when it could not be found out. */
       readonly evidence?: Evidence | 'comparing';
+      /** The problems that the run belongs to and shares with other runs, the largest first. */
+      readonly problems?: readonly Problem[];
       /** The page's own address, for a brief that leaves the browser. */
       readonly address?: string;
     };
@@ -104,4 +109,27 @@ export async function loadRunPage(runsDir: string, runId: string): Promise<RunPa
       return _exhaustive;
     }
   }
+}
+
+/** The most lines of an error that the page of a problem shows. */
+const EXCERPT_LINES = 40;
+
+/**
+ * The message of a problem's first error as its newest run printed it, or the line that names the
+ * failure if it has none. Empty when the log cannot be read.
+ */
+export async function readExcerpt(
+  { id, runs }: Problem,
+  read: (runId: string, log: string) => Promise<LogText | undefined>,
+): Promise<readonly string[]> {
+  const [newest] = runs;
+  const failure = newest?.failures.find((each) => errorIdOf(newest.run.repository, each) === id);
+  const log = newest && failedStep(newest.run)?.log;
+  if (newest === undefined || failure === undefined || log === undefined) {
+    return [];
+  }
+  const text = await read(newest.run.runId, log);
+  const from = failure.errorLine ?? failure.line;
+  const lines = Math.min(EXCERPT_LINES, failure.errorLines ?? 1);
+  return text?.text.split('\n').slice(from, from + lines) ?? [];
 }
