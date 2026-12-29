@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -343,27 +343,44 @@ test('SIGINT waits for the VM teardown, then reports the interrupted run and exi
   expect(mock.stdout.text).toContain('verdict: none (interrupted');
 });
 
-test('SIGINT ends the git call `hugi run` is waiting on', async () => {
-  const started = Promise.withResolvers<{ readonly processGroup: boolean }>();
+test.each([
+  ['the first look at a local repository', './', 'rev-parse'],
+  ['a fetch into a cached clone', 'example/project', 'fetch'],
+])('SIGINT during %s ends the git call and reports an interrupt', async (_when, repository, at) => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'hugi-run-cache-'));
+  const clone = join(cacheDir, 'repos', 'example__project.git');
+  await mkdir(clone, { mode: 0o700, recursive: true });
+  await writeFile(join(clone, 'config'), '', { mode: 0o600 });
+  const reached = Promise.withResolvers<{ readonly processGroup: boolean }>();
   const mock = mockProcess({
-    argv: ['run', './', 'main', 'ci.yml:build', '--logs', LOGS],
+    argv: ['run', repository, 'main', 'ci.yml:build', '--logs', LOGS, '--cache-dir', cacheDir],
     env: {},
     programs: {
-      // A git that runs until something ends it.
+      // A git that answers until the call under test, which runs until something ends it.
       git: (call) => {
-        started.resolve(call);
+        if (!call.args.includes(at)) {
+          return { code: 0 };
+        }
+        reached.resolve(call);
         const ended = Promise.withResolvers<{ readonly signal: 'SIGTERM' }>();
         call.signal.addEventListener('abort', () => ended.resolve({ signal: 'SIGTERM' }));
         return ended.promise;
       },
     },
     stdin: '',
+    // The cache belongs to whoever runs the test, and Hugi reads no one else's.
+    uid: process.getuid?.(),
   });
-  const running = createApp({}).run({ process: mock });
-  expect((await started.promise).processGroup).toBe(true);
-  mock.signals.raise('SIGINT');
-  expect(await running).toBe(130);
-  expect(mock.stdout.text).toContain('git was interrupted.');
+  try {
+    const running = createApp({}).run({ process: mock });
+    expect((await reached.promise).processGroup).toBe(true);
+    mock.signals.raise('SIGINT');
+    expect(await running).toBe(130);
+    expect(mock.stdout.text).toContain('verdict: none (interrupted: ');
+    expect(mock.stdout.text).toContain('git was interrupted.');
+  } finally {
+    await rm(cacheDir, { force: true, recursive: true });
+  }
 });
 
 /** Runs `hugi run` against a source whose workflow read throws `error`. */

@@ -116,7 +116,7 @@ export type HostSourceOptions = {
   readonly cacheDir: string;
   /** An optional deadline for each host git call, and for the wait for a cached clone's lock. */
   readonly deadlineMs?: number;
-  /** The run's cancellation, which ends a running git call. */
+  /** The run's cancellation, which ends a running git call and the wait for a cached clone's lock. */
   readonly signal?: AbortSignal;
   /** The clock that deadline is measured on; the system clock unless a test replaces it. */
   readonly clock?: Clock;
@@ -184,7 +184,8 @@ const CLONE_LOCK_RETRY_MS = 100;
 /**
  * Take the lock of the cached clone at `gitDir`, the file `<gitDir>.hugi-lock` (`../file-lock`),
  * waiting while another Hugi process holds it: up to the git deadline when there is one, else
- * until it frees. Returns the release. Off macOS no lock exists, and nothing is taken.
+ * until it frees. An interrupt ends the wait at once. Returns the release. Off macOS no lock
+ * exists, and nothing is taken.
  */
 async function lockClone(
   gitDir: string,
@@ -215,7 +216,12 @@ async function lockClone(
       );
     }
     // oxlint-disable-next-line no-await-in-loop -- the pause between tries
-    await clock.sleep(CLONE_LOCK_RETRY_MS);
+    await clock.sleep(CLONE_LOCK_RETRY_MS, options.signal);
+    if (options.signal?.aborted) {
+      throw new SourceError(
+        `Interrupted while another Hugi process held the cached clone of ${spec.name}, so it was not read.`,
+      );
+    }
   }
 }
 

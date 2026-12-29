@@ -52,8 +52,8 @@ Git can keep running.
 
 On macOS the kernel holds a lock per cached repository. Hugi locks during
 clone, fetch, and revision resolution. It releases the lock before reading
-files. A manual run waits until the lock is free. Ctrl-C during that
-wait takes effect when the lock is free.
+files. A manual run waits until the lock is free or you interrupt it.
+Ctrl-C or a service stop ends the wait at once.
 The coordinator waits up to ten minutes, then gives no verdict.
 On other systems the lock is absent. Concurrent runs must use separate caches.
 

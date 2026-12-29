@@ -415,6 +415,7 @@ async function coordinate(
       beginCancel: cancels.begin,
       configPath: ports.paths.configPath,
       fault: (message) => log.error(message),
+      interrupt: ports.signal,
       newVmId: ports.newVmId,
       now: ports.now,
       openPullRequestSource: openPullRequest,

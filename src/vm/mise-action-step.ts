@@ -136,10 +136,15 @@ const workingDirectory = (settings: MiseActionSettings): string =>
 
 /**
  * The variables a step environment would lose to the isolation below: the ones the isolation sets,
- * and `MISE_SYSTEM_DIR`, mise's older name for the system config directory, which mise reads only
- * when `MISE_SYSTEM_CONFIG_DIR` is unset.
+ * and mise's older names for two of them, which mise does not read once the isolation has set the
+ * newer ones: `MISE_CONFIG_FILE` for `MISE_GLOBAL_CONFIG_FILE`, and `MISE_SYSTEM_DIR` for
+ * `MISE_SYSTEM_CONFIG_DIR` (ADR-0011).
  */
-const ISOLATION_VARIABLES = [...Object.keys(miseIsolation('')), 'MISE_SYSTEM_DIR'];
+const ISOLATION_VARIABLES = [
+  ...Object.keys(miseIsolation('')),
+  'MISE_CONFIG_FILE',
+  'MISE_SYSTEM_DIR',
+];
 
 /**
  * The environment of the step's own commands: the step's, then what it has written, then the

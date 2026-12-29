@@ -11,7 +11,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 import { processHandle } from '@loomcli/core';
 
@@ -1270,6 +1270,40 @@ describe('a cached clone stays usable after a killed or concurrent fetch', () =>
         );
         expect(failure).toBeInstanceOf(SourceError);
         expect(messageOf(failure)).toContain('Another Hugi process holds the cached clone');
+      } finally {
+        await held?.close();
+      }
+    });
+
+    test.each([
+      ['a manual run, which has no deadline', undefined],
+      ['the service, which has one', 600_000],
+    ])('an interrupt ends the wait for a held clone at once: %s', async (_who, deadlineMs) => {
+      const name = `interrupted-wait-${deadlineMs ?? 'none'}`;
+      const cacheDir = join(root, `${name}-cache`);
+      const lock = `${gitDirOf(cacheDir, name)}.hugi-lock`;
+      await mkdir(dirname(lock), { mode: 0o700, recursive: true });
+      const held = await openExclusiveLock(lock);
+      const interrupt = new AbortController();
+      const clock = new FakeClock();
+      const spawned = new FakeSpawn(clock);
+      try {
+        const failure = failureOf(
+          openHostSource(specOf(name, root), 'main', {
+            ...hostOptions(cacheDir, { signal: interrupt.signal, spawn: spawned.spawn }),
+            clock,
+            deadlineMs,
+          }),
+        );
+        // The wait sleeps between tries. This clock never moves, so only the interrupt can end it.
+        while (clock.pendingTimerTimes().length === 0) {
+          // oxlint-disable-next-line no-await-in-loop -- polls for the file work before the wait
+          await Bun.sleep(1);
+        }
+        interrupt.abort();
+        expect(await failure).toBeInstanceOf(SourceError);
+        expect(messageOf(await failure)).toContain('Interrupted while another Hugi process held');
+        expect(spawned.calls).toEqual([]);
       } finally {
         await held?.close();
       }

@@ -62,6 +62,12 @@ export type PullRequestRunRequest = PullRequestTarget & LaneSelection;
 export type RunLaneRequest = PushRunRequest | PullRequestRunRequest;
 
 export type RunLaneDeps = {
+  /**
+   * Aborts when Hugi is asked to stop, which is then the reason for a run that ends without a
+   * verdict before its VM starts. The source's reads end on the same signal by themselves; the read
+   * of a pull request from GitHub goes on to its answer or its time limit.
+   */
+  readonly interrupt: AbortSignal;
   readonly openSource: (spec: RepositorySpec, commit: string) => Promise<HostSource>;
   /** GitHub's facts about a pull request of an `owner/name` repository. */
   readonly readPullRequest: (repository: string, number: number) => Promise<PullRequestFacts>;
@@ -241,6 +247,13 @@ const noVm = (
 });
 
 /**
+ * The report of a run that ended before its VM started, for a cause outside the code. An interrupt
+ * makes most of the work it meets fail, so once there is one, it is the reason.
+ */
+const endedEarly = (deps: RunLaneDeps, detail: string, sha?: string): LaneReport =>
+  noVm(deps.interrupt.aborted ? 'interrupted' : 'infrastructure', 'none', detail, sha);
+
+/**
  * The source's reader, keeping the first `SourceError` it throws. The toolchain resolver wraps
  * every read failure as its own error, so the kept one tells a lost read from a bad toolchain.
  */
@@ -263,6 +276,7 @@ function recordingReader(source: HostSource) {
 async function resolveTools(
   plan: StepPlan,
   source: HostSource,
+  deps: RunLaneDeps,
 ): Promise<{ toolchain: ToolchainResolution } | { report: LaneReport }> {
   const reader = recordingReader(source);
   try {
@@ -270,7 +284,7 @@ async function resolveTools(
   } catch (error) {
     const lost = reader.record.failure;
     if (lost !== undefined) {
-      return { report: noVm('infrastructure', 'none', lost.message, source.sha) };
+      return { report: endedEarly(deps, lost.message, source.sha) };
     }
     if (error instanceof ToolchainResolutionError) {
       return { report: noVm('toolchain-unresolvable', 'fail', messageOf(error), source.sha) };
@@ -321,7 +335,7 @@ async function openPush(request: PushRunRequest, deps: RunLaneDeps): Promise<Ope
     source = await refusingAmbiguity(deps.openSource(request.repository, request.commit));
   } catch (error) {
     if (error instanceof SourceError) {
-      return { report: noVm('infrastructure', 'none', error.message) };
+      return { report: endedEarly(deps, error.message) };
     }
     throw error;
   }
@@ -338,7 +352,7 @@ async function openPullRequest(request: PullRequestRunRequest, deps: RunLaneDeps
     facts = await deps.readPullRequest(request.repository.name, request.pullRequest);
   } catch (error) {
     if (error instanceof GitHubReadError) {
-      return { report: noVm('infrastructure', 'none', error.message) };
+      return { report: endedEarly(deps, error.message) };
     }
     throw error;
   }
@@ -350,7 +364,7 @@ async function openPullRequest(request: PullRequestRunRequest, deps: RunLaneDeps
     if (error instanceof SourceError) {
       return {
         report: {
-          ...noVm('infrastructure', 'none', error.message),
+          ...endedEarly(deps, error.message),
           pullRequest,
         },
       };
@@ -394,11 +408,11 @@ async function runAtSource(
       return noVm('lane-unreadable', 'fail', error.message, source.sha);
     }
     if (error instanceof SourceError) {
-      return noVm('infrastructure', 'none', error.message, source.sha);
+      return endedEarly(deps, error.message, source.sha);
     }
     throw error;
   }
-  const resolved = await resolveTools(plan, source);
+  const resolved = await resolveTools(plan, source, deps);
   if ('report' in resolved) {
     return resolved.report;
   }
@@ -446,7 +460,7 @@ async function runInGuest(
     guest = await source.guestSource();
   } catch (error) {
     if (error instanceof SourceError) {
-      return noVm('infrastructure', 'none', error.message, source.sha);
+      return endedEarly(deps, error.message, source.sha);
     }
     throw error;
   }

@@ -4,7 +4,7 @@ title: ADR-0009 - Hugi's mise isolation keeps out the system config
 description: The isolation that keeps mise configs outside the workspace from loading also points mise's system config at Hugi's empty directory, in place of /etc/mise. It applies to the environment of the workflow tools alone and to a jdx/mise-action step's own commands.
 status: accepted
 created: 2026-12-22
-modified: 2026-12-22
+modified: 2026-12-29
 ---
 # ADR-0009 - Hugi's mise isolation keeps out the system config
 
@@ -24,7 +24,7 @@ GitHub's runner has no config outside the repository (ADR-0007), so a `jdx/mise-
 
 The isolation sets `MISE_SYSTEM_CONFIG_DIR` to the same empty directory as `MISE_CONFIG_DIR`, and `MISE_SYSTEM_CONFIG_FILE` to a `system.toml` in it that does not exist. mise takes the file in place of the directory's config files when the variable is set, but it still reads `miserc.toml` from the directory. So the isolation sets both: the directory keeps out `miserc.toml`, and the file keeps an inherited file from loading.
 
-The first tool environment still reads the system config. A tool it pins is an image default, as a tool in the image's global config is.
+The first tool environment still reads the system config. A tool it pins is an image default, as a tool in the image's global config is. [ADR-0011](0011-where-the-mise-isolation-ends.md) amends this: it lists every mise command that still reads the system config.
 
 ## Considered options
 
@@ -34,4 +34,4 @@ The first tool environment still reads the system config. A tool it pins is an i
 
 ## Consequences
 
-A `jdx/mise-action` step whose environment sets `MISE_SYSTEM_CONFIG_DIR`, `MISE_SYSTEM_CONFIG_FILE`, or `MISE_SYSTEM_DIR` now fails, and the failure is Hugi's own.
+A `jdx/mise-action` step whose environment sets `MISE_SYSTEM_CONFIG_DIR`, `MISE_SYSTEM_CONFIG_FILE`, or `MISE_SYSTEM_DIR` now fails, and the failure is Hugi's own. [ADR-0011](0011-where-the-mise-isolation-ends.md) amends this: so does a step whose environment sets `MISE_CONFIG_FILE`.

@@ -101,6 +101,7 @@ function harness(files: Record<string, string>, result: RunResult = passed) {
   const calls: RunRequest[] = [];
   const warnings: string[] = [];
   const deps: RunLaneDeps = {
+    interrupt: new AbortController().signal,
     newLogDir: async (sha) => `/logs/${sha.slice(0, 7)}`,
     openPullRequestSource: async () => source(files),
     openSource: async (_spec, commit) => source(files, commit === 'main' ? 'branch' : undefined),
@@ -876,5 +877,92 @@ describe('a lane whose job runs jdx/mise-action (ADR-0007)', () => {
       'tools',
       'mise-action',
     ]);
+  });
+});
+
+const cut = async (): Promise<never> => {
+  throw new SourceError('git was interrupted.');
+};
+
+describe('an interrupt before the VM starts (Hugi was asked to stop)', () => {
+  const FILES = { '.github/workflows/ci.yml': WORKFLOW };
+  const pull: RunLaneRequest = {
+    ...request,
+    event: 'pull_request',
+    pullRequest: 7,
+    repository: {
+      cloneUrl: 'https://github.com/example/project.git',
+      kind: 'github',
+      name: 'example/project',
+    },
+  };
+  /** Reads of the workflow succeed; any later read, as tool resolution makes, is cut short. */
+  const cutAfterWorkflow = (): HostSource => ({
+    ...source({}),
+    readFile: async (path) => (path === '.github/workflows/ci.yml' ? TOOL_FILE_WORKFLOW : cut()),
+  });
+  const TOOL_FILE_WORKFLOW = WORKFLOW.replace(
+    'bun-version: 1.4.4',
+    'bun-version-file: .bun-version',
+  );
+
+  const stages: [string, RunLaneRequest, Partial<RunLaneDeps>][] = [
+    ['the source opens', request, { openSource: cut }],
+    [
+      'the pull request is read',
+      pull,
+      {
+        readPullRequest: async () => {
+          throw new GitHubReadError(
+            'example/project',
+            'GET /repos/example/project/pulls/7',
+            'no answer',
+            0,
+          );
+        },
+      },
+    ],
+    ["the pull request's merge opens", pull, { openPullRequestSource: cut }],
+    [
+      'the workflow is read',
+      request,
+      { openSource: async () => ({ ...source(FILES, 'branch'), readFile: cut }) },
+    ],
+    [
+      'the tools are resolved',
+      request,
+      { openSource: async () => ({ ...cutAfterWorkflow(), refKind: 'branch' }) },
+    ],
+    [
+      "the guest's source is built",
+      request,
+      { openSource: async () => ({ ...source(FILES, 'branch'), guestSource: cut }) },
+    ],
+  ];
+
+  test.each(stages)(
+    'while %s is reported as interrupted, and boots no VM',
+    async (_when, asked, stage) => {
+      const { calls, deps } = harness(FILES);
+      const report = await runLane(asked, { ...deps, ...stage, interrupt: AbortSignal.abort() });
+      expect(report).toMatchObject({ reason: 'interrupted', steps: [], verdict: 'none' });
+      expect(report.detail).toBeDefined();
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  test.each(stages)(
+    'the same failure while %s is infrastructure when nobody interrupted',
+    async (_when, asked, stage) => {
+      const { deps } = harness(FILES);
+      const report = await runLane(asked, { ...deps, ...stage });
+      expect(report).toMatchObject({ reason: 'infrastructure', verdict: 'none' });
+    },
+  );
+
+  test('leaves a fail verdict that the run already has', async () => {
+    const { deps } = harness({});
+    const report = await runLane(request, { ...deps, interrupt: AbortSignal.abort() });
+    expect(report).toMatchObject({ reason: 'lane-unreadable', verdict: 'fail' });
   });
 });

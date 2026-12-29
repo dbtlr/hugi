@@ -218,6 +218,7 @@ export function runCommand(overrides: RunCommandOverrides = {}) {
       };
       const startedAt = new Date();
       const report = await runLane(request, {
+        interrupt: signal,
         newLogDir: (sha) =>
           createRunDirectory(resolveRunsDir(host.env, host.home), new Date(), sha),
         openPullRequestSource:
