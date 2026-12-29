@@ -4,7 +4,7 @@ title: ADR-0009 - Hugi's mise isolation keeps out the system config
 description: The isolation that keeps mise configs outside the workspace from loading also points mise's system config at Hugi's empty directory, in place of /etc/mise. It applies to the environment of the workflow tools alone and to a jdx/mise-action step's own commands.
 status: accepted
 created: 2026-12-22
-modified: 2026-12-22
+modified: 2026-12-29
 ---
 # ADR-0009 - Hugi's mise isolation keeps out the system config
 

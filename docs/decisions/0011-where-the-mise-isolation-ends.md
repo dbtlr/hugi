@@ -16,7 +16,7 @@ This record amends [ADR-0007](0007-a-workflow-installs-tools-from-its-mise-confi
 
 ## Context
 
-`MISE_CONFIG_FILE` is mise's older name for `MISE_GLOBAL_CONFIG_FILE`. mise reads it only when `MISE_GLOBAL_CONFIG_FILE` is unset. The isolation sets `MISE_GLOBAL_CONFIG_FILE`, so mise ignored the file that a step named with the older name. GitHub's runner loads that file. The step could then pass with other tools than on GitHub, and nothing said so.
+`MISE_CONFIG_FILE` is mise's older name for `MISE_GLOBAL_CONFIG_FILE`. mise reads it only when `MISE_GLOBAL_CONFIG_FILE` is unset or empty. The isolation sets `MISE_GLOBAL_CONFIG_FILE`, so mise ignored the file that a step named with the older name. GitHub's runner loads that file. The step could then pass with other tools than on GitHub, and nothing said so.
 
 ADR-0009 gives the scope of the isolation only in its description. Its Decision names one command outside that scope, so a reader could take every other mise command to be inside it.
 
@@ -47,4 +47,4 @@ The golden image writes no system config, so this matters only for an image that
 ## Consequences
 
 - A `jdx/mise-action` step that sets `MISE_CONFIG_FILE`, or that inherits it from the workflow, the job, or an earlier step's `GITHUB_ENV`, now fails. Before, it ran without that file.
-- An image that adds a system config changes the tools of every command in the second list.
+- An image that adds a system config can change what the commands that still read it resolve. A tool that it pins is an image default, as ADR-0009 says.

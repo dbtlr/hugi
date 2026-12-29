@@ -4,7 +4,7 @@ title: ADR-0007 - A workflow installs tools from its mise config with jdx/mise-a
 description: Hugi runs a jdx/mise-action v5 step at its own place in the job, doing what the action does on GitHub's runner, after checking the repository's mise config against the workflow tools, and fails the step when a tool could resolve differently than on GitHub. The action needs no tools key, and a lane that sets tools mise and uses the action fails.
 status: accepted
 created: 2026-11-24
-modified: 2026-12-22
+modified: 2026-12-29
 ---
 # ADR-0007 - A workflow installs tools from its mise config with jdx/mise-action
 
