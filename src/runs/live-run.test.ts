@@ -7,7 +7,14 @@ import { join } from 'node:path';
 import type { ActionStep, PlanStep, RunStep } from '../lane/step-plan';
 import { createTartCli, runInVm } from '../vm';
 import type { RunRequest, RunResult } from '../vm';
-import { advanceUntilSettled, FakeClock, FakeSpawn, FakeTart, settle } from '../vm/fake-tart';
+import {
+  advanceUntilSettled,
+  FakeClock,
+  FakeSpawn,
+  FakeTart,
+  openLogAtOnce,
+  settle,
+} from '../vm/fake-tart';
 import type { FakeGuest } from '../vm/fake-tart';
 import { stepFiles } from '../vm/guest-paths';
 import { LIVE_READ_MARKER } from '../vm/housekeeping';
@@ -71,10 +78,7 @@ type Harness = {
   readonly result: Promise<RunResult>;
   /** Let `ms` pass, a little at a time, as the runner polls. */
   readonly pass: (ms: number) => Promise<void>;
-  /**
-   * Let time pass until this step runs. The runner writes files on the way there, which take as long
-   * as they take, so no fixed time will do.
-   */
+  /** Let time pass until this step runs, however many polls the steps before it take. */
   readonly reach: (step: string) => Promise<void>;
   /** The run's result, once it has had time to end. */
   readonly end: () => Promise<RunResult>;
@@ -97,6 +101,7 @@ function start(steps: PlanStep[], guest: Partial<FakeGuest> = {}, request = {}):
     interrupt: new AbortController().signal,
     newId: () => 'live',
     now: () => new Date(clock.now()),
+    openLog: openLogAtOnce,
     tart,
     warn,
     watch: live.watch,

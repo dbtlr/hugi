@@ -20,6 +20,7 @@ import {
   FAKE_MISE_PROBE,
   FakeClock,
   FakeTart,
+  openLogAtOnce,
   readableGuestScript,
   withoutToolEnvironment,
 } from './fake-tart';
@@ -152,6 +153,7 @@ function harness(miseAction: FakeMiseAction = {}, guest: Partial<FakeGuest> = {}
         interrupt: new AbortController().signal,
         newId: () => 'test1',
         now: () => new Date(0),
+        openLog: openLogAtOnce,
         tart,
         warn: () => undefined,
       }),

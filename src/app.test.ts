@@ -13,7 +13,7 @@ import { acquireServeLock } from './service/lock';
 import { createProbe } from './service/probe';
 import { writeServiceState } from './service/state';
 import { resolveServeLockPath, resolveServiceStateDir } from './source/locations';
-import { advanceUntilSettled, FakeClock, FakeSpawn } from './vm/fake-tart';
+import { advanceUntilSettled, FakeClock, FakeSpawn, openLogAtOnce } from './vm/fake-tart';
 import { HOST_SNAPSHOT_DEADLINE_MS } from './vm/host-snapshot';
 import { DEFAULT_TUNING, runInVm } from './vm/lifecycle';
 import type { RunDeps } from './vm/lifecycle';
@@ -119,6 +119,7 @@ async function msFromInterruptToShutdown(): Promise<{ ms: number; deleted: boole
       interrupt: interrupt.signal,
       newId: () => 'test1',
       now: () => new Date(0),
+      openLog: openLogAtOnce,
       tart: createTartCli(fake.spawn, clock),
       warn: () => undefined,
     };

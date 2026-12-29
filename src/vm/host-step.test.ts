@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { FakeClock, FakeTart, settle } from './fake-tart';
+import { FakeClock, FakeTart, openLogAtOnce, settle } from './fake-tart';
 import { runHostStep } from './host-step';
 import type { HostStepContext } from './host-step';
 import type { ExecOptions, ExecResult } from './tart';
@@ -44,6 +44,7 @@ async function context(): Promise<{
     housekeepingMs: 1000,
     interrupt: interrupt.signal,
     logDir,
+    openLog: openLogAtOnce,
     tart: new HangingTart(clock),
     vm: 'hugi-run-test',
     vmLost: vmLost.signal,

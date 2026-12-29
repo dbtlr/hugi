@@ -40,13 +40,14 @@ async function watchForFailure(stream: WriteStream): Promise<unknown> {
   }
 }
 
-export async function openLogFile(logDir: string, fileName: string): Promise<LogFile> {
-  await mkdir(logDir, { recursive: true });
-  const path = join(logDir, fileName);
-  const stream = createWriteStream(path);
-  // Watched from the start, so an open or write error waits for `close` instead of crashing the
-  // process before the VM is deleted.
-  const failure = watchForFailure(stream);
+/** Opens the log `fileName` in `logDir`, creating the directory when it is missing. */
+export type OpenLogFile = (logDir: string, fileName: string) => Promise<LogFile>;
+
+/** The log at `path` over a sink: `append` takes its text in order, `finish` completes the file. */
+export function logFileOver(
+  path: string,
+  sink: { readonly append: (text: string) => void; readonly finish: () => Promise<void> },
+): LogFile {
   let closing = false;
   let midLine = false;
   const write = (chunk: string) => {
@@ -55,20 +56,35 @@ export async function openLogFile(logDir: string, fileName: string): Promise<Log
     }
     midLine = !chunk.endsWith('\n');
     if (!closing) {
-      stream.write(chunk);
+      sink.append(chunk);
     }
   };
   return {
     close: async () => {
       closing = true;
-      stream.end();
-      const error = await failure;
-      if (error !== undefined) {
-        throw error;
-      }
+      await sink.finish();
     },
     note: (text) => write(midLine && text !== '' ? `\n${text}` : text),
     path,
     write,
   };
 }
+
+export const openLogFile: OpenLogFile = async (logDir, fileName) => {
+  await mkdir(logDir, { recursive: true });
+  const path = join(logDir, fileName);
+  const stream = createWriteStream(path);
+  // Watched from the start, so an open or write error waits for `close` instead of crashing the
+  // process before the VM is deleted.
+  const failure = watchForFailure(stream);
+  return logFileOver(path, {
+    append: (text) => void stream.write(text),
+    finish: async () => {
+      stream.end();
+      const error = await failure;
+      if (error !== undefined) {
+        throw error;
+      }
+    },
+  });
+};

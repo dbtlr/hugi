@@ -22,7 +22,7 @@ import { openHostSource } from '../source/host-source';
 import { resolveRunsDir } from '../source/locations';
 import { githubRepositorySpec } from '../source/repository-spec';
 import type { RunRequest, RunResult } from '../vm';
-import { advanceUntilSettled, FakeClock, FakeSpawn, settle } from '../vm/fake-tart';
+import { FakeClock, FakeSpawn, settle } from '../vm/fake-tart';
 import type { FakeCommand } from '../vm/fake-tart';
 import type { RunDeps } from '../vm/lifecycle';
 import { isMapping } from '../yaml/strict';
@@ -295,6 +295,8 @@ describe('the coordinator', () => {
       // oxlint-disable-next-line no-await-in-loop -- the clock moves one step at a time
       await settle();
     }
+    // The warning follows file work, which a busy host does in its own time.
+    await until(timedOut);
     expect(timedOut()).toBe(true);
     run.stop.abort();
     for (let minute = 0; minute < 12 && !run.progress.ended; minute += 1) {
@@ -318,7 +320,7 @@ describe('the coordinator', () => {
       expect(run.events[0]).toEqual({ kind: 'polls-held', until: '2026-11-20T08:10:00.000Z' });
       expect(run.warnings).toHaveLength(1);
       run.stop.abort();
-      await advanceUntilSettled(run.clock, run.ended);
+      await run.ended;
     },
   );
 
@@ -332,7 +334,7 @@ describe('the coordinator', () => {
       }
       return args.includes('kern.memorystatus_vm_pressure_level') ? { output: '4\n' } : {};
     };
-    const { clock, ports } = portsOf(script, { fetch: laneGitHub(false), signal: stop.signal });
+    const { ports } = portsOf(script, { fetch: laneGitHub(false), signal: stop.signal });
     const deps = serveDeps(ports);
     const ended = deps.coordinate(
       config,
@@ -344,7 +346,7 @@ describe('the coordinator', () => {
     );
     await until(() => events.some((event) => event.kind === 'host-held'));
     stop.abort();
-    await advanceUntilSettled(clock, ended);
+    await ended;
     expect(events).toContainEqual(
       expect.objectContaining({ kind: 'host-held', reading: 'memory pressure critical' }),
     );
@@ -480,7 +482,7 @@ async function runFirstCandidate(
     return options.result ?? PASSED;
   };
   const git = fakeGit(withLanes);
-  const { argvs, clock, ports, started } = portsOf(
+  const { argvs, ports, started } = portsOf(
     (command, args) => (command.endsWith('git') ? git(args) : { output: '[]' }),
     {
       fetch: github,
@@ -510,7 +512,7 @@ async function runFirstCandidate(
     stop.abort();
     throw new Error('no candidate reached the VM runner');
   }
-  await advanceUntilSettled(clock, ended);
+  await ended;
   return {
     first,
     paths: ports.paths,

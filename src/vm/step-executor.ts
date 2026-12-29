@@ -61,7 +61,8 @@ import { runHostStep } from './host-step';
 import type { HostStepContext, HostStepRun, HostStepVerdict } from './host-step';
 import { copyGuestFile, killStepGroup, readGuestFile, stopStep } from './housekeeping';
 import type { GuestCall } from './housekeeping';
-import { openLogFile, stepLogName } from './logs';
+import { stepLogName } from './logs';
+import type { OpenLogFile } from './logs';
 import { runMiseActionStep } from './mise-action-step';
 import type { RunRequest, StepResult } from './run-request';
 import type { RunWatch, WatchedStep } from './run-watch';
@@ -92,6 +93,7 @@ export type StepRunContext = {
   readonly wallTime: WallTime;
   readonly vm: string;
   readonly request: RunRequest;
+  readonly openLog: OpenLogFile;
   /** The pins in `request.tools`, parsed once. */
   readonly pins: readonly ToolPin[];
   readonly interrupt: AbortSignal;
@@ -263,7 +265,7 @@ async function copyLog(
   files: StepFiles,
   epilogue = '',
 ): Promise<string> {
-  const log = await openLogFile(ctx.request.logDir, stepLogName(step.index, step.name));
+  const log = await ctx.openLog(ctx.request.logDir, stepLogName(step.index, step.name));
   try {
     const copied = await copyGuestFile(guestCall(ctx), files.log, log.write);
     if (!copied.ok) {
@@ -621,6 +623,7 @@ function hostContext(ctx: StepRunContext): HostStepContext {
     housekeepingMs: ctx.tuning.housekeepingMs,
     interrupt: ctx.interrupt,
     logDir: ctx.request.logDir,
+    openLog: ctx.openLog,
     tart: ctx.tart,
     vm: ctx.vm,
     vmLost: ctx.vmLost,

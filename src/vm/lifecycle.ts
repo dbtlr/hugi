@@ -26,6 +26,7 @@ import { LOCAL_SOURCE_SHARE_NAME } from './guest-paths';
 import { takeHostSnapshot } from './host-snapshot';
 import type { HostLoad, HostSnapshotSource } from './host-snapshot';
 import { openLogFile } from './logs';
+import type { OpenLogFile } from './logs';
 import type { RunImage, RunReason, RunRequest, RunResult, StepResult } from './run-request';
 import type { RunWatch } from './run-watch';
 import { performedSteps, runSteps } from './step-executor';
@@ -88,6 +89,8 @@ export type RunDeps = {
   readonly resources?: { readonly cpus: number; readonly memoryMb: number };
   /** Reads the host's load for the run's record, before the clone and after teardown; without one, no host load is recorded. */
   readonly hostSnapshot?: HostSnapshotSource;
+  /** Opens the run's log files; `openLogFile` unless a test on a fake clock replaces it. */
+  readonly openLog?: OpenLogFile;
   /** Told how the run goes, for the dashboard. It must not throw. */
   readonly watch?: RunWatch;
 };
@@ -178,8 +181,9 @@ async function fetchSource(
   vm: string,
   jobDeadline: number,
   vmLost: AbortSignal,
+  openLog: OpenLogFile,
 ): Promise<Ending | undefined> {
-  const log = await openLogFile(request.logDir, '00-checkout.log');
+  const log = await openLog(request.logDir, '00-checkout.log');
   try {
     const fetched = await withDeadline(
       deps.clock,
@@ -278,7 +282,8 @@ async function perform(
 
   const vmLost = watchVm(state.vmProcess);
   const jobDeadline = clock.now() + request.plan.timeoutMinutes * 60_000;
-  const fetchFailure = await fetchSource(deps, request, vm, jobDeadline, vmLost);
+  const { openLog = openLogFile } = deps;
+  const fetchFailure = await fetchSource(deps, request, vm, jobDeadline, vmLost, openLog);
   if (fetchFailure) {
     return fetchFailure;
   }
@@ -288,6 +293,7 @@ async function perform(
       clock,
       interrupt: deps.interrupt,
       jobDeadline,
+      openLog,
       pins: toolPins(request.tools),
       request,
       tart,
