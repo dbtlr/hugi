@@ -11,6 +11,8 @@ import { answerRunPageRequest } from './http';
 import type { RunPageContext } from './http';
 import { pageRequest, TEST_ORIGIN, TEST_PORT, testPairing, testReads } from './testing';
 import type { TestPairing } from './testing';
+import { laneOf } from './view';
+import { laneNamer } from './words';
 
 const NOW = new Date(2026, 11, 29, 16, 30);
 const DAY = 24 * 3_600_000;
@@ -188,6 +190,11 @@ describe('the list', () => {
   });
 });
 
+/** A lane that is told from its siblings only by the Mac it runs on. */
+const matrixLane = (os: string) => ({
+  lane: recordedLane({ job: 'test', matrix: { os }, workflow: 'ci.yml' }),
+});
+
 describe('a problem', () => {
   test('has its count, lanes, times, chart, error, runs, and a form for a note', async () => {
     await keep(1, bun('opens: broken'));
@@ -232,6 +239,24 @@ describe('a problem', () => {
     expect((await get('/problems/0123456789abcdef', context)).status).toBe(404);
     expect((await get(`/problems/${ids[0]}/`, context)).status).toBe(404);
     expect((await get('/problems/0123', context)).status).toBe(404);
+  });
+
+  test('names every matrix lane it affects, also when the newest runs have only one of them', async () => {
+    await keep(20, bun('opens: broken'), matrixLane('macos-14'));
+    await keep(21, bun('opens: broken'), matrixLane('macos-15'));
+    const context = contextOf();
+    const { runs } = await context.readView();
+    // The service names lanes by the newest runs, which can be of other lanes than the problem's.
+    const readView = async () => ({ ...(await context.readView()), laneName: laneNamer([]) });
+    const old = await partsOf(await get('/problems', { ...context, readView }));
+    expect(old.problem).toContain('2 runs of hugi test (macos-14) and test (macos-15), from');
+    expect(old.list).toContain('hugi test (macos-14) and test (macos-15) Dec 9');
+    // A lane that needs its values among the newest runs keeps them where it is alone.
+    await keep(1, bun('closes: other'), matrixLane('macos-15'));
+    const laneName = laneNamer(runs.map(laneOf));
+    const known = async () => ({ ...(await context.readView()), laneName });
+    const alone = await partsOf(await get('/problems', { ...context, readView: known }));
+    expect(alone.list).toContain('closes: other hugi test (macos-15)');
   });
 
   test('shows what a log says as text', async () => {

@@ -27,7 +27,7 @@ import type { ProblemList, ProblemRow } from './problem-model';
 import { groupMarkup, runGroups } from './run-list';
 import { laneOf } from './view';
 import type { View } from './view';
-import { dateOf, dayOf, duration, fullWhen, inSentence, repositoryName } from './words';
+import { dateOf, dayOf, duration, fullWhen, inSentence, laneNamer, repositoryName } from './words';
 
 export const PROBLEMS_PATH = '/problems';
 
@@ -64,11 +64,18 @@ export type ProblemData = {
 
 /** The lanes of `runs`: `loomcli node_macos and bun_macos`, and so on for each repository. */
 function lanesOf(view: View, runs: readonly RunRecord[]): string {
+  // The page names lanes by the newest runs. An older problem can be of lanes that these do not have.
+  const ownName = laneNamer(runs.map(laneOf));
+  const nameOf = (run: RunRecord) => {
+    const [name, own] = [view.laneName(laneOf(run)), ownName(laneOf(run))];
+    // The longer one has the values that tell a matrix lane apart.
+    return own.length > name.length ? own : name;
+  };
   const names = new Map<string, Set<string>>();
   for (const run of runs) {
     const name = repositoryName(run.repository);
     const lanes = names.get(name) ?? new Set();
-    lanes.add(view.laneName(laneOf(run)));
+    lanes.add(nameOf(run));
     names.set(name, lanes);
   }
   return [...names].map(([name, lanes]) => `${name} ${inSentence([...lanes])}`).join(', ');
