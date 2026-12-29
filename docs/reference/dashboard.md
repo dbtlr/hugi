@@ -12,7 +12,7 @@ or use them.
 | `/runs/<run id>` | [One run](run-page.md). |
 | `/problems` | [Problems](problems.md): failed runs grouped by the error they share. |
 
-Every page but a message, such as one about a missing page, links to home, the run list, and the problems.
+Every page links to home, the run list, and the problems, unless it only says what is missing or went wrong.
 
 No page or search holds up a poll, a run, or a status. Hugi reads files for a page
 without blocking the coordinator, and gives way to it between files.
