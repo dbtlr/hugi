@@ -12,6 +12,8 @@ or use them.
 | `/runs/<run id>` | [One run](run-page.md). |
 | `/problems` | [Problems](problems.md): failed runs grouped by the error they share. |
 
+Every page links to home, the run list, and the problems.
+
 No page or search holds up a poll, a run, or a status. Hugi reads files for a page
 without blocking the coordinator, and gives way to it between files.
 
@@ -151,9 +153,11 @@ by its record. No log is skipped.
 
 The pages load one script, `/hugi.js`. Every 10 seconds, while the page is visible,
 it asks for the page again and shows what changed. Home, the run list without a
-search, the list of [problems](problems.md), an unfinished run's page, and a finished run's page while its lane waits to
+search, the list of [problems](problems.md), every page of problems while Hugi still reads the logs, an unfinished run's page, and a finished run's page while its lane waits to
 [run again](controls.md#run-again) update this way. The [live output](run-page.md#live-output)
 has a cycle of its own, every two seconds.
+
+Once Hugi has read the logs, the problem beside the list does not update, so an update never touches a note that someone is typing.
 
 If two requests in a row fail, of either kind, the page says that it lost contact, and since
 when. It keeps what it last showed, stops counting time, and keeps trying. An answer

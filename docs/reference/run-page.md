@@ -205,8 +205,8 @@ A paired request gets the first answer that applies.
 | 409 | POST on a control's address that the run's state rules out. The answer is the run's page, which says why. |
 | 503 | POST on `/runs/<run id>/again` during a [rate-limit wait](coordinator.md#rate-limit-waits), or one that starts it. The answer is the run's page, which says when to try again. The response includes `Retry-After`. |
 | 502 | POST on `/runs/<run id>/again` when GitHub cannot be read or does not take the status. The answer is the run's page, which says why. |
-| 413 | POST on `/problems/<id>/note` with more than 2,000 characters. Nothing changes. |
-| 404 | `/problems/<id>` or its note's address, if no error of a problem has that ID. |
+| 404 | POST on `/problems/<id>/note`, if no error of a problem has that ID. Nothing changes. The answer shows the text that was sent. |
+| 413 | POST on `/problems/<id>/note` with more than 2,000 characters. Nothing changes. The answer is the problem's page, with the text in the form. |
 | 303 | POST on `/problems/<id>/note` that Hugi saved. The browser goes to the problem's page. |
 | 500 | POST on `/problems/<id>/note` that Hugi could not save. The answer is the problem's page, with the text in the form. |
 | 405 | Another method. The response includes `Allow: GET, HEAD`, and `POST` on a control's or a note's address. |
@@ -214,6 +214,7 @@ A paired request gets the first answer that applies.
 | 404 | `/runs/<run id>/output` for any other run. |
 | 503 | A [search](dashboard.md#search) on `/runs` or `/runs/<run id>` while four others wait. The response includes `Retry-After: 5`. |
 | 200 | `/`, `/runs`, or `/problems`, or `/problems/<id>` for a problem. While Hugi still [reads the logs](problems.md#limits), each page of problems says so, whatever the ID. |
+| 404 | `/problems/<id>`, if no error of a problem has that ID. |
 | 404 | The run does not exist or retention removed it. A run must be a real direct child of the runs directory. |
 | 500 | Hugi refuses the record or cannot read it. The reason uses paths relative to the runs directory. |
 | 200 | Valid run or orphan. An orphan page explains the missing record. An unreadable, missing, or unsafe step log produces a message beside that step. |
