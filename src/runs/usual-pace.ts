@@ -35,7 +35,8 @@ export function laneNameKey({ repository, statusName }: LaneName): string {
   return JSON.stringify([repository, statusNameKey(statusName)]);
 }
 
-function median(values: readonly number[]): number | undefined {
+/** The middle of `values`; undefined for none. */
+export function median(values: readonly number[]): number | undefined {
   const sorted = values.toSorted((left, right) => left - right);
   const upper = sorted[Math.floor(sorted.length / 2)];
   const lower = sorted[Math.ceil(sorted.length / 2) - 1];

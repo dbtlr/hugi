@@ -37,6 +37,8 @@ export type Failure = {
   /** The log's lines, from 0, that name the failure and its error. */
   readonly line: number;
   readonly errorLine?: number;
+  /** How many lines the error's message has. */
+  readonly errorLines?: number;
 };
 
 export type ReadFailures = {
@@ -70,7 +72,7 @@ const keyOf = (text: string) => new Bun.CryptoHasher('sha256').update(text).dige
 
 function errorOf(
   message: Message | undefined,
-): Pick<Failure, 'error' | 'errorKey' | 'errorLine' | 'isGeneral' | 'systemError'> {
+): Pick<Failure, 'error' | 'errorKey' | 'errorLine' | 'errorLines' | 'isGeneral' | 'systemError'> {
   const first = message?.lines[0]?.slice(0, LINE_LIMIT).trim();
   if (message === undefined || first === undefined || first === '') {
     return {};
@@ -86,6 +88,7 @@ function errorOf(
     error: first,
     errorKey: keyOf(whole.replaceAll(TIME, '#')),
     errorLine: message.line,
+    errorLines: lines.length,
     ...(systemError === undefined ? {} : { systemError }),
     ...(GENERAL_ERROR.test(whole) ? { isGeneral: true } : {}),
   };

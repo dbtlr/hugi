@@ -45,6 +45,11 @@ export function resolveServiceStateDir(env: Env, home: string): string {
   return join(present(env.XDG_STATE_HOME) ?? join(home, '.local', 'state'), 'hugi');
 }
 
+/** The notes on problems, beside the runs directory. */
+export function resolveNotesDir(env: Env, home: string): string {
+  return join(resolveServiceStateDir(env, home), 'notes');
+}
+
 /**
  * The single-instance lock of `hugi serve`: always `~/.local/state/hugi/serve.lock`. It does not
  * follow `XDG_STATE_HOME`, because the startup sweep covers tart's whole VM store: a service
