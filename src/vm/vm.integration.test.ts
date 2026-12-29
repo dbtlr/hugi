@@ -831,6 +831,7 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
       beginCancel: cancels.begin,
       configPath: join(scratch, 'no-config.yaml'),
       fault: (message) => console.error(message),
+      interrupt: new AbortController().signal,
       newVmId: () => id,
       now: () => new Date(),
       openPullRequestSource: () => Promise.reject(new Error('a push run')),

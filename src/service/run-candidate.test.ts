@@ -123,6 +123,7 @@ function harness(overrides: Overrides = {}) {
     beginCancel: cancels.begin,
     configPath: join(runsDir, 'no-config.yaml'),
     fault: () => {},
+    interrupt: new AbortController().signal,
     newVmId: () => 'vm123456',
     now: () => new Date('2026-11-20T10:00:00.000Z'),
     openPullRequestSource: async (spec, facts) => {

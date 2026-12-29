@@ -83,6 +83,8 @@ export type RunCandidate = (
 ) => Promise<CandidateOutcome>;
 
 export type RunCandidateDeps = {
+  /** Aborts when the service is asked to stop. */
+  readonly interrupt: AbortSignal;
   /** GitHub's single-pull-request read, through the App's credential. */
   readonly readPullRequest: (repository: string, number: number) => Promise<PullRequestFacts>;
   /** The repository at a commit (`openHostSource` with the service's source options). */
@@ -193,6 +195,7 @@ export function createRunCandidate(deps: RunCandidateDeps): RunCandidate {
         ...laneDeps,
         fault: (message) =>
           deps.fault(`${laneStatusName(at.lane)} at ${at.target.sha}: ${message}`),
+        interrupt: deps.interrupt,
         newLogDir: (sha) => createRunDirectory(deps.runsDir, deps.now(), sha),
         runInVm: (vmRequest) => {
           cancel ??= deps.beginCancel(basename(vmRequest.logDir));

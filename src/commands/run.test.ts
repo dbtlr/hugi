@@ -363,6 +363,7 @@ test('SIGINT ends the git call `hugi run` is waiting on', async () => {
   expect((await started.promise).processGroup).toBe(true);
   mock.signals.raise('SIGINT');
   expect(await running).toBe(130);
+  expect(mock.stdout.text).toContain('verdict: none (interrupted: ');
   expect(mock.stdout.text).toContain('git was interrupted.');
 });
 

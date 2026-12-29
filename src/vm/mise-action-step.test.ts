@@ -933,6 +933,8 @@ describe("Hugi's own failures of a jdx/mise-action step fail the lane even under
 
 test.each([
   'MISE_CONFIG_DIR',
+  // mise's older name for the global config file, which `MISE_GLOBAL_CONFIG_FILE` overrides.
+  'MISE_CONFIG_FILE',
   'MISE_GLOBAL_CONFIG_FILE',
   'MISE_SYSTEM_CONFIG_DIR',
   'MISE_SYSTEM_CONFIG_FILE',
