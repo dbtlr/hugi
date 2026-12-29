@@ -115,6 +115,8 @@ can be in the later run.
 
 If the log has no failure that Hugi can read, the page has none of these facts.
 
+Below the facts, the page links to the [problems](problems.md) that the run belongs to, if they have other runs.
+
 ### Failures that are explained
 
 Unrelated changes explain a failure if it failed the same way in an earlier run of an
@@ -224,4 +226,4 @@ fence is longer than any run of backticks inside.
 - A page waits at most two seconds for the evidence. After that, it says that Hugi is still comparing the failure. It then has none of the evidence. The reading goes on, so a later load has it.
 - Each Git call has five seconds.
 
-[Run page](run-page.md) · [Dashboard](dashboard.md) · [Run records](records.md)
+[Problems](problems.md) · [Run page](run-page.md) · [Dashboard](dashboard.md) · [Run records](records.md)

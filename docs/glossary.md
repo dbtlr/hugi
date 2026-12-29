@@ -28,7 +28,9 @@ for Hugi's decision. A GitHub status carries that decision.
 
 **Canceled run** — A run that someone [stopped from the dashboard](reference/controls.md#cancel). It has no verdict, and its lane does not run again by itself.
 
-**Dashboard** — Hugi's [pages](reference/dashboard.md): home, the run list, and the run pages.
+**Dashboard** — Hugi's [pages](reference/dashboard.md): home, the run list, the run pages, and the problems.
+
+**Problem** — One or more errors that occur in exactly the same [failed runs](reference/problems.md).
 
 **Usual pace** — The [median duration](reference/dashboard.md#usual-pace) of a lane's last 30 passes.
 
