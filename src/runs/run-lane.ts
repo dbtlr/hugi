@@ -62,7 +62,11 @@ export type PullRequestRunRequest = PullRequestTarget & LaneSelection;
 export type RunLaneRequest = PushRunRequest | PullRequestRunRequest;
 
 export type RunLaneDeps = {
-  /** Aborts when Hugi is asked to stop. It says why a run ended here; each reader ends its own work. */
+  /**
+   * Aborts when Hugi is asked to stop, which is then the reason for a run that ends without a
+   * verdict before its VM starts. The source's reads end on the same signal by themselves; the read
+   * of a pull request from GitHub goes on to its answer or its time limit.
+   */
   readonly interrupt: AbortSignal;
   readonly openSource: (spec: RepositorySpec, commit: string) => Promise<HostSource>;
   /** GitHub's facts about a pull request of an `owner/name` repository. */
