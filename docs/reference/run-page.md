@@ -197,7 +197,7 @@ A paired request gets the first answer that applies.
 | 303 | GET or HEAD on `/runs/<run id>/cancel` or `/runs/<run id>/again`. The browser goes to the run's page. |
 | 303 | GET or HEAD on `/problems/<id>/note`. The browser goes to the problem's page. |
 | 303 | POST on `/`, `/pair`, `/runs`, `/runs/<run id>`, `/problems`, or `/problems/<id>`. The browser goes to the same address. A second tab that still shows the pairing page sends one. The code stays unused. |
-| 303 | POST with a code on a control's or a note's address, from such a tab. Nothing changes, and the code stays unused. The browser goes to the page of the run or the problem. |
+| 303 | POST with a code on a control's or a note's address, from such a tab, or without a note on a note's address. Nothing changes, and the code stays unused. The browser goes to the page of the run or the problem. |
 | 404 | A path that this table does not name. A trailing slash or partial ID is invalid. Only the queries of the [run list](dashboard.md#run-list) and of [problems](problems.md) have an effect. |
 | 403 | POST on a control's or a note's address from [another origin](controls.md#who-can-use-them). |
 | 404 | POST on a control's address for a run that does not exist. |

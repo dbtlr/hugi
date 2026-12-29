@@ -18,17 +18,20 @@ import { createChanges } from '../failure/change';
 import { createEvidenceReader } from '../failure/evidence';
 import { createFailureLogs } from '../failure/failure-logs';
 import { createHistory } from '../failure/history';
+import { createProblemsReader } from '../failure/problem-reader';
 import { checkAppKey, createInstallationTokens, requireGitHubApp } from '../github/app-auth';
 import type { InstallationTokens } from '../github/app-auth';
 import { createGitHubReader, GitHubReadError } from '../github/client';
 import type { GitHubReader, GitHubReaderOptions, RequirementsReader } from '../github/client';
 import type { Fetch, PullRequestFacts } from '../github/pull-request';
 import { createStatusReporter, withDetailsLinks } from '../github/statuses';
+import { createNoteStore } from '../notes/store';
 import { createGuessLimit } from '../pairing/guess-limit';
 import { createPairingStore } from '../pairing/store';
 import { pollRepositories } from '../queue/poll';
 import { createLiveRun, createLiveRunSlot } from '../runs/live-run';
 import type { LiveRunSlot } from '../runs/live-run';
+import type { RunRecord } from '../runs/record';
 import { createRunCancelSlot } from '../runs/run-cancel';
 import type { RunCancelSlot } from '../runs/run-cancel';
 import { createRunIndex } from '../runs/run-index';
@@ -53,6 +56,7 @@ import {
   resolveCacheDir,
   resolveConfigPath,
   resolveRunsDir,
+  resolveNotesDir,
   resolvePairingDir,
   resolveServeLockPath,
   resolveServiceStateDir,
@@ -100,6 +104,8 @@ export type ServePaths = {
   readonly runsDir: string;
   /** The paired browsers and unused codes. */
   readonly pairingDir: string;
+  /** The notes on problems. */
+  readonly notesDir: string;
   /** The cache of bare clones. */
   readonly cacheDir: string;
 };
@@ -114,6 +120,7 @@ export function servePaths(
     cacheDir: resolveCacheDir(undefined, env, home),
     configPath: resolveConfigPath(configFlag, env, home),
     lockPath: resolveServeLockPath(home),
+    notesDir: resolveNotesDir(env, home),
     pairingDir: resolvePairingDir(home),
     runsDir: resolveRunsDir(env, home),
     stateDir: resolveServiceStateDir(env, home),
@@ -450,10 +457,14 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
     now: ports.now,
     openRunPage: (web, { config, setup, state }) => {
       const history = createHistory(serviceSourceOptions(ports, setup));
+      const changesAmong = (runs: readonly RunRecord[]) => createChanges(history, runs);
+      const readRunLog = (runId: string, name: string) => readLog(paths.runsDir, runId, name);
+      const logs = createFailureLogs(readRunLog);
       return openRunPageServer({
         controls: createControlRequests({ ...gitHubOf(config, setup), cancels, log, state }),
         loadRun: (runId) => loadRunPage(paths.runsDir, runId),
         log,
+        notes: createNoteStore(paths.notesDir, { now: ports.now, warn: log.warn }),
         now: ports.now,
         origin: web.url,
         pairing: {
@@ -461,12 +472,14 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
           store: createPairingStore(paths.pairingDir, { now: ports.now, warn: log.warn }),
         },
         port: web.port,
+        problems: createProblemsReader({ changesAmong, clock: ports.clock, logs, warn: log.warn }),
         readEvidence: createEvidenceReader({
-          changesAmong: (runs) => createChanges(history, runs),
+          changesAmong,
           clock: ports.clock,
-          logs: createFailureLogs((runId, name) => readLog(paths.runsDir, runId, name)),
+          logs,
           warn: log.warn,
         }).read,
+        readLog: readRunLog,
         readOutput: async (runId) => {
           const live = liveRuns.current();
           if (state().run?.runId !== runId) {

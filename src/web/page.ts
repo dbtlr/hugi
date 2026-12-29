@@ -52,7 +52,7 @@ function hostWords({ load, reading }: HostNow): { readonly tone: string; readonl
     : { tone: '', words: 'Mac is quiet' };
 }
 
-function headerOf(view: View, current: 'now' | 'runs', live: boolean): SafeHtml {
+function headerOf(view: View, current: PageParts['current'], live: boolean): SafeHtml {
   const { tone, words } = hostWords(view.host);
   const mark = (page: string) => page === current && new SafeHtml('aria-current="page"');
   return html`<header class="top">
@@ -60,6 +60,7 @@ function headerOf(view: View, current: 'now' | 'runs', live: boolean): SafeHtml 
     <nav aria-label="Main">
       <a href="/" ${mark('now')}>Now</a>
       <a href="/runs" ${mark('runs')}>Runs</a>
+      <a href="/problems" ${mark('problems')}>Problems</a>
     </nav>
     <p class="host ${tone}" id="host" ${live && LIVE}>
       <b>${words}</b
@@ -73,7 +74,7 @@ export const LIVE = new SafeHtml('data-live');
 
 export type PageParts = {
   readonly title: string;
-  readonly current: 'now' | 'runs';
+  readonly current: 'now' | 'runs' | 'problems';
   readonly body: HtmlValue;
   /** The address the script asks again for the page's live regions; absent on a page that stays. */
   readonly refresh?: string;
@@ -185,6 +186,19 @@ export function renderPart(part: SafeHtml): RenderedPage {
       ${part}`.markup,
     status: 200,
   };
+}
+
+/** A note that someone typed for a problem that is gone. The text is there to copy. */
+export function renderLostNote(text: string): RenderedPage {
+  return messagePage(
+    404,
+    'This problem is gone',
+    html`<p>
+        Hugi deleted the last run that had it, so your note was not saved. This is what you wrote:
+      </p>
+      <pre>${text}</pre>
+      <p><a href="/problems">See the problems it has</a></p>`,
+  );
 }
 
 export function renderBusy(): RenderedPage {

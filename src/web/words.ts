@@ -28,7 +28,8 @@ export function timeOfDay(at: Date): string {
   return `${hours % 12 === 0 ? 12 : hours % 12}:${pad(at.getMinutes())} ${hours < 12 ? 'am' : 'pm'}`;
 }
 
-function dateOf(at: Date, now: Date): string {
+/** The date, with its year unless it is this one: `Dec 22`. */
+export function dateOf(at: Date, now: Date): string {
   const year = at.getFullYear() === now.getFullYear() ? '' : ` ${at.getFullYear()}`;
   return `${MONTHS[at.getMonth()]} ${at.getDate()}${year}`;
 }
@@ -39,6 +40,17 @@ const sameDay = (left: Date, right: Date) =>
 /** The time of day today, and the date on any other day: `4:45 pm` or `Dec 22`. */
 export function shortWhen(at: Date, now: Date): string {
   return sameDay(at, now) ? timeOfDay(at) : dateOf(at, now);
+}
+
+/** `Today`, or the date: `Dec 22`. */
+export const dayOf = (at: Date, now: Date) => (sameDay(at, now) ? 'Today' : dateOf(at, now));
+
+/** The names in a sentence: `a`, `a and b`, or `a, b, and c`. */
+export function inSentence(names: readonly string[]): string {
+  if (names.length < 3) {
+    return names.join(' and ');
+  }
+  return `${names.slice(0, -1).join(', ')}, and ${names.at(-1)}`;
 }
 
 /** The time of day, with the date unless it is today: `Dec 22, 4:45 pm`. */

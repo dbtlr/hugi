@@ -1,6 +1,10 @@
 /** Test support for the web pages: a pairing with one paired browser, and requests to the pages. */
+import { join } from 'node:path';
+
 import { createEvidenceReader } from '../failure/evidence';
 import { createFailureLogs } from '../failure/failure-logs';
+import { createProblemsReader } from '../failure/problem-reader';
+import { createNoteStore } from '../notes/store';
 import { createGuessLimit } from '../pairing/guess-limit';
 import { createPairingStore } from '../pairing/store';
 import type { LiveSteps } from '../runs/live-run';
@@ -96,29 +100,49 @@ const NO_CONTROLS: ControlRequests = {
   runAgain: async () => ({ kind: 'refused', why: { kind: 'not-polled' } }),
 };
 
+/** The clone that says what a change is belongs to a test of its own. */
+const changesAmong = () => ({
+  isSame: async () => false,
+  isUnrelated: async () => false,
+  of: async () => undefined,
+});
+
 /** What the pages read, from the runs in `runsDir`. */
 export function testReads(
   runsDir: string,
   now: () => Date = () => new Date(),
 ): Pick<
   RunPageContext,
-  'controls' | 'loadRun' | 'readEvidence' | 'readOutput' | 'readView' | 'search'
+  | 'controls'
+  | 'loadRun'
+  | 'notes'
+  | 'problems'
+  | 'readEvidence'
+  | 'readLog'
+  | 'readOutput'
+  | 'readView'
+  | 'search'
 > {
   const index = createRunIndex(runsDir);
+  const readRunLog = (runId: string, log: string) => readLog(runsDir, runId, log);
+  const logs = createFailureLogs(readRunLog);
   return {
     controls: NO_CONTROLS,
     loadRun: (runId) => loadRunPage(runsDir, runId),
-    // The clone that says what a change is belongs to a test of its own.
-    readEvidence: createEvidenceReader({
-      changesAmong: () => ({
-        isSame: async () => false,
-        isUnrelated: async () => false,
-        of: async () => undefined,
-      }),
+    notes: createNoteStore(join(runsDir, '..', 'notes'), { now, warn: () => undefined }),
+    problems: createProblemsReader({
+      changesAmong,
       clock: systemClock,
-      logs: createFailureLogs((runId, log) => readLog(runsDir, runId, log)),
+      logs,
+      warn: () => undefined,
+    }),
+    readEvidence: createEvidenceReader({
+      changesAmong,
+      clock: systemClock,
+      logs,
       warn: () => undefined,
     }).read,
+    readLog: readRunLog,
     readOutput: async () => undefined,
     readView: async () => testView({ now: now(), runs: await index.read() }),
     search: createSearch({

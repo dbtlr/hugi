@@ -9,8 +9,8 @@ import type { RunPageContext } from './http';
 /** The page answers on this address only; something outside Hugi makes it reachable at `web.url`. */
 export const RUN_PAGE_HOSTNAME = '127.0.0.1';
 
-/** The largest request body: a pairing form holds one short code. */
-const MOST_BODY_BYTES = 4096;
+/** The largest request body. A note of 2,000 characters takes up to 18,000 bytes in a form. */
+const MOST_BODY_BYTES = 20 * 1024;
 
 /**
  * How long a connection may stay silent, in seconds. A search can wait for four others, each of

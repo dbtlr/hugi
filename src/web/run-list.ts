@@ -178,6 +178,44 @@ function waitingRow(view: View, lane: QueuedLane, first: boolean): SafeHtml {
   </li>`;
 }
 
+/** The runs by the change they tested, in the order of the newest run of each. */
+export function runGroups(
+  view: View,
+  runs: readonly RunRecord[],
+  query: ListQuery,
+  selected?: string,
+): readonly (Change & { readonly key: string })[] {
+  const groups = new Map<string, Change & { readonly key: string }>();
+  for (const run of runs) {
+    const { commit, pullRequest, repository } = run;
+    const name = repositoryName(repository);
+    const key = JSON.stringify([
+      repository,
+      pullRequest === undefined ? commit.head : `#${pullRequest.number}`,
+    ]);
+    const group = groups.get(key) ?? {
+      heading:
+        pullRequest === undefined
+          ? html`<b>${name}</b> at commit ${shortSha(commit.head)}`
+          : html`<b>${name} #${pullRequest.number}</b> ${pullRequest.title}`,
+      key,
+      rows: [],
+    };
+    group.rows.push(rowOf(view, run, query, run.runId === selected));
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+/** A group as the list draws it. */
+export const groupMarkup = ({ heading, rows }: Change): SafeHtml =>
+  html`<section class="chg">
+    <h2>${heading}</h2>
+    <ul>
+      ${rows}
+    </ul>
+  </section>`;
+
 /** The groups in the order of their newest entry: the waiting lanes, then the runs. */
 function changesOf(view: View, list: RunList, selected: string | undefined): Change[] {
   const changes = new Map<string, Change>();
@@ -200,23 +238,13 @@ function changesOf(view: View, list: RunList, selected: string | undefined): Cha
       );
     }
   }
-  for (const run of list.runs) {
-    const { commit, pullRequest, repository } = run;
-    const name = repositoryName(repository);
-    add(
-      JSON.stringify([
-        repository,
-        pullRequest === undefined ? commit.head : `#${pullRequest.number}`,
-      ]),
-      pullRequest === undefined
-        ? html`<b>${name}</b> at commit ${shortSha(commit.head)}`
-        : html`<b>${name} #${pullRequest.number}</b> ${pullRequest.title}`,
-      rowOf(view, run, list.query, run.runId === selected),
-    );
+  for (const { heading, key, rows } of runGroups(view, list.runs, list.query, selected)) {
+    for (const row of rows) {
+      add(key, heading, row);
+    }
   }
   return [...changes.values()];
 }
-
 const FILTERS = [
   { name: 'All', show: 'all' },
   { name: 'Failed', show: 'failed' },
@@ -275,16 +303,8 @@ export function renderRunList(
     </form>
     <nav class="filters" aria-label="Filter runs">${filters}</nav>
     <div id="runs" ${live && LIVE}>
-      ${changes.map(
-        ({ heading, rows }) =>
-          html`<section class="chg">
-            <h2>${heading}</h2>
-            <ul>
-              ${rows}
-            </ul>
-          </section>`,
-      )}
-      ${runs.length === 0 && changes.length === 0 && emptyWords(list)} ${reach}
+      ${changes.map(groupMarkup)} ${runs.length === 0 && changes.length === 0 && emptyWords(list)}
+      ${reach}
       ${
         list.older !== undefined &&
         html`<a class="link" href="${listAddress('/runs', { ...query, before: list.older })}"

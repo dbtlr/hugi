@@ -6,6 +6,8 @@
 import type { Evidence, LaneFact, RunFact, Touch } from '../failure/evidence';
 import { failuresOf } from '../failure/failure-logs';
 import type { LogFailures } from '../failure/failure-logs';
+import { titleOf } from '../failure/problems';
+import type { Problem } from '../failure/problems';
 import { shortError } from '../failure/read-log';
 import type { Failure } from '../failure/read-log';
 import type { FinishedRecord, RecordedStep, RunRecord } from '../runs/record';
@@ -63,13 +65,13 @@ const failureItem = (failure: Failure): SafeHtml => {
 };
 
 /** The failures that the log names. */
-export function failedSection(read: LogFailures): HtmlValue {
+export function failedSection(read: LogFailures, heading = 'What failed'): HtmlValue {
   const { failures } = read;
   const rest = failures.slice(LISTED);
   return (
     failures.length > 0 &&
     html`<section class="failed">
-      <h2>What failed</h2>
+      <h2>${heading}</h2>
       <ul>
         ${failures.slice(0, LISTED).map(failureItem)}
       </ul>
@@ -267,11 +269,21 @@ function saidOf(view: View, { evidence, record }: FinishedData, read: LogFailure
   };
 }
 
+/** The way to a problem that the run belongs to, which has a name if there are several. */
+const problemLink = (problem: Problem, isNamed: boolean): SafeHtml =>
+  html`<p>
+    <a class="link" href="/problems/${problem.id}"
+      >See the problem ${isNamed && html`“${titleOf(problem)}” `}and its ${problem.runs.length}
+      runs</a
+    >
+  </p>`;
+
 /** What Hugi knows about the cause, under a heading that its facts carry. */
 export function evidenceSection(view: View, data: FinishedData, read: LogFailures): HtmlValue {
   const { facts, heading, note } = saidOf(view, data, read);
+  const { problems = [] } = data;
   return (
-    (facts.length > 0 || note !== undefined) &&
+    (facts.length > 0 || note !== undefined || problems.length > 0) &&
     html`<section class="why">
       <h2>${heading}</h2>
       ${note !== undefined && html`<p class="note">${note}</p>`}
@@ -281,6 +293,7 @@ export function evidenceSection(view: View, data: FinishedData, read: LogFailure
           ${facts.map(({ lead, rest }) => html`<li><b>${lead}</b> ${rest.map(markupOf)}</li>`)}
         </ul>`
       }
+      ${problems.map((problem) => problemLink(problem, problems.length > 1))}
     </section>`
   );
 }

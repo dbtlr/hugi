@@ -7,6 +7,11 @@
  */
 import { messageOf } from '../errors';
 import type { EvidenceReader } from '../failure/evidence';
+import type { ProblemsReader, ReadProblems } from '../failure/problem-reader';
+import { ERROR_ID } from '../failure/problems';
+import type { Problem } from '../failure/problems';
+import { NOTE_LIMIT, noteTextOf } from '../notes/store';
+import type { NoteStore } from '../notes/store';
 import { browserNameOf } from '../pairing/browser-name';
 import { readCode } from '../pairing/code';
 import type { GuessLimit } from '../pairing/guess-limit';
@@ -18,8 +23,10 @@ import type { ControlRequests } from './control-requests';
 import { renderHome } from './home';
 import { outputSection } from './live-page';
 import type { OutputView } from './live-page';
+import type { LogText } from './log-text';
 import {
   renderBusy,
+  renderLostNote,
   renderNotFound,
   renderOtherOrigin,
   renderPart,
@@ -33,6 +40,16 @@ import {
 } from './page';
 import type { RenderedPage } from './page';
 import { renderPairingPage } from './pairing-page';
+import {
+  firstProblem,
+  problemQueryOf,
+  PROBLEMS_PATH,
+  renderProblem,
+  renderProblems,
+  renderProblemsReading,
+} from './problems';
+import type { NoteDraft, ProblemData } from './problems';
+import { readExcerpt } from './run-data';
 import type { RunPageData } from './run-data';
 import { listQueryOf, newestRuns, readRunList } from './run-list';
 import { renderRunPage, renderRuns } from './run-page';
@@ -65,6 +82,10 @@ const RUNS_PATH = '/runs';
 const OUTPUT_SUFFIX = '/output';
 const CANCEL_SUFFIX = '/cancel';
 const AGAIN_SUFFIX = '/again';
+const NOTE_SUFFIX = '/note';
+
+/** The most problems that a failed run's page links to. */
+const MOST_LINKED = 3;
 
 /** Seconds after which a browser may repeat a search that was one too many. */
 const BUSY_RETRY_SECONDS = 5;
@@ -90,6 +111,10 @@ export type RunPageContext = {
   readonly loadRun: (runId: string) => Promise<RunPageData>;
   /** What is known of the cause of a failed run, among every run, newest first. */
   readonly readEvidence: EvidenceReader['read'];
+  readonly problems: ProblemsReader;
+  readonly notes: NoteStore;
+  /** The log of a run's step, as its page shows it. */
+  readonly readLog: (runId: string, log: string) => Promise<LogText | undefined>;
   /** What the pages are drawn from, as it is now. */
   readonly readView: () => Promise<View>;
   readonly controls: ControlRequests;
@@ -127,6 +152,14 @@ function controlOfPath(pathname: string): Control | undefined {
   }
   const again = runIdBefore(AGAIN_SUFFIX, pathname);
   return again === undefined ? undefined : { kind: 'again', runId: again };
+}
+
+/** The ID that the path of a problem names, or undefined when it is not one's. */
+function problemIdOfPath(pathname: string): string | undefined {
+  const id = pathname.startsWith(`${PROBLEMS_PATH}/`)
+    ? pathname.slice(PROBLEMS_PATH.length + 1)
+    : '';
+  return ERROR_ID.test(id) ? id : undefined;
 }
 
 function respond(page: RenderedPage, method: string, extra: Record<string, string> = {}): Response {
@@ -295,10 +328,20 @@ async function loadExplained(
   if (run.kind !== 'finished') {
     return run;
   }
-  const evidence = await context.readEvidence(run.record, runs);
+  const [evidence, problems] = await Promise.all([
+    context.readEvidence(run.record, runs),
+    run.record.verdict === 'fail' ? context.problems.read(runs) : undefined,
+  ]);
+  const shared =
+    problems === undefined || problems === 'reading'
+      ? []
+      : problems.problems.filter(
+          (each) => each.runs.length > 1 && each.runs.some((other) => other.run.runId === runId),
+        );
   return {
     ...run,
     address: `${context.origin}${RUNS_PATH}/${runId}`,
+    problems: shared.slice(0, MOST_LINKED),
     ...(evidence === undefined ? {} : { evidence }),
   };
 }
@@ -390,6 +433,86 @@ async function answerControl(
   return respond({ ...page, status: refusal.status }, method, { ...refusal.headers, ...headers });
 }
 
+/** What the page of a problem reads for it alone. */
+async function loadProblem(context: RunPageContext, problem: Problem): Promise<ProblemData> {
+  const [excerpt, note] = await Promise.all([
+    readExcerpt(problem, context.readLog),
+    context.notes.read(problem.errors),
+  ]);
+  return { excerpt, note, problem };
+}
+
+/** The list of problems, or the one that has the error `id` beside it. */
+async function answerProblems(
+  request: Request,
+  context: RunPageContext,
+  id: string | undefined,
+): Promise<RenderedPage> {
+  const view = await context.readView();
+  const query = problemQueryOf(new URL(request.url).searchParams);
+  const read = await context.problems.read(view.runs);
+  if (read === undefined) {
+    return renderUnexpectedError();
+  }
+  if (read === 'reading') {
+    return renderProblemsReading(view, id, query);
+  }
+  if (id === undefined) {
+    const first = firstProblem(view, read, query);
+    return renderProblems(view, read, query, first && (await loadProblem(context, first)));
+  }
+  const problem = read.byError.get(id);
+  return problem === undefined
+    ? renderNotFound()
+    : renderProblem(view, read, query, await loadProblem(context, problem));
+}
+
+/** Save the note that a form sent for the error `id`, and send the browser to its problem. */
+async function answerNote(
+  request: Request,
+  context: RunPageContext,
+  id: string,
+  { browser, headers }: Paired,
+): Promise<Response> {
+  const { method } = request;
+  const { log, notes } = context;
+  const form = new URLSearchParams(await request.text());
+  const sent = form.get('note');
+  if (form.has('code') || sent === null) {
+    // A second tab that still showed the pairing page at this address. It has no note to save.
+    return redirect(`${PROBLEMS_PATH}/${id}`, headers);
+  }
+  if (ownOriginOf(request, context) === undefined) {
+    return respond(renderOtherOrigin(), method, headers);
+  }
+  const text = noteTextOf(sent);
+  const view = await context.readView();
+  // However long the reading takes: an answer that Hugi is still reading would lose the text.
+  const read: ReadProblems = await context.problems.readWhole(view.runs);
+  const problem = read.byError.get(id);
+  if (problem === undefined) {
+    return respond(renderLostNote(text), method, headers);
+  }
+  const refuse = async (status: number, why: NoteDraft['why']) => {
+    const data = await loadProblem(context, problem);
+    const page = renderProblem(view, read, { all: false }, { ...data, draft: { text, why } });
+    return respond({ ...page, status }, method, headers);
+  };
+  if (text.length > NOTE_LIMIT) {
+    return refuse(413, 'too-long');
+  }
+  try {
+    await notes.save(id, text, { id: browser.id, name: browser.name });
+  } catch (error) {
+    log.error(`Could not save the note on problem ${id}: ${messageOf(error)}`);
+    return refuse(500, 'failed');
+  }
+  log.info(
+    `${browser.name} (${browser.id}) ${text === '' ? 'removed' : 'saved'} the note on problem ${id}.`,
+  );
+  return redirect(`${PROBLEMS_PATH}/${problem.id}`, headers);
+}
+
 /** Home, with a control for the active run. */
 async function answerHome(context: RunPageContext, { browser }: Paired): Promise<RenderedPage> {
   const view = await context.readView();
@@ -409,13 +532,20 @@ async function answerPaired(
   const runId = runIdOfPath(pathname);
   const outputOf = runIdBefore(OUTPUT_SUFFIX, pathname);
   const control = controlOfPath(pathname);
+  const problemId = problemIdOfPath(pathname);
+  const noteOf = pathname.endsWith(NOTE_SUFFIX)
+    ? problemIdOfPath(pathname.slice(0, -NOTE_SUFFIX.length))
+    : undefined;
   const isFile = pathname === SCRIPT_PATH || pathname === STYLES_PATH;
   const isPage =
     pathname === HOME_PATH ||
     pathname === PAIRING_PATH ||
     pathname === RUNS_PATH ||
+    pathname === PROBLEMS_PATH ||
+    problemId !== undefined ||
     runId !== undefined;
-  if (!isFile && !isPage && outputOf === undefined && control === undefined) {
+  const isAction = control !== undefined || noteOf !== undefined;
+  if (!isFile && !isPage && outputOf === undefined && !isAction) {
     return respond(renderNotFound(), method, paired);
   }
   if (control !== undefined) {
@@ -424,6 +554,14 @@ async function answerPaired(
     }
     return isRead(method)
       ? redirect(`/runs/${control.runId}`, paired)
+      : respond(renderWrongMethod(), method, { Allow: ALLOWED_WITH_POST, ...paired });
+  }
+  if (noteOf !== undefined) {
+    if (method === 'POST') {
+      return answerNote(request, context, noteOf, by);
+    }
+    return isRead(method)
+      ? redirect(`${PROBLEMS_PATH}/${noteOf}`, paired)
       : respond(renderWrongMethod(), method, { Allow: ALLOWED_WITH_POST, ...paired });
   }
   if (method === 'POST' && isPage) {
@@ -438,6 +576,9 @@ async function answerPaired(
     const part =
       output === undefined ? renderNotFound() : renderPart(outputSection(outputOf, output));
     return respond(part, method, paired);
+  }
+  if (pathname === PROBLEMS_PATH || problemId !== undefined) {
+    return respond(await answerProblems(request, context, problemId), method, paired);
   }
   switch (pathname) {
     case SCRIPT_PATH: {
