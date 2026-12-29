@@ -425,7 +425,11 @@ const readMise: Reader = ({ cut: lines, whole }, found) => {
         ...shown,
         ...(shown.error === undefined
           ? {}
-          : { errorKey: keyOf(cause.trim().replaceAll(TIME, '#')) }),
+          : {
+              errorKey: keyOf(cause.trim().replaceAll(TIME, '#')),
+              // A tool gives its causes one after the other, and any of them can be the general one.
+              ...(GENERAL_ERROR.test(cause) ? { isGeneral: true } : {}),
+            }),
       });
     }
   }

@@ -46,7 +46,12 @@ const addressOf = (path: string, { all }: ProblemQuery) => (all ? `${path}?show=
 const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
 /** What someone typed that was not saved, and why. */
-export type NoteDraft = { readonly text: string; readonly why: 'too-long' | 'failed' };
+export type NoteDraft = {
+  /** The error that the note was sent for. */
+  readonly error: string;
+  readonly text: string;
+  readonly why: 'too-long' | 'failed';
+};
 
 /** A problem with what its page reads for it alone. */
 export type ProblemData = {
@@ -294,13 +299,13 @@ const REFUSED: Readonly<Record<NoteDraft['why'], string>> = {
 function noteSection(view: View, { draft, note: read, problem }: ProblemData): SafeHtml {
   const { isUnreadable, note } = read;
   // The form names the note's own error, which it keeps if the problem splits meanwhile.
-  const action = `${PROBLEMS_PATH}/${note?.error ?? problem.id}/note`;
+  const action = `${PROBLEMS_PATH}/${draft?.error ?? note?.error ?? problem.id}/note`;
   const saved =
     note && `Saved ${fullWhen(new Date(note.savedAt), view.now)} from ${note.browser.name}`;
   // A browser drops a line break right after the tag, so one is written there.
   return html`<section class="own">
     <h2>Your note</h2>
-    ${isUnreadable && html`<p class="msg bad"><b>Hugi cannot read the file of a note on this problem.</b> The service log names it. Saving a note replaces it.</p>`}
+    ${isUnreadable && html`<p class="msg bad"><b>Hugi cannot read a note on this problem.</b> The service log says why.</p>`}
     ${
       note &&
       html`<p class="text">${note.text}</p>
@@ -339,7 +344,7 @@ function problemMarkup(view: View, read: ReadProblems, data: ProblemData): SafeH
       ${blockedOf(problem, view.runs) !== undefined && 'No run of these lanes passed in that time.'}
     </p>
     ${chartSection(view, problem)} ${commonSection(read, data)}
-    ${newest && failedSection({ failures: newest.failures, isAll: true }, 'What failed in the newest run')}
+    ${newest && failedSection(newest, 'What failed in the newest run')}
     ${runsSection(view, problem)} ${noteSection(view, data)}`;
 }
 

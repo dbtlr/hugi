@@ -30,7 +30,7 @@ export type Note = {
 export type ReadNote = {
   /** The note that was saved last, of all that belong to the errors asked for. */
   readonly note?: Note;
-  /** Whether one of those errors has a file that cannot be used. */
+  /** Whether one of those errors has a file that cannot be used, or can have one. */
   readonly isUnreadable: boolean;
 };
 
@@ -97,7 +97,13 @@ export function createNoteStore(dir: string, { now, warn }: NoteStorePorts): Not
 
   return {
     read: async (errors) => {
-      const names = await namesIn(dir);
+      let names: ReadonlySet<string>;
+      try {
+        names = await namesIn(dir);
+      } catch (error) {
+        warn(`Cannot read the notes in ${dir}: ${messageOf(error)}`);
+        return { isUnreadable: true };
+      }
       const found = await Promise.all(
         errors.filter((error) => ERROR_ID.test(error) && names.has(`${error}.json`)).map(read),
       );

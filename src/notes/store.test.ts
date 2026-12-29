@@ -74,6 +74,16 @@ test('a file that cannot be used is reported, and saving replaces it', async () 
   expect((await store.read([ONE])).note?.text).toBe('again');
 });
 
+test('a directory that cannot be listed is reported like a file that cannot be used', async () => {
+  const store = storeOf();
+  await store.save(ONE, 'kept', BROWSER);
+  await chmod(dir, 0o000);
+  expect(await store.read([ONE])).toEqual({ isUnreadable: true });
+  expect(warnings).toEqual([expect.stringMatching(/^Cannot read the notes in .*notes: .*EACCES/u)]);
+  await chmod(dir, 0o700);
+  expect((await store.read([ONE])).note?.text).toBe('kept');
+});
+
 test('a note that cannot be written is an error, and what was there stays', async () => {
   const store = storeOf();
   await store.save(ONE, 'kept', BROWSER);

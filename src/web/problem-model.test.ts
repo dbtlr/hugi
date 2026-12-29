@@ -50,7 +50,7 @@ function viewOf(ran: readonly Ran[], changes: Readonly<Record<string, number>> =
           ? []
           : [
               {
-                failures: readFailures(error === '' ? '' : `error: ${error}\n(fail) a\n`).failures,
+                ...readFailures(error === '' ? '' : `error: ${error}\n(fail) a\n`),
                 run,
               },
             ],

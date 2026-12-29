@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -207,6 +207,14 @@ describe('a problem', () => {
     expect(problem).toContain('Add a note');
   });
 
+  test('counts no more precisely than the page of its run', async () => {
+    const names = Array.from({ length: 150 }, (_, index) => `t${index}: broken`);
+    await keep(1, bun(...names));
+    const { problem } = await partsOf(await get('/problems'));
+    expect(problem).toContain('broken in at least 100 tests');
+    expect(problem).toContain('Show more of at least 100 tests');
+  });
+
   test('is found by the ID of any of its errors, and not by another', async () => {
     await keep(1, bun('opens: broken', 'closes: other'));
     await keep(2, bun('opens: broken', 'closes: other'));
@@ -360,6 +368,46 @@ describe('a note', () => {
     expect(logged.at(-1)).toContain('disk is full');
   });
 
+  test('that cannot be saved stays in the form when the other notes cannot be read either', async () => {
+    await keep(1, bun('opens: broken'));
+    const address = await addressOf('opens');
+    await post(`${address}/note`, { note: 'kept' });
+    await chmod(join(root, 'notes'), 0o000);
+    const response = await post(`${address}/note`, { note: 'typed <it>' });
+    const pages = [await get('/problems'), await get(address)];
+    await chmod(join(root, 'notes'), 0o700);
+    expect(response.status).toBe(500);
+    expect((await partsOf(response)).main).toContain('typed &lt;it&gt;</textarea');
+    for (const page of pages) {
+      expect(page.status).toBe(200);
+      // oxlint-disable-next-line no-await-in-loop -- two pages
+      expect((await partsOf(page)).problem).toContain('Hugi cannot read a note on this problem.');
+    }
+  });
+
+  test('that was refused goes to its own error at the next try, whatever happened meanwhile', async () => {
+    await keep(1, bun('opens: broken', 'closes: other'));
+    const context = contextOf();
+    const { runs } = await context.readView();
+    const [first = '', second = ''] =
+      (await context.problems.readWhole(runs)).problems[0]?.errors ?? [];
+    await context.notes.save(first, 'about the first', { id: 'x', name: 'Mac' });
+    // Someone edits the note of the second error, and another browser removes it before the save.
+    const refused = {
+      ...context.notes,
+      save: async () => {
+        throw new Error('disk is full');
+      },
+    };
+    const form = `/problems/${second}/note`;
+    const response = await post(form, { note: 'about the second' }, { ...context, notes: refused });
+    expect(response.status).toBe(500);
+    const { main } = await partsOf(response);
+    expect(main).toContain('about the second</textarea');
+    expect(formOf(main)).toBe(form);
+    expect((await post(form, { note: 'x'.repeat(NOTE_LIMIT + 1) })).status).toBe(413);
+  });
+
   test('on a problem that is gone is shown again', async () => {
     const response = await post('/problems/0123456789abcdef/note', { note: 'typed <it>' });
     expect(response.status).toBe(404);
@@ -421,6 +469,8 @@ describe('a note', () => {
     await post(`${address}/note`, { note: 'kept' });
     const [file = ''] = await noteFiles();
     await writeFile(join(root, 'notes', file), 'not json');
-    expect((await partsOf(await get(address))).problem).toContain('Hugi cannot read the file');
+    expect((await partsOf(await get(address))).problem).toContain(
+      'Hugi cannot read a note on this problem. The service log says why.',
+    );
   });
 });

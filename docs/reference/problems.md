@@ -77,6 +77,8 @@ The title comes from the log.
 | One error in several tests or tools | The error and how many tests or tools had it. |
 | Several errors | The name of the first test or tool, and how many more there are. |
 
+If Hugi did not [read every failure](failures.md#what-hugi-reads-from-the-log) of one of the runs, the number is `at least` that many.
+
 If no run failed, the page says so.
 
 ## The page of a problem
@@ -110,8 +112,7 @@ A request must come from a [paired browser](pairing.md) and from one of Hugi's o
 the rule for [the controls](controls.md#who-can-use-them). The service log names the browser and
 the problem, and not the text.
 
-If Hugi cannot save the note, the page says so and keeps the text in the form. If the problem is gone, because Hugi
-deleted its last run, the answer shows the text so that nobody has to type it again.
+If Hugi cannot save the note, the page says so and keeps the text in the form. If the problem is gone, the answer shows the text so that nobody has to type it again.
 
 ### Stored notes
 
@@ -131,7 +132,7 @@ the page shows and edits the one that was saved last.
 [Retention](records.md#retention) does not delete notes. If a problem comes back after
 its runs are gone, it has its note again.
 
-If Hugi cannot read a note's file, it logs a warning, and the page says so. Saving replaces the file.
+If Hugi cannot read a note's file, it logs a warning, and the page says so. A note saved for the same error replaces the file.
 
 ## Limits
 

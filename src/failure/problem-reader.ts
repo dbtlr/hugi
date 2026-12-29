@@ -9,7 +9,7 @@ import { resolvesWithin } from '../vm/deadline';
 import type { Clock } from '../vm/tart';
 import type { Changes } from './change';
 import { isFailed } from './failure-logs';
-import type { FailureLogs } from './failure-logs';
+import type { FailureLogs, LogFailures } from './failure-logs';
 import { errorIdOf, groupProblems } from './problems';
 import type { FailedRun, Problem, Problems } from './problems';
 import type { Failure } from './read-log';
@@ -67,6 +67,9 @@ async function unrelatedChanges(
   return counted.length;
 }
 
+/** What a log says that cannot be read. */
+const NOTHING: LogFailures = { failures: [], isAll: false };
+
 const isCompared = ({ runs: { length } }: Problem) => length > 1 && length <= MOST_COMPARED;
 
 type Reading = {
@@ -87,12 +90,12 @@ export function createProblemsReader(deps: ProblemsDeps): ProblemsReader {
     return id;
   };
 
-  const failuresOf = async (run: FinishedRecord): Promise<readonly Failure[]> => {
+  const failuresOf = async (run: FinishedRecord): Promise<LogFailures> => {
     try {
-      return (await deps.logs.of(run))?.failures ?? [];
+      return (await deps.logs.of(run)) ?? NOTHING;
     } catch (error) {
       deps.warn(`Could not read the log of run ${run.runId}: ${messageOf(error)}`);
-      return [];
+      return NOTHING;
     }
   };
 
@@ -104,7 +107,7 @@ export function createProblemsReader(deps: ProblemsDeps): ProblemsReader {
     const found: FailedRun[] = [];
     for (const run of runs.filter(isFailed).slice(0, MOST_RUNS)) {
       // oxlint-disable-next-line no-await-in-loop -- one log at a time
-      found.push({ failures: await failuresOf(run), run });
+      found.push({ ...(await failuresOf(run)), run });
     }
     return { ...groupProblems(found, idOf), changesOf: (id) => counts.get(id) };
   };

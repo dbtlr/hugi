@@ -495,7 +495,12 @@ async function answerNote(
   }
   const refuse = async (status: number, why: NoteDraft['why']) => {
     const data = await loadProblem(context, problem);
-    const page = renderProblem(view, read, { all: false }, { ...data, draft: { text, why } });
+    const page = renderProblem(
+      view,
+      read,
+      { all: false },
+      { ...data, draft: { error: id, text, why } },
+    );
     return respond({ ...page, status }, method, headers);
   };
   if (text.length > NOTE_LIMIT) {

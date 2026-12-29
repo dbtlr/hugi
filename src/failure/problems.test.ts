@@ -19,7 +19,7 @@ function failed(log: string, overrides: Partial<FinishedRecord> = {}) {
   minute += 1;
   const startedAt = new Date(Date.UTC(2026, 11, 1, 0, minute)).toISOString();
   const run = sampleRecord({ runId: `run-${minute}`, startedAt, ...overrides });
-  return { failures: readFailures(log).failures, run };
+  return { ...readFailures(log), run };
 }
 
 /** Each problem as its title and the number of its runs, in the order they are listed. */
@@ -113,6 +113,29 @@ describe('one error', () => {
       ]
     `);
   });
+});
+
+/** A run in which mise could not install a tool. */
+const mise = (tool: string, cause: string) =>
+  failed(`mise ERROR failed\nmise ✗ ${tool}  2.5s · failed: ${cause}\n`);
+
+test('two tools that failed with a general error are two problems, wherever the error says so', () => {
+  const missing = 'failed to run: No such file or directory (os error 2)';
+  expect(listed(mise('pnpm@12', missing), mise('node@22', missing))).toHaveLength(2);
+  expect(listed(mise('pnpm@12', missing), mise('pnpm@12', missing))).toHaveLength(1);
+  const refused = 'failed to fetch: connection refused';
+  expect(listed(mise('pnpm@12', refused), mise('node@22', refused))).toHaveLength(1);
+});
+
+/** A log of `count` tests that failed with one error. */
+const many = (count: number) =>
+  bun(...Array.from({ length: count }, (_, index) => `t${index}: broken`));
+
+test('a title says that a number is the least there can be, if a log was not read in full', () => {
+  expect(listed(failed(many(150)))).toEqual([['broken in at least 100 tests', 1]]);
+  expect(listed(failed(many(150)), failed(many(2)))).toEqual([['broken in at least 100 tests', 2]]);
+  const unended = 'bun test v1\nsrc/a.test.ts:\nerror: one\n(fail) a\nerror: two\n(fail) b\n';
+  expect(listed(failed(unended))).toEqual([['a and at least 1 more test', 1]]);
 });
 
 describe('errors', () => {

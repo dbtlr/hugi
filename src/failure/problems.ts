@@ -4,6 +4,7 @@
  * problem.
  */
 import type { FinishedRecord } from '../runs/record';
+import type { LogFailures } from './failure-logs';
 import { shortError } from './read-log';
 import type { Failure } from './read-log';
 
@@ -14,7 +15,7 @@ const NAME_LIMIT = 200;
 export const ERROR_ID = /^[0-9a-f]{16}$/u;
 
 /** A failed run and what its log names. */
-export type FailedRun = { readonly run: FinishedRecord; readonly failures: readonly Failure[] };
+export type FailedRun = LogFailures & { readonly run: FinishedRecord };
 
 export type Problem = {
   /** The ID of the error that the oldest run names first. */
@@ -73,6 +74,7 @@ export function groupProblems(
       errors.set(id, runs);
     }
   }
+  const isAllOf = new Map(found.map(({ isAll, run }) => [run, isAll]));
   const together = new Map<string, string[]>();
   for (const [id, runs] of errors) {
     const key = runs.map(({ run }) => run.runId).join('\n');
@@ -91,6 +93,7 @@ export function groupProblems(
       failures: lists
         .flatMap((list) => list[index]?.failures ?? [])
         .toSorted((left, right) => left.line - right.line),
+      isAll: isAllOf.get(run) === true,
       run,
     }));
     const problem = { errors: ids, id: ids[0] ?? '', runs: runs.toReversed() };
@@ -120,13 +123,15 @@ export function titleOf({ errors, runs }: Problem): string {
   if (newest === undefined || first === undefined) {
     return '';
   }
-  const tests = new Set(runs.flatMap(({ failures }) => failures.map(({ id }) => id)));
+  const { size } = new Set(runs.flatMap(({ failures }) => failures.map(({ id }) => id)));
+  // A log that was not read in full can have more of them.
+  const least = runs.every(({ isAll }) => isAll) ? '' : 'at least ';
   if (errors.length > 1) {
-    return `${cut(first.name)} and ${tests.size - 1} more ${first.kind}${tests.size === 2 ? '' : 's'}`;
+    return `${cut(first.name)} and ${least}${size - 1} more ${first.kind}${size === 2 ? '' : 's'}`;
   }
   const error = shortError(newest);
-  if (tests.size > 1) {
-    return `${error} in ${tests.size} ${first.kind}s`;
+  if (size > 1) {
+    return `${error} in ${least}${size} ${first.kind}s`;
   }
   return error === undefined ? cut(newest.name) : `${cut(newest.name)}: ${error}`;
 }
