@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { FakeClock, FakeTart, openLogAtOnce, settle } from './fake-tart';
+import { advanceUntilSettled, FakeClock, FakeTart, openLogAtOnce, settle } from './fake-tart';
 import { runHostStep } from './host-step';
 import type { HostStepContext } from './host-step';
 import type { ExecOptions, ExecResult } from './tart';
@@ -72,11 +72,11 @@ test('a step that outlives the job deadline ends as a job timeout, not a failure
 });
 
 test('a VM that exits mid-step ends the step as vm-lost, naming the step', async () => {
-  const { ctx, vmLost } = await context();
+  const { clock, ctx, vmLost } = await context();
   const pending = runHostStep(ctx, step, 5000, runsOneScript, true);
   await settle();
   vmLost.abort();
-  const run = await pending;
+  const run = await advanceUntilSettled(clock, pending);
   expect(run.end).toBe('vm-lost');
   expect(run.result).toMatchObject({
     error: 'the VM exited during actions/checkout@v4',
@@ -107,20 +107,21 @@ test('a VM lost and an interrupt together report the interrupt, which stops the 
 });
 
 test('the step log is closed and kept whichever way the step ends', async () => {
-  const { ctx, vmLost } = await context();
+  const { clock, ctx, vmLost } = await context();
   const pending = runHostStep(ctx, step, 5000, runsOneScript, true);
   await settle();
   vmLost.abort();
-  const run = await pending;
+  const run = await advanceUntilSettled(clock, pending);
   expect(await readFile(run.result.logFile ?? '', 'utf8')).toBe('');
 });
 
 test("a failing step's error note starts on its own line after output with no final newline", async () => {
-  const { ctx } = await context();
-  const run = await runHostStep(ctx, step, 5000, async (tools) => {
+  const { clock, ctx } = await context();
+  const pending = runHostStep(ctx, step, 5000, async (tools) => {
     tools.log.write('partial output');
     return { error: 'it broke', ok: false };
   });
+  const run = await advanceUntilSettled(clock, pending);
   expect(await readFile(run.result.logFile ?? '', 'utf8')).toBe(
     'partial output\nError: it broke\n',
   );

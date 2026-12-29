@@ -1557,7 +1557,7 @@ async function runUntilHung(phase: 'boot' | 'fetch' | 'tool environment' | 'laun
   const pending = runInVm(requestOf([runStep(1)]), deps);
   await settle();
   expect(hung).toBe(true);
-  return { fake, interrupt, result: () => advanceUntilSettled(clock, pending, 250) };
+  return { clock, fake, interrupt, result: () => advanceUntilSettled(clock, pending, 250) };
 }
 
 describe.each(['boot', 'fetch', 'tool environment', 'launch', 'step'] as const)(
@@ -1571,13 +1571,34 @@ describe.each(['boot', 'fetch', 'tool environment', 'launch', 'step'] as const)(
       expect(await result()).toMatchObject({ reason: 'interrupted', verdict: 'none' });
     });
 
-    test("is an interrupt, even when Hugi sees the VM's exit first", async () => {
+    test('is an interrupt, even when Hugi sees the VM go before its own signal', async () => {
       const { fake, interrupt, result } = await runUntilHung(phase);
-      fake.pressCtrlC('exec');
-      fake.pressCtrlC('run');
+      fake.failExecs();
+      fake.endVm();
       await settle();
       interrupt.abort();
       expect(await result()).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+    });
+  },
+);
+
+describe.each(['boot', 'fetch', 'tool environment', 'launch', 'step'] as const)(
+  'a VM that goes away during the %s',
+  (phase) => {
+    test('gives no verdict, though the call in flight fails', async () => {
+      const { fake, result } = await runUntilHung(phase);
+      fake.endVm();
+      fake.failExecs();
+      expect(await result()).toMatchObject({ reason: 'infrastructure', verdict: 'none' });
+    });
+
+    test('gives no verdict when the call fails before the VM process ends', async () => {
+      const { clock, fake, result } = await runUntilHung(phase);
+      fake.failExecs();
+      await settle();
+      clock.advance(5);
+      fake.endVm();
+      expect(await result()).toMatchObject({ reason: 'infrastructure', verdict: 'none' });
     });
   },
 );

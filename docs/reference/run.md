@@ -99,7 +99,8 @@ when GitHub gives them. See [ADR-0005](../decisions/0005-pull-requests-run-on-th
 
 A run that Ctrl-C or SIGTERM cuts short has the reason `interrupted`.
 Ctrl-C also stops the VM. If the VM exits as you press it, the reason is
-still `interrupted`.
+still `interrupted`. If the last step has ended and Hugi is copying its log,
+the run keeps its verdict and the exit code is still 130 or 143.
 A second Ctrl-C exits immediately. The VM stops, but its clone can remain.
 Cleanup stops after four minutes.
 If Hugi cannot delete a VM, it warns and reports the name without changing

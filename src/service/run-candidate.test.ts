@@ -576,6 +576,17 @@ test('a canceled run posts error, and its record says who canceled it and during
   });
 });
 
+test('an interrupted run that nobody canceled is stored without a verdict, and posts nothing', async () => {
+  const { deps, hooks, starts } = harness({ runInVm: async () => interrupted });
+  const outcome = await createRunCandidate(deps)(pushCandidate(), hooks);
+  expect(outcome).toMatchObject({ kind: 'finished', status: undefined });
+  expect(await readRunRecord(join(runsDir, starts[0]!.runId))).toMatchObject({
+    detail: 'interrupted during step 1 "Run echo"',
+    reason: 'interrupted',
+    verdict: 'none',
+  });
+});
+
 test('a run can be canceled before its VM boots', async () => {
   const { cancels, deps, starts } = harness({
     runInVm: async (_request, _vmId, cancel) => {

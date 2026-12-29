@@ -5,8 +5,8 @@
  * gets SIGTERM, then SIGKILL after a grace period, so a wedged tart or guest agent cannot hold a run
  * open or keep a VM from being deleted. The result is a typed `TartOutcome`, never an exception.
  *
- * A call leads its own process group, so a terminal's Ctrl-C reaches Hugi alone, and Hugi ends the
- * call. Otherwise tart could exit first, and its exit would read as a failure of the lane. `tart run`
+ * A call leads its own process group, so a terminal's Ctrl-C reaches Hugi alone. Hugi then ends each
+ * call that was given its signal; the others run to their end or their deadline. Otherwise tart could exit first, and its exit would read as a failure of the lane. `tart run`
  * stays in Hugi's group (`inHugisGroup`): a second Ctrl-C ends Hugi before teardown, and tart refuses
  * to delete a VM that still runs.
  */

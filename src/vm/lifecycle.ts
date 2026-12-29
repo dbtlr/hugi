@@ -22,6 +22,7 @@ import { buildCheckoutScript } from './checkout';
 import { wallTimeFrom } from './clock';
 import type { WallTime } from './clock';
 import { withDeadline } from './deadline';
+import { causedByInterrupt } from './failure-cause';
 import { LOCAL_SOURCE_SHARE_NAME } from './guest-paths';
 import { takeHostSnapshot } from './host-snapshot';
 import type { HostLoad, HostSnapshotSource } from './host-snapshot';
@@ -111,20 +112,6 @@ type RunState = {
 
 type Ending = { readonly reason: RunReason; readonly detail?: string };
 
-/**
- * How long the run waits before it acts on the VM's exit. A terminal's Ctrl-C stops the VM and
- * signals Hugi, and a busy Hugi can see the exit first; the interrupt, which is the cause, lands
- * within this time.
- */
-const VM_EXIT_SETTLE_MS = 100;
-
-/** The VM's exit code, once an interrupt that came with the exit has had time to land. */
-async function settledExit(clock: Clock, process: VmProcess): Promise<number> {
-  const exitCode = await process.exited;
-  await clock.sleep(VM_EXIT_SETTLE_MS);
-  return exitCode;
-}
-
 const seconds = (clock: Clock, since: number): number => (clock.now() - since) / 1000;
 
 /** Wait for the guest agent to answer, or fail when the VM exits or the boot deadline passes. */
@@ -136,7 +123,7 @@ async function waitForGuest(
 ): Promise<Ending | undefined> {
   let exitCode: number | undefined;
   const watchExit = async (): Promise<void> => {
-    exitCode = await settledExit(deps.clock, process);
+    exitCode = await process.exited;
   };
   void watchExit();
 
@@ -167,7 +154,7 @@ async function waitForGuest(
   if (value === 'ready') {
     return undefined;
   }
-  if (deps.interrupt.aborted) {
+  if (await causedByInterrupt(deps.clock, deps.interrupt)) {
     return { detail: 'interrupted while the VM booted', reason: 'interrupted' };
   }
   const tail = process.output().trim().split('\n').slice(-3).join(' | ');
@@ -210,8 +197,10 @@ async function fetchSource(
         }),
       { parent: AbortSignal.any([deps.interrupt, vmLost]), waitForWork: true },
     );
-    // A terminal's Ctrl-C stops the VM too, so the interrupt is the cause when both are seen.
-    if (deps.interrupt.aborted) {
+    if (fetched.ok && fetched.value.exitCode === 0 && !deps.interrupt.aborted && !vmLost.aborted) {
+      return undefined;
+    }
+    if (await causedByInterrupt(deps.clock, deps.interrupt)) {
       return { detail: 'interrupted while fetching the source', reason: 'interrupted' };
     }
     if (vmLost.aborted) {
@@ -223,22 +212,20 @@ async function fetchSource(
     if (!fetched.ok) {
       return { detail: fetched.why, reason: 'infrastructure' };
     }
-    return fetched.value.exitCode === 0
-      ? undefined
-      : {
-          detail: `fetching ${request.event.sha} failed with exit code ${fetched.value.exitCode} (see ${log.path})`,
-          reason: 'infrastructure',
-        };
+    return {
+      detail: `fetching ${request.event.sha} failed with exit code ${fetched.value.exitCode} (see ${log.path})`,
+      reason: 'infrastructure',
+    };
   } finally {
     await log.close();
   }
 }
 
 /** A signal that aborts once the booted VM's `tart run` process exits. */
-function watchVm(clock: Clock, process: VmProcess): AbortSignal {
+function watchVm(process: VmProcess): AbortSignal {
   const lost = new AbortController();
   const watch = async (): Promise<void> => {
-    await settledExit(clock, process);
+    await process.exited;
     lost.abort();
   };
   void watch();
@@ -295,7 +282,7 @@ async function perform(
     return bootFailure;
   }
 
-  const vmLost = watchVm(clock, state.vmProcess);
+  const vmLost = watchVm(state.vmProcess);
   const jobDeadline = clock.now() + request.plan.timeoutMinutes * 60_000;
   const { openLog = openLogFile } = deps;
   const fetchFailure = await fetchSource(deps, request, vm, jobDeadline, vmLost, openLog);
@@ -372,7 +359,7 @@ export async function runInVm(request: RunRequest, deps: RunDeps): Promise<RunRe
   try {
     ending = await perform(deps, tuning, request, vm, state, wallTime);
   } catch (error) {
-    ending = deps.interrupt.aborted
+    ending = (await causedByInterrupt(deps.clock, deps.interrupt))
       ? { detail: 'interrupted', reason: 'interrupted' }
       : {
           detail: messageOf(error),

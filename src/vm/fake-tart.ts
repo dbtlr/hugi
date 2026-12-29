@@ -714,6 +714,24 @@ export class FakeSpawn {
     }
   }
 
+  /** The VM is gone: each running `tart exec` fails, as the real one does within milliseconds. */
+  failExecs(): void {
+    for (const [call, end] of this.enders) {
+      if (call.args[0] === 'exec') {
+        end(1);
+      }
+    }
+  }
+
+  /** The VM's `tart run` process ends. */
+  endVm(): void {
+    for (const [call, end] of this.enders) {
+      if (call.args[0] === 'run') {
+        end(0);
+      }
+    }
+  }
+
   readonly spawn: Host['spawn'] = (command, args, options) => {
     const behavior = this.script(args);
     const call: SpawnedCommand = {
