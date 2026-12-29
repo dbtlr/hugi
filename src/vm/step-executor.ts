@@ -349,8 +349,8 @@ async function readCommandFiles(
   try {
     return { kind: 'applied', ...(await applyCommandFiles(ctx, step, files, carried)) };
   } catch (error) {
-    // A read the interrupt cut short is no infrastructure failure.
-    if (ctx.interrupt.aborted) {
+    // A read that failed because of the interrupt is no infrastructure failure.
+    if (await causedByInterrupt(ctx.clock, ctx.interrupt)) {
       return { kind: 'interrupted' };
     }
     return { kind: 'unread', why: error instanceof Error ? error.message : String(error) };

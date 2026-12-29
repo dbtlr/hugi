@@ -1515,14 +1515,16 @@ test('an interrupt during the step launch ends the launch, kills the step, and d
   expect(ms).toBeLessThanOrEqual(SHUTDOWN_BUDGET_MS);
 }, 60_000);
 
+const PHASES = ['boot', 'fetch', 'tool environment', 'launch', 'step', 'command files'] as const;
+
 /**
  * A run over the real tart helper on a fake spawn, up to the call that hangs in `phase`. The VM
  * runs until something ends it.
  */
-async function runUntilHung(phase: 'boot' | 'fetch' | 'tool environment' | 'launch' | 'step') {
+async function runUntilHung(phase: (typeof PHASES)[number]) {
   const clock = new FakeClock();
   const interrupt = new AbortController();
-  const hangsAtScript = { boot: 0, fetch: 1, launch: 3, step: 0, 'tool environment': 2 }[phase];
+  const hangsAtScript = { fetch: 1, launch: 3, 'tool environment': 2 }[phase as string];
   let scripts = 0;
   let hung = false;
   const hang = (): FakeCommand => {
@@ -1541,8 +1543,11 @@ async function runUntilHung(phase: 'boot' | 'fetch' | 'tool environment' | 'laun
     if (last.endsWith('/tool-environment.json')) {
       return { output: '{"PATH":"/usr/bin"}' };
     }
-    const probes = phase === 'boot' && last === 'true';
-    return probes || last.endsWith('/status') ? hang() : {};
+    if (phase === 'command files' && last.endsWith('/status')) {
+      return { output: '0' };
+    }
+    const hangsAt = { boot: 'true', 'command files': '/github_env' }[phase as string] ?? '/status';
+    return last.endsWith(hangsAt) ? hang() : {};
   });
   const deps: RunDeps = {
     clock,
@@ -1560,48 +1565,62 @@ async function runUntilHung(phase: 'boot' | 'fetch' | 'tool environment' | 'laun
   return { clock, fake, interrupt, result: () => advanceUntilSettled(clock, pending, 250) };
 }
 
-describe.each(['boot', 'fetch', 'tool environment', 'launch', 'step'] as const)(
-  "a terminal's Ctrl-C during the %s",
-  (phase) => {
-    test('is an interrupt, even when Hugi handles its own signal after tart has had time to exit', async () => {
-      const { fake, interrupt, result } = await runUntilHung(phase);
-      fake.pressCtrlC('exec');
-      await settle();
-      interrupt.abort();
-      expect(await result()).toMatchObject({ reason: 'interrupted', verdict: 'none' });
-    });
+describe.each(PHASES)("a terminal's Ctrl-C during the %s", (phase) => {
+  test('is an interrupt, even when Hugi handles its own signal after tart has had time to exit', async () => {
+    const { fake, interrupt, result } = await runUntilHung(phase);
+    fake.pressCtrlC('exec');
+    await settle();
+    interrupt.abort();
+    expect(await result()).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+  });
 
-    test('is an interrupt, even when Hugi sees the VM go before its own signal', async () => {
-      const { fake, interrupt, result } = await runUntilHung(phase);
-      fake.failExecs();
-      fake.endVm();
-      await settle();
-      interrupt.abort();
-      expect(await result()).toMatchObject({ reason: 'interrupted', verdict: 'none' });
-    });
-  },
-);
+  test('is an interrupt, even when Hugi sees the VM go before its own signal', async () => {
+    const { fake, interrupt, result } = await runUntilHung(phase);
+    fake.failExecs();
+    fake.endVm();
+    await settle();
+    interrupt.abort();
+    expect(await result()).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+  });
+});
 
-describe.each(['boot', 'fetch', 'tool environment', 'launch', 'step'] as const)(
-  'a VM that goes away during the %s',
-  (phase) => {
-    test('gives no verdict, though the call in flight fails', async () => {
-      const { fake, result } = await runUntilHung(phase);
-      fake.endVm();
-      fake.failExecs();
-      expect(await result()).toMatchObject({ reason: 'infrastructure', verdict: 'none' });
-    });
+test('a Ctrl-C during the tool environment is an interrupt when the VM process ends last', async () => {
+  const { clock, fake, interrupt, result } = await runUntilHung('tool environment');
+  fake.failExecs();
+  await settle();
+  interrupt.abort();
+  await settle();
+  clock.advance(5);
+  fake.endVm();
+  expect(await result()).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+});
 
-    test('gives no verdict when the call fails before the VM process ends', async () => {
-      const { clock, fake, result } = await runUntilHung(phase);
-      fake.failExecs();
-      await settle();
-      clock.advance(5);
-      fake.endVm();
-      expect(await result()).toMatchObject({ reason: 'infrastructure', verdict: 'none' });
-    });
-  },
-);
+test('a tool environment that failed on its own keeps its verdict when a cancel follows at once', async () => {
+  const { clock, fake, interrupt, result } = await runUntilHung('tool environment');
+  fake.failExecs();
+  await settle();
+  clock.advance(5);
+  interrupt.abort();
+  expect(await result()).toMatchObject({ reason: 'step-failed', verdict: 'fail' });
+});
+
+describe.each(PHASES)('a VM that goes away during the %s', (phase) => {
+  test('gives no verdict, though the call in flight fails', async () => {
+    const { fake, result } = await runUntilHung(phase);
+    fake.endVm();
+    fake.failExecs();
+    expect(await result()).toMatchObject({ reason: 'infrastructure', verdict: 'none' });
+  });
+
+  test('gives no verdict when the call fails before the VM process ends', async () => {
+    const { clock, fake, result } = await runUntilHung(phase);
+    fake.failExecs();
+    await settle();
+    clock.advance(5);
+    fake.endVm();
+    expect(await result()).toMatchObject({ reason: 'infrastructure', verdict: 'none' });
+  });
+});
 
 describe('the tool environment (ADR-0006)', () => {
   const toolEnvironment = JSON.stringify({

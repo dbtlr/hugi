@@ -18,3 +18,21 @@ export async function causedByInterrupt(clock: Clock, interrupt: AbortSignal): P
   }
   return interrupt.aborted;
 }
+
+/**
+ * As `causedByInterrupt`, for a failure that can also be the lane's own. An interrupt that comes
+ * after the failure explains it only if the VM went too, as on a terminal's Ctrl-C. Otherwise, as
+ * when someone cancels a run just after a step failed, the failure stands.
+ */
+export async function causedByInterruptOfVm(
+  clock: Clock,
+  interrupt: AbortSignal,
+  vmLost: AbortSignal,
+): Promise<boolean> {
+  if (interrupt.aborted) {
+    return true;
+  }
+  // Not cut short by the interrupt: the VM's exit can show a few milliseconds after it.
+  await clock.sleep(CAUSE_SETTLE_MS);
+  return interrupt.aborted && vmLost.aborted;
+}

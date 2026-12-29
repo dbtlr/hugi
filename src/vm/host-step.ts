@@ -8,7 +8,7 @@
 import { stepTimes } from './clock';
 import type { WallTime } from './clock';
 import { withDeadline } from './deadline';
-import { causedByInterrupt } from './failure-cause';
+import { causedByInterruptOfVm } from './failure-cause';
 import { readGuestFile } from './housekeeping';
 import { stepLogName } from './logs';
 import type { LogFile, OpenLogFile } from './logs';
@@ -121,7 +121,7 @@ export async function runHostStep<Value>(
     const interrupted =
       passed || finished.timedOut
         ? ctx.interrupt.aborted
-        : await causedByInterrupt(ctx.clock, ctx.interrupt);
+        : await causedByInterruptOfVm(ctx.clock, ctx.interrupt, ctx.vmLost);
     if (interrupted) {
       return failed('interrupted', `interrupted during ${step.name}`);
     }
