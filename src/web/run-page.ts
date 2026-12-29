@@ -2,8 +2,8 @@
  * One run's page (docs/reference/run-page.md), beside the run list. Every value from a record or a
  * log goes through `html`, which escapes it.
  */
-import { failedStep } from '../failure/evidence';
-import type { LogFailures } from '../failure/evidence';
+import { failedStep } from '../failure/failure-logs';
+import type { LogFailures } from '../failure/failure-logs';
 import { canceledStep, explainingStep, isCanceled } from '../runs/describe';
 import type {
   AskedBy,

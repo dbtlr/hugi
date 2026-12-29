@@ -16,6 +16,7 @@ import { loadConfig } from '../config/load';
 import type { HugiConfig } from '../config/schema';
 import { createChanges } from '../failure/change';
 import { createEvidenceReader } from '../failure/evidence';
+import { createFailureLogs } from '../failure/failure-logs';
 import { createHistory } from '../failure/history';
 import { checkAppKey, createInstallationTokens, requireGitHubApp } from '../github/app-auth';
 import type { InstallationTokens } from '../github/app-auth';
@@ -463,7 +464,7 @@ export function serveDeps(ports: ServePorts): StartDeps<ServeSetup> {
         readEvidence: createEvidenceReader({
           changesAmong: (runs) => createChanges(history, runs),
           clock: ports.clock,
-          readLog: (runId, name) => readLog(paths.runsDir, runId, name),
+          logs: createFailureLogs((runId, name) => readLog(paths.runsDir, runId, name)),
           warn: log.warn,
         }).read,
         readOutput: async (runId) => {

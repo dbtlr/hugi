@@ -3,8 +3,9 @@
  * evidence about the cause, the part of the log around the error, and a brief for an agent. What
  * the log, the records, and the commits say is only ever shown as text.
  */
-import { failuresOf } from '../failure/evidence';
-import type { Evidence, LaneFact, LogFailures, RunFact, Touch } from '../failure/evidence';
+import type { Evidence, LaneFact, RunFact, Touch } from '../failure/evidence';
+import { failuresOf } from '../failure/failure-logs';
+import type { LogFailures } from '../failure/failure-logs';
 import { shortError } from '../failure/read-log';
 import type { Failure } from '../failure/read-log';
 import type { FinishedRecord, RecordedStep, RunRecord } from '../runs/record';

@@ -1,5 +1,6 @@
 /** Test support for the web pages: a pairing with one paired browser, and requests to the pages. */
 import { createEvidenceReader } from '../failure/evidence';
+import { createFailureLogs } from '../failure/failure-logs';
 import { createGuessLimit } from '../pairing/guess-limit';
 import { createPairingStore } from '../pairing/store';
 import type { LiveSteps } from '../runs/live-run';
@@ -115,7 +116,7 @@ export function testReads(
         of: async () => undefined,
       }),
       clock: systemClock,
-      readLog: (runId, log) => readLog(runsDir, runId, log),
+      logs: createFailureLogs((runId, log) => readLog(runsDir, runId, log)),
       warn: () => undefined,
     }).read,
     readOutput: async () => undefined,
