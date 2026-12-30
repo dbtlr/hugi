@@ -1003,6 +1003,27 @@ describe('a step whose command files cannot be read is still recorded, with its 
     expect(result.steps[0]).toMatchObject({ outcome: 'timeout' });
   });
 
+  test.each([
+    { plan: {}, reason: 'step-failed', step: { timeoutMinutes: 1 }, what: 'step' },
+    { plan: { timeoutMinutes: 1 }, reason: 'timeout', step: {}, what: 'job' },
+  ])(
+    'a $what timeout keeps its verdict when a cancel follows a read that failed on its own',
+    async ({ plan, reason, step }) => {
+      const { h } = harnessWithUnreadableEnv({ 1: { hangs: true } });
+      const read = h.tart.exec.bind(h.tart);
+      h.tart.exec = async (vm, argv, options) => {
+        const answer = await read(vm, argv, options);
+        if (argv.at(-1) === stepFiles(1).env) {
+          void h.clock.sleep(100).then(() => h.interrupt.abort());
+        }
+        return answer;
+      };
+      const result = await run(h, requestOf([runStep(1, step)], {}, plan));
+      expect(h.interrupt.signal.aborted).toBe(true);
+      expect(result).toMatchObject({ reason, verdict: 'fail' });
+    },
+  );
+
   test('an interrupt during the reads after a step timeout leaves the step a timeout, with its log and a note', async () => {
     const { h, pathRead } = harnessWithUnreadableEnv(
       { 1: { appendsEnv: 'A=1\n', hangs: true } },

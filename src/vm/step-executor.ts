@@ -37,7 +37,7 @@ import { stepTimes } from './clock';
 import type { WallTime } from './clock';
 import { withDeadline } from './deadline';
 import type { Deadlined } from './deadline';
-import { causedByInterrupt } from './failure-cause';
+import { causedByInterrupt, causedByInterruptOfVm } from './failure-cause';
 import {
   describeFailure,
   describeInterrupt,
@@ -349,8 +349,9 @@ async function readCommandFiles(
   try {
     return { kind: 'applied', ...(await applyCommandFiles(ctx, step, files, carried)) };
   } catch (error) {
-    // A read that failed because of the interrupt is no infrastructure failure.
-    if (await causedByInterrupt(ctx.clock, ctx.interrupt)) {
+    // A read that failed because of the interrupt is no infrastructure failure. The step may have
+    // timed out, which a later cancel must not hide.
+    if (await causedByInterruptOfVm(ctx.clock, ctx.interrupt, ctx.vmLost)) {
       return { kind: 'interrupted' };
     }
     return { kind: 'unread', why: error instanceof Error ? error.message : String(error) };
