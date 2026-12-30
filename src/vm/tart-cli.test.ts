@@ -163,6 +163,28 @@ async function listFailure(script: (args: readonly string[]) => FakeCommand) {
   return advanceUntilSettled(clock, attempt(), STEP_MS);
 }
 
+test("a terminal's Ctrl-C reaches tart run, so the VM ends with Hugi, and no other tart call", async () => {
+  const { fake, tart } = setup(() => ({ hangs: true }));
+  const vm = tart.run(VM, { readOnlyShares: [] });
+  void Promise.allSettled([
+    tart.exec(VM, ['true']),
+    tart.clone('hugi-golden', VM),
+    tart.setResources(VM, { cpus: 4, memoryMb: 4096 }),
+    tart.stop(VM),
+    tart.delete(VM),
+    tart.list(),
+  ]);
+  await settle();
+  for (const { args } of fake.calls) {
+    fake.pressCtrlC(args[0]!);
+  }
+  await settle();
+  expect(
+    fake.calls.filter((call) => call.endedAt !== undefined).map(({ args }) => args[0]),
+  ).toEqual(['run']);
+  expect(await vm.exited).toBe(130);
+});
+
 test('list asks tart for local VMs as JSON and returns their names', async () => {
   const { clock, fake, tart } = setup(() => ({ output: LISTING }));
   const names = await advanceUntilSettled(clock, tart.list(), STEP_MS);

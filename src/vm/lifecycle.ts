@@ -22,6 +22,7 @@ import { buildCheckoutScript } from './checkout';
 import { wallTimeFrom } from './clock';
 import type { WallTime } from './clock';
 import { withDeadline } from './deadline';
+import { causedByInterrupt } from './failure-cause';
 import { LOCAL_SOURCE_SHARE_NAME } from './guest-paths';
 import { takeHostSnapshot } from './host-snapshot';
 import type { HostLoad, HostSnapshotSource } from './host-snapshot';
@@ -153,7 +154,7 @@ async function waitForGuest(
   if (value === 'ready') {
     return undefined;
   }
-  if (deps.interrupt.aborted) {
+  if (await causedByInterrupt(deps.clock, deps.interrupt)) {
     return { detail: 'interrupted while the VM booted', reason: 'interrupted' };
   }
   const tail = process.output().trim().split('\n').slice(-3).join(' | ');
@@ -196,11 +197,14 @@ async function fetchSource(
         }),
       { parent: AbortSignal.any([deps.interrupt, vmLost]), waitForWork: true },
     );
+    if (fetched.ok && fetched.value.exitCode === 0 && !deps.interrupt.aborted && !vmLost.aborted) {
+      return undefined;
+    }
+    if (await causedByInterrupt(deps.clock, deps.interrupt)) {
+      return { detail: 'interrupted while fetching the source', reason: 'interrupted' };
+    }
     if (vmLost.aborted) {
       return { detail: 'the VM exited while fetching the source', reason: 'infrastructure' };
-    }
-    if (deps.interrupt.aborted) {
-      return { detail: 'interrupted while fetching the source', reason: 'interrupted' };
     }
     if (fetched.timedOut) {
       return { detail: 'fetching the source timed out', reason: 'infrastructure' };
@@ -208,12 +212,10 @@ async function fetchSource(
     if (!fetched.ok) {
       return { detail: fetched.why, reason: 'infrastructure' };
     }
-    return fetched.value.exitCode === 0
-      ? undefined
-      : {
-          detail: `fetching ${request.event.sha} failed with exit code ${fetched.value.exitCode} (see ${log.path})`,
-          reason: 'infrastructure',
-        };
+    return {
+      detail: `fetching ${request.event.sha} failed with exit code ${fetched.value.exitCode} (see ${log.path})`,
+      reason: 'infrastructure',
+    };
   } finally {
     await log.close();
   }
@@ -357,7 +359,7 @@ export async function runInVm(request: RunRequest, deps: RunDeps): Promise<RunRe
   try {
     ending = await perform(deps, tuning, request, vm, state, wallTime);
   } catch (error) {
-    ending = deps.interrupt.aborted
+    ending = (await causedByInterrupt(deps.clock, deps.interrupt))
       ? { detail: 'interrupted', reason: 'interrupted' }
       : {
           detail: messageOf(error),

@@ -173,6 +173,7 @@ function runVm(
     tail = (tail + text).slice(-OUTPUT_TAIL_BYTES);
   };
   const call = startTart(spawn, clock, ['run', '--no-graphics', ...shares, vm], {
+    inHugisGroup: true,
     onOutput: keep,
   });
   const waitForExit = async (): Promise<number> => {

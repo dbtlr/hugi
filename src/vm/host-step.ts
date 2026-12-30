@@ -8,6 +8,7 @@
 import { stepTimes } from './clock';
 import type { WallTime } from './clock';
 import { withDeadline } from './deadline';
+import { causedByInterruptOfVm } from './failure-cause';
 import { readGuestFile } from './housekeeping';
 import { stepLogName } from './logs';
 import type { LogFile, OpenLogFile } from './logs';
@@ -115,11 +116,17 @@ export async function runHostStep<Value>(
       end,
       result: { ...base, error, outcome: 'failure' },
     });
+    const passed = finished.ok && finished.value.ok && !ctx.vmLost.aborted;
+    // A step that ran out of time has its cause already.
+    const interrupted =
+      passed || finished.timedOut
+        ? ctx.interrupt.aborted
+        : await causedByInterruptOfVm(ctx.clock, ctx.interrupt, ctx.vmLost);
+    if (interrupted) {
+      return failed('interrupted', `interrupted during ${step.name}`);
+    }
     if (ctx.vmLost.aborted) {
       return failed('vm-lost', `the VM exited during ${step.name}`);
-    }
-    if (ctx.interrupt.aborted) {
-      return failed('interrupted', `interrupted during ${step.name}`);
     }
     if (finished.timedOut) {
       return { end: 'job-timeout', result: { ...base, outcome: 'timeout' } };
