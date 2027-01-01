@@ -65,11 +65,13 @@ The warning quotes up to 200 characters of the text. The run's record and its
 GitHub status never contain the text.
 
 What `tart` prints on stderr while Hugi reads a file from the VM is no part
-of that file. Hugi logs it as a warning.
+of that file. Hugi logs it as a warning, unless an interrupt ended the read or a
+dashboard read ended with its step.
 
 Hugi logs the same text from the same file once. It logs other text in place of
 an exit status at most ten times for each step, and stderr at most ten times for
-each run. Reads for the dashboard's live output have their own limit of ten.
+each run. Reads for the dashboard's live output have their own limit of ten, and
+Hugi logs the same text from them once for each run, whatever the step.
 
 ## Command files
 
