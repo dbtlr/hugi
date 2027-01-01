@@ -85,8 +85,10 @@ export type TartCallOptions = {
   readonly stdin?: string;
   /** Keep the process in Hugi's own process group, so what ends that group ends it too. */
   readonly inHugisGroup?: boolean;
-  /** Receives the process's combined stdout and stderr as it arrives. */
+  /** Receives the process's stdout as it arrives, and its stderr too unless `onStderr` takes that. */
   readonly onOutput?: (chunk: string) => void;
+  /** Receives stderr apart from stdout. The outcome's `output` holds both either way. */
+  readonly onStderr?: (chunk: string) => void;
 };
 
 export type TartCall = {
@@ -142,7 +144,7 @@ async function supervise(
   clock: Clock,
   args: readonly string[],
   options: TartCallOptions,
-  onText: (text: string) => void,
+  onText: { readonly stdout: (text: string) => void; readonly stderr: (text: string) => void },
   signal: AbortSignal,
 ): Promise<Supervised> {
   if (signal.aborted) {
@@ -153,8 +155,8 @@ async function supervise(
     processGroup: options.inHugisGroup !== true,
     // An abort sends SIGTERM at once, even when Hugi ends in the same turn, as it does on Ctrl-\.
     signal,
-    stderr: textSink(onText),
-    stdout: textSink(onText),
+    stderr: textSink(onText.stderr),
+    stdout: textSink(onText.stdout),
   });
   const natural = await Promise.race([child.exited, untilAborted(signal)]);
   if (natural !== undefined) {
@@ -224,15 +226,19 @@ export function startTart(
       ? terminator.signal
       : AbortSignal.any([options.signal, terminator.signal]);
   let tail = '';
-  const keep = (text: string): void => {
+  const keepFor = (receive?: (chunk: string) => void) => (text: string) => {
     tail = (tail + text).slice(-OUTPUT_TAIL_CHARS);
-    options.onOutput?.(text);
+    receive?.(text);
+  };
+  const onText = {
+    stderr: keepFor(options.onStderr ?? options.onOutput),
+    stdout: keepFor(options.onOutput),
   };
   const watch = async (): Promise<TartOutcome> => {
     const watched = await withDeadline(
       clock,
       Math.min(options.deadlineMs ?? MAX_TIMER_MS, MAX_TIMER_MS),
-      (callSignal) => supervise(spawn, clock, args, options, keep, callSignal),
+      (callSignal) => supervise(spawn, clock, args, options, onText, callSignal),
       { parent: signal, waitForWork: true },
     );
     if (!watched.ok) {

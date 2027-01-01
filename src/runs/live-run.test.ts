@@ -307,6 +307,21 @@ describe('the output of a step', () => {
     expect((await h.end()).verdict).toBe('pass');
   });
 
+  test('leaves out what tart prints on stderr, which is warned of once', async () => {
+    const h = start([runStep(1)], { ...long, readStderr: 'tart: a diagnostic\n' });
+    await h.reach('Step 1');
+    for (let asked = 0; asked < 3; asked += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one viewer, asking again and again
+      expect(await h.live.output()).toMatchObject({ text: 'compiling\n', unreadable: false });
+      // oxlint-disable-next-line no-await-in-loop -- one viewer, asking again and again
+      await h.pass(5000);
+    }
+    expect(h.warnings.filter((warning) => warning.includes('for the dashboard'))).toEqual([
+      `stderr of a read of a step's output in ${VM} for the dashboard: "tart: a diagnostic\\n"`,
+    ]);
+    await h.end();
+  });
+
   test('a VM that sends more than was asked for is cut off', async () => {
     const h = start([runStep(1)], long);
     await h.reach('Step 1');

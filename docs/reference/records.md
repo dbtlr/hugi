@@ -39,11 +39,13 @@ The first failure or timeout that `continue-on-error` did not allow explains
 the run. If there is none, Hugi checks whether `detail` identifies the last
 step that ran by number and name. An interruption, a VM failure, or a
 command file read error can identify a step that exited successfully.
+An exit status that Hugi cannot read identifies a step that may still run.
 
 ```text
 interrupted during step 5 "Test"
 canceled during step 5 "Test"
 the guest agent stopped answering while the step ran (during step 5 "Test")
+the exit status of the step could not be read (during step 5 "Test")
 ```
 
 [Steps with `always()`](workflows.md#after-the-job-timeout) can fail after a

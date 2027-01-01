@@ -39,8 +39,10 @@ export type ReadOnlyShare = {
 export type ExecOptions = {
   /** Text fed to the command's standard input. */
   readonly stdin?: string;
-  /** Receives the command's combined stdout and stderr as it arrives. */
+  /** Receives the command's stdout as it arrives, and its stderr too unless `onStderr` takes that. */
   readonly onOutput?: (chunk: string) => void;
+  /** Receives stderr apart from stdout: what the command prints there, and what `tart` itself does. */
+  readonly onStderr?: (chunk: string) => void;
   /** Aborting kills the host-side process; the result then carries a non-zero exit code. */
   readonly signal?: AbortSignal;
 };

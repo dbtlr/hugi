@@ -32,6 +32,7 @@ import type { RunImage, RunReason, RunRequest, RunResult, StepResult } from './r
 import type { RunWatch } from './run-watch';
 import { performedSteps, runSteps } from './step-executor';
 import type { StepTuning } from './step-executor';
+import { createStrayOutput } from './stray-output';
 import type { Clock, Tart, VmProcess } from './tart';
 import { DELETE_RESERVE_MS, teardown, TEARDOWN_BUDGET_MS } from './teardown';
 import type { TeardownOutcome, TeardownTuning } from './teardown';
@@ -298,6 +299,7 @@ async function perform(
       openLog,
       pins: toolPins(request.tools),
       request,
+      stray: createStrayOutput(deps.warn),
       tart,
       tuning,
       vm,

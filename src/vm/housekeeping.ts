@@ -7,6 +7,8 @@
 import { withDeadline } from './deadline';
 import type { Deadlined } from './deadline';
 import type { StepFiles } from './guest-paths';
+import { collectStderr } from './stray-output';
+import type { StrayOutput } from './stray-output';
 import type { Clock, Tart } from './tart';
 
 /** The marker argument that names each guest command, for `ps` and for the test fake. */
@@ -106,11 +108,15 @@ export type GuestCall = {
   readonly clock: Clock;
   readonly vm: string;
   readonly deadlineMs: number;
+  /** Told what a file read prints on stderr, which is no part of the file. */
+  readonly stray: StrayOutput;
 };
 
 /**
  * Copy a guest file to `write` as it arrives, so a large log is never held whole: nothing is
  * written when it does not exist, and `ok: false` when the guest agent failed to answer in time.
+ * What arrives on stderr, from `tart` itself too, is reported and not written. An interrupted read
+ * reports nothing, since its own end can print there.
  */
 export async function copyGuestFile(
   call: GuestCall,
@@ -118,14 +124,19 @@ export async function copyGuestFile(
   write: (chunk: string) => void,
   parent?: AbortSignal,
 ): Promise<Deadlined<void>> {
+  const stderr = collectStderr(call.stray, `stderr of the read of ${path} in ${call.vm}`);
   return withDeadline(
     call.clock,
     call.deadlineMs,
     async (signal) => {
       const { exitCode } = await call.tart.exec(call.vm, readFileArgv(path), {
         onOutput: write,
+        onStderr: stderr.add,
         signal,
       });
+      if (parent?.aborted !== true) {
+        stderr.report();
+      }
       if (exitCode !== 0) {
         throw new Error(`reading ${path} exited ${exitCode}`);
       }

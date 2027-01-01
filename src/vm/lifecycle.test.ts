@@ -1102,6 +1102,135 @@ test('status polls that never answer hit their deadlines and count as a lost gue
   expect(deleted(h)).toBe(true);
 });
 
+/** A step that exits with `exitCode` after five seconds, and whose first status polls read `statusReads`. */
+const after = (exitCode: number, statusReads: string[]) =>
+  harness({ statusReads, steps: { 1: { exitCode, takesMs: 5000 } } });
+
+describe('a status poll that reads something other than an exit status', () => {
+  const STRAY = 'a diagnostic, not a status\n';
+
+  test.each([
+    [0, 'pass', 'passed'],
+    [3, 'fail', 'step-failed'],
+  ] as const)(
+    'is asked again, and exit code %i gives the verdict %s',
+    async (exitCode, verdict, reason) => {
+      const h = after(exitCode, [STRAY, '', STRAY]);
+      const result = await run(h, requestOf([runStep(1)]));
+      expect(result).toMatchObject({ reason, verdict });
+      expect(result.steps[0]!.exitCode).toBe(exitCode);
+    },
+  );
+
+  test.each(['256\n', '-1\n', '1.5\n', '1e2\n', '0x1\n', '0\n0\n', 'NaN\n', '1 \u0000'])(
+    'takes %j for no exit status',
+    async (stray) => {
+      const result = await run(after(0, [stray]), requestOf([runStep(1)]));
+      expect(result.verdict).toBe('pass');
+    },
+  );
+
+  test('three times in a row ends the run without a verdict, says why, and keeps the log', async () => {
+    const h = harness({
+      statusReads: [STRAY, STRAY, STRAY],
+      steps: { 1: { hangs: true, output: 'compiling\n' } },
+    });
+    const result = await run(
+      h,
+      requestOf([runStep(1, { continueOnError: true }), runStep(2, { when: 'always' })]),
+    );
+    expect(result).toMatchObject({
+      detail: 'the exit status of the step could not be read (during step 1 "Step 1")',
+      reason: 'infrastructure',
+      verdict: 'none',
+    });
+    expect(result.steps.map((step) => step.outcome)).toEqual(['failure', 'skipped']);
+    expect(result.steps[0]!.exitCode).toBeUndefined();
+    expect(readFileSync(result.steps[0]!.logFile!, 'utf8')).toBe(
+      "compiling\nhugi: could not read this step's exit status, so the run has no verdict\n",
+    );
+    expect(deleted(h)).toBe(true);
+  });
+
+  test('is quoted in a warning, once for each text, escaped and cut short, and never in the detail', async () => {
+    const long = `\u001B[31m\u202E${'x'.repeat(5000)}`;
+    const h = harness({ statusReads: [long, long, long], steps: { 1: { hangs: true } } });
+    const result = await run(h, requestOf([runStep(1)]));
+    const warnings = h.warnings.filter((warning) => warning.includes('no exit status of step 1'));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/^[\u0020-\u007E]{1,400}$/u);
+    expect(warnings[0]).toContain(String.raw`"\u001b[31m\u202e`);
+    expect(JSON.stringify(result)).not.toContain('xxx');
+  });
+
+  test('reports an interrupt that arrives with the third as interrupted', async () => {
+    const h = harness({ statusReads: [STRAY, STRAY, STRAY], steps: { 1: { hangs: true } } });
+    const read = h.tart.exec.bind(h.tart);
+    h.tart.exec = async (vm, argv, options) => {
+      const answer = await read(vm, argv, options);
+      if (h.tart.guest.statusReads?.length === 0) {
+        void h.clock.sleep(1).then(() => h.interrupt.abort());
+      }
+      return answer;
+    };
+    const result = await run(h, requestOf([runStep(1)]));
+    expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
+  });
+
+  test('reports an interrupt that arrives while the log is copied as interrupted', async () => {
+    const h = harness({ statusReads: [STRAY, STRAY, STRAY], steps: { 1: { hangs: true } } });
+    const read = h.tart.exec.bind(h.tart);
+    h.tart.exec = async (vm, argv, options) => {
+      if (argv.at(-1) === stepFiles(1).log) {
+        h.interrupt.abort();
+      }
+      return read(vm, argv, options);
+    };
+    const result = await run(h, requestOf([runStep(1)]));
+    expect(result).toMatchObject({
+      detail: 'interrupted during step 1 "Step 1"',
+      reason: 'interrupted',
+      verdict: 'none',
+    });
+  });
+});
+
+describe('what tart prints on stderr during a read of the guest', () => {
+  const readStderr = 'tart: a diagnostic\n';
+
+  test('changes no exit status, command file or log, and is warned of once for each file', async () => {
+    const h = harness({
+      readStderr,
+      steps: { 1: { appendsEnv: 'FOO=bar\n', output: 'built\n', takesMs: 5000 }, 2: {} },
+    });
+    const result = await run(h, requestOf([runStep(1), runStep(2)]));
+    expect(result).toMatchObject({ reason: 'passed', verdict: 'pass' });
+    expect(result.steps.map((step) => step.exitCode)).toEqual([0, 0]);
+    expect(h.tart.launcherFor(2)).toContain('FOO=bar');
+    expect(readFileSync(result.steps[0]!.logFile!, 'utf8')).toBe('built\n');
+    const ofStatus = h.warnings.filter((warning) => warning.includes(stepFiles(1).status));
+    expect(ofStatus).toEqual([
+      `stderr of the read of ${stepFiles(1).status} in ${vmName}: "tart: a diagnostic\\n"`,
+    ]);
+  });
+
+  test('is not warned of when an interrupt ended the read', async () => {
+    const h = harness({ readStderr, steps: { 1: { hangs: true } } });
+    const read = h.tart.exec.bind(h.tart);
+    h.tart.exec = async (vm, argv, options) => {
+      if (argv.at(-1) === stepFiles(1).status) {
+        h.interrupt.abort();
+        options?.onStderr?.(readStderr);
+        return { exitCode: 143 };
+      }
+      return read(vm, argv, options);
+    };
+    const result = await run(h, requestOf([runStep(1)]));
+    expect(result.reason).toBe('interrupted');
+    expect(h.warnings.filter((warning) => warning.includes(stepFiles(1).status))).toEqual([]);
+  });
+});
+
 test('a wedged tart stop is cut off, the tart run process killed, and the VM still deleted', async () => {
   const h = harness({ steps: {}, wedged: { stop: true } });
   const result = await run(h, requestOf([runStep(1)]));

@@ -94,7 +94,7 @@ when GitHub gives them. See [ADR-0005](../decisions/0005-pull-requests-run-on-th
 | 0 | Pass. |
 | 1 | Fail. A step failed or timed out, or Hugi could not interpret the lane or resolve its tools. |
 | 2 | Usage error. No job, no unique row, missing or unrelated upstream output, or a false job condition gives no verdict. |
-| 3 | No verdict. Check source access, VM startup, guest loss, or a runner error. For a pull request, check the API and the current merge. |
+| 3 | No verdict. Check source access, VM startup, guest loss, [an exit status that Hugi cannot read](workflows.md#exit-status), or a runner error. For a pull request, check the API and the current merge. |
 | 130 or 143 | Ctrl-C or SIGTERM. Hugi tries to delete the VM and print a report with no verdict. |
 
 A run that Ctrl-C or SIGTERM cuts short has the reason `interrupted`.

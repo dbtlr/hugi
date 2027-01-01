@@ -37,7 +37,13 @@ const chunkedTart: Tart = {
 };
 
 function chunkedGuest(): GuestCall {
-  return { clock: new FakeClock(), deadlineMs: 1000, tart: chunkedTart, vm: 'hugi-run-x' };
+  return {
+    clock: new FakeClock(),
+    deadlineMs: 1000,
+    stray: () => undefined,
+    tart: chunkedTart,
+    vm: 'hugi-run-x',
+  };
 }
 
 test('a copied guest file goes to the sink chunk by chunk, without being held whole', async () => {

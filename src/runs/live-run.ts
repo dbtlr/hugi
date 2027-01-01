@@ -9,6 +9,7 @@ import { withDeadline } from '../vm/deadline';
 import { readFileEndArgv } from '../vm/housekeeping';
 import type { RunResult, StepOutcome, StepResult } from '../vm/run-request';
 import type { RunWatch, StepOutputSource, WatchedStep } from '../vm/run-watch';
+import { collectStderr, createStrayOutput } from '../vm/stray-output';
 import type { Clock, Tart } from '../vm/tart';
 import { readStepLog } from './step-log';
 
@@ -143,6 +144,7 @@ function finishedStep({
 
 export function createLiveRun(deps: LiveRunDeps): LiveRun {
   const { clock, runId, tart, vm, warn } = deps;
+  const stray = createStrayOutput(warn);
   let planned: readonly WatchedStep[] = [];
   let results: readonly StepResult[] = [];
   let loadAtStart: number | undefined;
@@ -161,6 +163,10 @@ export function createLiveRun(deps: LiveRunDeps): LiveRun {
       throw new Error('an earlier read did not end when it was killed, so this run gets no other');
     }
     const enough = new AbortController();
+    const stderr = collectStderr(
+      stray,
+      `stderr of a read of a step's output in ${vm} for the dashboard`,
+    );
     let answer = '';
     const ended = await tart.exec(vm, readFileEndArgv(path, LIVE_READ_BYTES), {
       onOutput: (chunk) => {
@@ -171,9 +177,14 @@ export function createLiveRun(deps: LiveRunDeps): LiveRun {
           answer += chunk;
         }
       },
+      onStderr: stderr.add,
       signal: AbortSignal.any([signal, enough.signal]),
     });
     abandoned = ended.abandoned === true;
+    // A read that was ended can print for that reason alone.
+    if (!signal.aborted) {
+      stderr.report();
+    }
     if (enough.signal.aborted) {
       throw new Error('the VM sent more than was asked for');
     }
