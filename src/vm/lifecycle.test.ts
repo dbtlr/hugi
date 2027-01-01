@@ -1106,16 +1106,33 @@ test('status polls that never answer hit their deadlines and count as a lost gue
 const after = (exitCode: number, statusReads: string[]) =>
   harness({ statusReads, steps: { 1: { exitCode, takesMs: 5000 } } });
 
+const UNANSWERED = [undefined, undefined, undefined];
+
+/** Answer the status polls of step 1 with these texts in turn; undefined is a poll the agent does not answer. */
+function answerPolls(h: Harness, polls: readonly (string | undefined)[]): void {
+  const read = h.tart.exec.bind(h.tart);
+  const left = [...polls];
+  h.tart.exec = async (vm, argv, options) => {
+    if (argv.at(-1) !== stepFiles(1).status || left.length === 0) {
+      return read(vm, argv, options);
+    }
+    const text = left.shift();
+    options?.onOutput?.(text ?? '');
+    return { exitCode: text === undefined ? 1 : 0 };
+  };
+}
+
 describe('a status poll that reads something other than an exit status', () => {
   const STRAY = 'a diagnostic, not a status\n';
 
   test.each([
     [0, 'pass', 'passed'],
     [3, 'fail', 'step-failed'],
+    [255, 'fail', 'step-failed'],
   ] as const)(
     'is asked again, and exit code %i gives the verdict %s',
     async (exitCode, verdict, reason) => {
-      const h = after(exitCode, [STRAY, '', STRAY]);
+      const h = after(exitCode, [STRAY, STRAY, '', STRAY, STRAY]);
       const result = await run(h, requestOf([runStep(1)]));
       expect(result).toMatchObject({ reason, verdict });
       expect(result.steps[0]!.exitCode).toBe(exitCode);
@@ -1147,9 +1164,46 @@ describe('a status poll that reads something other than an exit status', () => {
     expect(result.steps.map((step) => step.outcome)).toEqual(['failure', 'skipped']);
     expect(result.steps[0]!.exitCode).toBeUndefined();
     expect(readFileSync(result.steps[0]!.logFile!, 'utf8')).toBe(
-      "compiling\nhugi: could not read this step's exit status, so the run has no verdict\n",
+      "compiling\nhugi: could not read this step's exit status\n",
     );
     expect(deleted(h)).toBe(true);
+  });
+
+  test.each([
+    ['other text, other text, no answer', [STRAY, STRAY, undefined], true],
+    ['other text, no answer, no answer', [STRAY, undefined, undefined], true],
+    ['no answer, other text, no answer', [undefined, STRAY, undefined], true],
+    ['no answer, no answer, other text', [undefined, undefined, STRAY], true],
+    ['other text, no status yet, no answer three times', [STRAY, '', ...UNANSWERED], false],
+  ])(
+    '%s: the run ends without a verdict, for the cause it had',
+    async (_name, polls, unreadable) => {
+      const h = harness({ steps: { 1: { hangs: true, output: 'compiling\n' } } });
+      answerPolls(h, polls);
+      const result = await run(h, requestOf([runStep(1)]));
+      expect(result).toMatchObject({ reason: 'infrastructure', verdict: 'none' });
+      expect(result.detail).toContain(
+        unreadable ? 'the exit status of the step could not be read' : 'stopped answering',
+      );
+      expect(result.steps[0]!.logFile !== undefined).toBe(unreadable);
+    },
+  );
+
+  test('is quoted in a warning even when stderr has used up its own', async () => {
+    const h = harness({ readStderr: 'noise\n', steps: { 1: {}, 2: {}, 3: { hangs: true } } });
+    const read = h.tart.exec.bind(h.tart);
+    h.tart.exec = async (vm, argv, options) => {
+      if (argv.at(-1) !== stepFiles(3).status) {
+        return read(vm, argv, options);
+      }
+      options?.onOutput?.(STRAY);
+      return { exitCode: 0 };
+    };
+    await run(h, requestOf([runStep(1), runStep(2), runStep(3)]));
+    expect(h.warnings.filter((warning) => warning.startsWith('stderr of'))).toHaveLength(10);
+    expect(h.warnings).toContain(
+      `no exit status of step 3 in ${vmName}, but other text: "a diagnostic, not a status"`,
+    );
   });
 
   test('is quoted in a warning, once for each text, escaped and cut short, and never in the detail', async () => {
@@ -1177,14 +1231,16 @@ describe('a status poll that reads something other than an exit status', () => {
     expect(result).toMatchObject({ reason: 'interrupted', verdict: 'none' });
   });
 
-  test('reports an interrupt that arrives while the log is copied as interrupted', async () => {
+  // A terminal's Ctrl-C ends the VM too, which can show before Hugi's own signal.
+  test.each([0, 5])('reports an interrupt %i ms into the log copy as interrupted', async (ms) => {
     const h = harness({ statusReads: [STRAY, STRAY, STRAY], steps: { 1: { hangs: true } } });
     const read = h.tart.exec.bind(h.tart);
     h.tart.exec = async (vm, argv, options) => {
-      if (argv.at(-1) === stepFiles(1).log) {
-        h.interrupt.abort();
+      if (argv.at(-1) !== stepFiles(1).log) {
+        return read(vm, argv, options);
       }
-      return read(vm, argv, options);
+      void h.clock.sleep(ms).then(() => h.interrupt.abort());
+      return { exitCode: 1 };
     };
     const result = await run(h, requestOf([runStep(1)]));
     expect(result).toMatchObject({

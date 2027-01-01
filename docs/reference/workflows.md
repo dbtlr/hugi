@@ -59,7 +59,7 @@ Hugi asks the VM once a second for the exit status of a running `run` step.
 Only a whole number from 0 to 255 is an exit status.
 
 - If Hugi reads other text, it logs a warning and asks again. The text says nothing about the step, so it does not fail the lane.
-- If three requests in a row get other text or no answer, the run ends with no verdict. Hugi skips every remaining step, including steps with `always()`.
+- If three requests in a row get other text or no answer, the run ends with no verdict. Hugi skips every remaining step, including steps with `always()`. After a [job timeout](#after-the-job-timeout), the run still fails with reason `timeout`.
 
 The warning quotes up to 200 characters of the text. The run's record and its
 GitHub status never contain the text.
@@ -67,9 +67,9 @@ GitHub status never contain the text.
 What `tart` prints on stderr while Hugi reads a file from the VM is no part
 of that file. Hugi logs it as a warning.
 
-For each run, Hugi logs the same text from the same read once, and at most ten
-of these warnings in all. Reads for the dashboard's live output have their own
-limit of ten.
+Hugi logs the same text from the same file once. It logs other text in place of
+an exit status at most ten times for each step, and stderr at most ten times for
+each run. Reads for the dashboard's live output have their own limit of ten.
 
 ## Command files
 

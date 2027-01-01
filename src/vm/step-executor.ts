@@ -69,6 +69,7 @@ import type { RunRequest, StepResult } from './run-request';
 import type { RunWatch, WatchedStep } from './run-watch';
 import { shellQuote } from './shell';
 import { buildStepLauncher } from './step-launcher';
+import { createStrayOutput } from './stray-output';
 import type { StrayOutput } from './stray-output';
 import type { Clock, Tart } from './tart';
 import type { ToolPin } from './tool-environment';
@@ -107,7 +108,7 @@ export type StepRunContext = {
   /** Told which step runs. */
   readonly watch?: RunWatch;
   readonly warn: (message: string) => void;
-  /** Told what a read of the guest got that is no part of what it asked for. */
+  /** Told what a read of a guest file prints on stderr. */
   readonly stray: StrayOutput;
 };
 
@@ -226,7 +227,7 @@ async function launch(ctx: StepRunContext, step: RunStep, stdin: string): Promis
 type Waited =
   | { readonly kind: 'exited'; readonly exitCode: number }
   | { readonly kind: 'agent-lost' }
-  /** The agent answers, but not with an exit status. */
+  /** The agent answered at least one of the failed polls, but not with an exit status. */
   | { readonly kind: 'unreadable' }
   | { readonly kind: 'cut-short' };
 
@@ -249,7 +250,10 @@ async function waitForExit(
   files: StepFiles,
   signal: AbortSignal,
 ): Promise<Waited> {
+  // Its own limit: what reads print on stderr must not use up the warnings that say why a run ended.
+  const stray = createStrayOutput(ctx.warn);
   let failures = 0;
+  let readOtherText = false;
   while (!signal.aborted) {
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
     const status = await readGuestFile(guestCall(ctx), files.status, signal);
@@ -261,19 +265,19 @@ async function waitForExit(
     if (exitCode !== undefined) {
       return { exitCode, kind: 'exited' };
     }
-    if (text !== '') {
-      failures += 1;
-      ctx.stray(`no exit status of step ${step.index} in ${ctx.vm}, but other text`, text);
-      if (failures >= ctx.tuning.agentFailureLimit) {
-        return { kind: 'unreadable' };
-      }
-    } else if (status.ok) {
+    if (status.ok && text === '') {
       failures = 0;
+      readOtherText = false;
     } else {
       failures += 1;
-      ctx.warn(`could not poll step status in ${ctx.vm}: ${status.why}`);
+      if (status.ok) {
+        readOtherText = true;
+        stray(`no exit status of step ${step.index} in ${ctx.vm}, but other text`, text);
+      } else {
+        ctx.warn(`could not poll step status in ${ctx.vm}: ${status.why}`);
+      }
       if (failures >= ctx.tuning.agentFailureLimit) {
-        return { kind: 'agent-lost' };
+        return { kind: readOtherText ? 'unreadable' : 'agent-lost' };
       }
     }
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
@@ -361,8 +365,7 @@ type CommandFiles =
 const INTERRUPTED_NOTE =
   "hugi: the run was interrupted, so this step's command files were not applied\n";
 
-const UNREADABLE_STATUS_NOTE =
-  "hugi: could not read this step's exit status, so the run has no verdict\n";
+const UNREADABLE_STATUS_NOTE = "hugi: could not read this step's exit status\n";
 
 const GRACE_OVER_NOTE = `hugi: the ${ALWAYS_GRACE_MS / MILLISECONDS_PER_MINUTE} minutes for always() steps after the job timeout ran out, so this step was stopped and its command files were not applied\n`;
 
@@ -553,7 +556,7 @@ async function runOneStep(
     const error = 'the exit status of the step could not be read';
     return {
       carried,
-      end: ctx.interrupt.aborted ? 'interrupted' : 'infrastructure',
+      end: (await causedByInterrupt(ctx.clock, ctx.interrupt)) ? 'interrupted' : 'infrastructure',
       result: { ...base, error, logFile, outcome: 'failure' },
     };
   }

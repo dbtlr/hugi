@@ -6,7 +6,7 @@ export type StrayOutput = (what: string, text: string) => void;
 /** How much of one text a warning quotes. */
 const QUOTED_CHARS = 200;
 /** A step is polled each second, so a text that keeps coming, or keeps changing, must not fill the log. */
-const WARNINGS_PER_RUN = 10;
+const MAX_WARNINGS = 10;
 
 /** The text's UTF-16 units as JSON writes them: `\u001b`. */
 const unicodeEscape = (text: string): string =>
@@ -22,20 +22,16 @@ function quoted(text: string): string {
   return `${start.replaceAll(/[^\u0020-\u007E]/gu, unicodeEscape)}${cut}`;
 }
 
-/** Warns of each different text once, and of no more than `WARNINGS_PER_RUN` in all. */
+/** Warns of each different text once, and of no more than `MAX_WARNINGS` in all. */
 export function createStrayOutput(warn: (message: string) => void): StrayOutput {
   const seen = new Set<string>();
   return (what, text) => {
     const message = `${what}: ${quoted(text)}`;
-    if (seen.has(message) || seen.size >= WARNINGS_PER_RUN) {
+    if (seen.has(message) || seen.size >= MAX_WARNINGS) {
       return;
     }
     seen.add(message);
-    warn(
-      seen.size === WARNINGS_PER_RUN
-        ? `${message}; Hugi reports no more such text for this run`
-        : message,
-    );
+    warn(seen.size === MAX_WARNINGS ? `${message}; Hugi logs no more like this` : message);
   };
 }
 

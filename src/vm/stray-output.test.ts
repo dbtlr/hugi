@@ -32,7 +32,7 @@ test('a text that keeps changing is reported ten times, and the last says so', (
   }
   expect(warnings).toHaveLength(10);
   expect(warnings[8]).toBe('status: "noise 8"');
-  expect(warnings[9]).toBe('status: "noise 9"; Hugi reports no more such text for this run');
+  expect(warnings[9]).toBe('status: "noise 9"; Hugi logs no more like this');
 });
 
 test('stderr is reported whole at the end, and blank stderr is not', () => {
