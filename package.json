@@ -1,6 +1,6 @@
 {
   "name": "hugi",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "Runs macOS CI lanes in throwaway VMs and reports the verdicts to GitHub.",
   "license": "MIT",
