@@ -57,6 +57,35 @@ test('a character split across two output chunks arrives whole', async () => {
   expect(texts.join('')).toBe('café ✓');
 });
 
+test.each([
+  ['apart when the caller takes it', true, ['0\n'], ['a diagnostic\n']],
+  ['with stdout otherwise', false, ['a diagnostic\n', '0\n'], []],
+])('the stderr of a tart exec arrives %s', async (_name, takesStderr, stdout, stderr) => {
+  const { clock, tart } = setup(() => ({ output: '0\n', stderr: 'a diagnostic\n' }));
+  const onOutput: string[] = [];
+  const onStderr: string[] = [];
+  await advanceUntilSettled(
+    clock,
+    tart.exec(VM, ['cat', 'status'], {
+      onOutput: (chunk) => void onOutput.push(chunk),
+      ...(takesStderr ? { onStderr: (chunk: string) => void onStderr.push(chunk) } : {}),
+    }),
+    STEP_MS,
+  );
+  expect(onOutput).toEqual(stdout);
+  expect(onStderr).toEqual(stderr);
+});
+
+test('a tart command that fails names what it printed on stderr', async () => {
+  const { clock, tart } = setup(() => ({ exitCode: 1, stderr: 'no such vm\n' }));
+  const error = await advanceUntilSettled(
+    clock,
+    tart.delete(VM).catch((caught: unknown) => caught),
+    STEP_MS,
+  );
+  expect(String(error)).toContain(`tart delete ${VM} exited 1: no such vm`);
+});
+
 test('a tart command that exits non-zero throws with its output', async () => {
   const { clock, tart } = setup(() => ({ exitCode: 1, output: 'no such vm\n' }));
   const error = await advanceUntilSettled(

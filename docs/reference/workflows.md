@@ -53,6 +53,26 @@ defaults fails the read.
 
 Other shells fail. The placeholder `{0}` represents the script file.
 
+## Exit status
+
+Hugi asks the VM once a second for the exit status of a running `run` step.
+Only a whole number from 0 to 255 is an exit status.
+
+- If Hugi reads other text, it logs a warning and asks again. The text says nothing about the step, so it does not fail the lane.
+- If three requests in a row get other text or no answer, the run ends with no verdict. Hugi skips every remaining step, including steps with `always()`. After a [job timeout](#after-the-job-timeout), the run still fails with reason `timeout`.
+
+The warning quotes up to 200 characters of the text. The run's record and its
+GitHub status never contain the text.
+
+What `tart` prints on stderr while Hugi reads a file from the VM is no part
+of that file. Hugi logs it as a warning, unless an interrupt ended the read or a
+dashboard read ended with its step.
+
+Hugi logs the same text from the same file once. It logs other text in place of
+an exit status at most ten times for each step, and stderr at most ten times for
+each run. Reads for the dashboard's live output have their own limit of ten, and
+Hugi logs the same text from them once for each run, whatever the step.
+
 ## Command files
 
 Hugi reads `GITHUB_ENV`, `GITHUB_OUTPUT`, and `GITHUB_PATH` after a step

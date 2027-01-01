@@ -12,8 +12,8 @@
  * its command files applied, after the kill. An interrupt, or the end of the time after a job
  * timeout on a running step, skips them, since no later step runs. A step that its own timeout
  * was already stopping when that time ended still has them read.
- * A VM that exits, or a guest agent that stops answering, ends the run as
- * `infrastructure`.
+ * A VM that exits, a guest agent that stops answering, or an exit status that cannot be read
+ * ends the run as `infrastructure`.
  *
  * After "Install tools" the runner computes the tool environment (`./tool-steps`), and every step
  * runs with its `PATH` and variables. A `tools: mise` lane gets one more step after the checkout.
@@ -69,6 +69,8 @@ import type { RunRequest, StepResult } from './run-request';
 import type { RunWatch, WatchedStep } from './run-watch';
 import { shellQuote } from './shell';
 import { buildStepLauncher } from './step-launcher';
+import { createStrayOutput } from './stray-output';
+import type { StrayOutput } from './stray-output';
 import type { Clock, Tart } from './tart';
 import type { ToolPin } from './tool-environment';
 import {
@@ -84,7 +86,7 @@ export type StepTuning = {
   readonly guestPollMs: number;
   /** The deadline of each housekeeping call: a status poll, a log copy, a kill. */
   readonly housekeepingMs: number;
-  /** Consecutive failed status polls after which the guest agent counts as gone. */
+  /** Consecutive failed status polls after which Hugi stops asking: the agent counts as gone, or the status as unreadable. */
   readonly agentFailureLimit: number;
 };
 
@@ -106,6 +108,8 @@ export type StepRunContext = {
   /** Told which step runs. */
   readonly watch?: RunWatch;
   readonly warn: (message: string) => void;
+  /** Told what a read of a guest file prints on stderr. */
+  readonly stray: StrayOutput;
 };
 
 export type PlanOutcome = {
@@ -117,8 +121,8 @@ export type PlanOutcome = {
  * What ended a step, if anything other than its own exit. `job-timeout` cut short a step the
  * cancelled job no longer runs; `grace-over` cut short an `always` step when the time such steps get
  * after the job timeout ran out. `infrastructure` is a step the runner performs itself, the checkout,
- * failing, a step Hugi could not run after the job timeout, or a step whose command files the guest
- * did not let Hugi read when a later step depends on them.
+ * failing, a step Hugi could not run after the job timeout, a step whose exit status could not be
+ * read, or a step whose command files the guest did not let Hugi read when a later step depends on them.
  */
 type StepEnd =
   | 'exited'
@@ -184,6 +188,7 @@ function skipped(step: Pick<PlanStep, 'index' | 'name'>): StepResult {
 const guestCall = (ctx: StepRunContext): GuestCall => ({
   clock: ctx.clock,
   deadlineMs: ctx.tuning.housekeepingMs,
+  stray: ctx.stray,
   tart: ctx.tart,
   vm: ctx.vm,
 });
@@ -222,31 +227,57 @@ async function launch(ctx: StepRunContext, step: RunStep, stdin: string): Promis
 type Waited =
   | { readonly kind: 'exited'; readonly exitCode: number }
   | { readonly kind: 'agent-lost' }
+  /** The agent answered at least one of the failed polls, but not with an exit status. */
+  | { readonly kind: 'unreadable' }
   | { readonly kind: 'cut-short' };
 
-/** Poll for the step's exit status until it appears, `signal` aborts, or the agent stops answering. */
+const MAX_EXIT_STATUS = 255;
+
+/** The exit status a status file's text holds, as the supervisor writes it; undefined for any other text. */
+function exitStatusIn(text: string): number | undefined {
+  const status = /^\d{1,3}$/u.test(text) ? Number(text) : undefined;
+  return status !== undefined && status <= MAX_EXIT_STATUS ? status : undefined;
+}
+
+/**
+ * Poll for the step's exit status until it appears, `signal` aborts, or several polls in a row fail.
+ * A poll that reads something else has failed too: the supervisor renames a finished file into
+ * place, so such text says nothing of how the step ended, and the next poll can read the status.
+ */
 async function waitForExit(
   ctx: StepRunContext,
+  step: RunStep,
   files: StepFiles,
   signal: AbortSignal,
 ): Promise<Waited> {
+  // Its own limit: what reads print on stderr must not use up the warnings that say why a run ended.
+  const stray = createStrayOutput(ctx.warn);
   let failures = 0;
+  let readOtherText = false;
   while (!signal.aborted) {
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
     const status = await readGuestFile(guestCall(ctx), files.status, signal);
     if (signal.aborted) {
       break;
     }
-    if (status.ok) {
+    const text = status.ok ? status.value.trim() : '';
+    const exitCode = exitStatusIn(text);
+    if (exitCode !== undefined) {
+      return { exitCode, kind: 'exited' };
+    }
+    if (status.ok && text === '') {
       failures = 0;
-      if (status.value.trim() !== '') {
-        return { exitCode: Number(status.value.trim()), kind: 'exited' };
-      }
+      readOtherText = false;
     } else {
       failures += 1;
-      ctx.warn(`could not poll step status in ${ctx.vm}: ${status.why}`);
+      if (status.ok) {
+        readOtherText = true;
+        stray(`no exit status of step ${step.index} in ${ctx.vm}, but other text`, text);
+      } else {
+        ctx.warn(`could not poll step status in ${ctx.vm}: ${status.why}`);
+      }
       if (failures >= ctx.tuning.agentFailureLimit) {
-        return { kind: 'agent-lost' };
+        return { kind: readOtherText ? 'unreadable' : 'agent-lost' };
       }
     }
     // oxlint-disable-next-line no-await-in-loop -- sequential by design
@@ -333,6 +364,8 @@ type CommandFiles =
 
 const INTERRUPTED_NOTE =
   "hugi: the run was interrupted, so this step's command files were not applied\n";
+
+const UNREADABLE_STATUS_NOTE = "hugi: could not read this step's exit status\n";
 
 const GRACE_OVER_NOTE = `hugi: the ${ALWAYS_GRACE_MS / MILLISECONDS_PER_MINUTE} minutes for always() steps after the job timeout ran out, so this step was stopped and its command files were not applied\n`;
 
@@ -500,7 +533,7 @@ async function runOneStep(
   const watched = await withDeadline(
     ctx.clock,
     limit.limitMs,
-    (signal) => waitForExit(ctx, files, signal),
+    (signal) => waitForExit(ctx, step, files, signal),
     {
       parent: stopWaiting,
       waitForWork: true,
@@ -513,6 +546,20 @@ async function runOneStep(
   const { value: waited, timedOut } = watched;
   let base = { index: step.index, name: step.name, ...stepTimes(ctx, began) };
 
+  if (
+    waited.kind === 'unreadable' &&
+    !(await causedByInterrupt(ctx.clock, ctx.interrupt)) &&
+    !ctx.vmLost.aborted
+  ) {
+    // The step may still run. The run ends here, and the VM goes with it.
+    const logFile = await copyLog(ctx, step, files, UNREADABLE_STATUS_NOTE);
+    const error = 'the exit status of the step could not be read';
+    return {
+      carried,
+      end: (await causedByInterrupt(ctx.clock, ctx.interrupt)) ? 'interrupted' : 'infrastructure',
+      result: { ...base, error, logFile, outcome: 'failure' },
+    };
+  }
   if (waited.kind === 'agent-lost' || ctx.vmLost.aborted) {
     if (await causedByInterrupt(ctx.clock, ctx.interrupt)) {
       // The guest is gone, so there is no step to kill and no log to copy.
@@ -523,7 +570,8 @@ async function runOneStep(
       : 'the guest agent stopped answering while the step ran';
     return { carried, end: 'vm-lost', result: { ...base, error, outcome: 'failure' } };
   }
-  if (waited.kind === 'cut-short') {
+  // Here an unreadable status means an interrupt, which cuts the step short.
+  if (waited.kind !== 'exited') {
     const killed = await stopCutShort(ctx, files, timedOut ? limit.end : 'interrupted');
     if (!killed.ok) {
       ctx.warn(`could not kill step ${step.index} in ${ctx.vm}: ${killed.why}`);
@@ -630,6 +678,7 @@ function hostContext(ctx: StepRunContext): HostStepContext {
     interrupt: ctx.interrupt,
     logDir: ctx.request.logDir,
     openLog: ctx.openLog,
+    stray: ctx.stray,
     tart: ctx.tart,
     vm: ctx.vm,
     vmLost: ctx.vmLost,

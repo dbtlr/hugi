@@ -604,6 +604,36 @@ describe.skipIf(!enabled)('runInVm in a real VM', () => {
   );
 
   test(
+    'tart exec keeps what a guest command prints on stderr apart from its stdout',
+    async () => {
+      await waitForFreeSlot();
+      const deps = realDeps();
+      const printed = { stderr: '', stdout: '' };
+      const tart = {
+        ...deps.tart,
+        exec: async (...args: Parameters<typeof deps.tart.exec>) => {
+          if (args[2]?.stdin?.startsWith('# hugi-workspace') === true) {
+            await deps.tart.exec(deps.vm, ['bash', '-c', 'echo 0; echo "a diagnostic" >&2'], {
+              onOutput: (chunk) => {
+                printed.stdout += chunk;
+              },
+              onStderr: (chunk) => {
+                printed.stderr += chunk;
+              },
+              signal: AbortSignal.timeout(60_000),
+            });
+          }
+          return deps.tart.exec(...args);
+        },
+      };
+      await runInVm(request('exec-streams', [checkout(1)]), { ...deps, tart });
+      expect(printed).toEqual({ stderr: 'a diagnostic\n', stdout: '0\n' });
+      expect(await vmRemains(deps.vm)).toBe(false);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  test(
     'a host-driven step the job timeout cuts short leaves no process in its group, SIGTERM-proof ones too',
     async () => {
       await waitForFreeSlot();

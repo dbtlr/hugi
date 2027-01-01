@@ -13,6 +13,7 @@ import { readGuestFile } from './housekeeping';
 import { stepLogName } from './logs';
 import type { LogFile, OpenLogFile } from './logs';
 import type { StepResult } from './run-request';
+import type { StrayOutput } from './stray-output';
 import type { Clock, Tart } from './tart';
 
 /** What a host-driven step needs of the run. */
@@ -28,6 +29,7 @@ export type HostStepContext = {
   readonly vmLost: AbortSignal;
   /** The deadline of one housekeeping call, such as reading a result file. */
   readonly housekeepingMs: number;
+  readonly stray: StrayOutput;
 };
 
 /** What ended a host-driven step, if anything other than its own verdict. */
@@ -91,6 +93,7 @@ export async function runHostStep<Value>(
               {
                 clock: ctx.clock,
                 deadlineMs: ctx.housekeepingMs,
+                stray: ctx.stray,
                 tart: ctx.tart,
                 vm: ctx.vm,
               },

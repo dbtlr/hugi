@@ -45,6 +45,7 @@ async function context(): Promise<{
     interrupt: interrupt.signal,
     logDir,
     openLog: openLogAtOnce,
+    stray: () => undefined,
     tart: new HangingTart(clock),
     vm: 'hugi-run-test',
     vmLost: vmLost.signal,

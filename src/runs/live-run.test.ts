@@ -307,6 +307,56 @@ describe('the output of a step', () => {
     expect((await h.end()).verdict).toBe('pass');
   });
 
+  test('leaves out what tart prints on stderr, which is warned of once', async () => {
+    const h = start([runStep(1)], { ...long, readStderr: 'tart: a diagnostic\n' });
+    await h.reach('Step 1');
+    for (let asked = 0; asked < 3; asked += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- one viewer, asking again and again
+      expect(await h.live.output()).toMatchObject({ text: 'compiling\n', unreadable: false });
+      // oxlint-disable-next-line no-await-in-loop -- one viewer, asking again and again
+      await h.pass(5000);
+    }
+    expect(h.warnings.filter((warning) => warning.includes('for the dashboard'))).toEqual([
+      `stderr of a read of a step's output in ${VM} for the dashboard: "tart: a diagnostic\\n"`,
+    ]);
+    await h.end();
+  });
+
+  test.each([
+    ['its own deadline ended is warned of', false],
+    ['the end of the step ended is not', true],
+  ])('the stderr of a read that %s', async (_name, stepEnds) => {
+    const clock = new FakeClock();
+    const warnings: string[] = [];
+    const live = createLiveRun({
+      clock,
+      runId: 'r1',
+      tart: {
+        exec: async (_vm, _argv, options) => {
+          options?.onStderr?.('tart: cannot reach the agent\n');
+          const { promise: ended, resolve } = Promise.withResolvers<void>();
+          options?.signal?.addEventListener('abort', () => resolve(), { once: true });
+          await ended;
+          return { exitCode: 143 };
+        },
+      },
+      vm: VM,
+      warn: (message) => void warnings.push(message),
+    });
+    live.watch.stepStarted({ index: 1, name: 'Step 1' }, new Date(0).toISOString(), {
+      kind: 'guest',
+      path: '/guest.log',
+    });
+    const answer = live.output();
+    await settle();
+    if (stepEnds) {
+      live.watch.stepExited();
+    }
+    await advanceUntilSettled(clock, answer);
+    await settle();
+    expect(warnings.some((warning) => warning.includes('cannot reach the agent'))).toBe(!stepEnds);
+  });
+
   test('a VM that sends more than was asked for is cut off', async () => {
     const h = start([runStep(1)], long);
     await h.reach('Step 1');

@@ -294,6 +294,10 @@ export type FakeGuest = {
   deleteErrors?: number;
   /** The exit code of a read of a running step's output. */
   liveReadExitCode?: number;
+  /** What the first reads of a step's status file print, one each, in place of the file. */
+  statusReads?: string[];
+  /** What `tart` prints on stderr at each read of a guest file. */
+  readStderr?: string;
   wedged?: Wedged;
 };
 
@@ -411,6 +415,7 @@ export class FakeTart implements Tart {
         await untilAborted(options.signal);
         return { exitCode: ABORTED_EXIT_CODE };
       }
+      this.printStderr(options);
       const text = this.files.get(argv[4]!) ?? '';
       options.onOutput?.(`${text.length}\n${text.slice(-Number(argv[5]))}`);
       return { exitCode: this.guest.liveReadExitCode ?? 0 };
@@ -553,8 +558,17 @@ export class FakeTart implements Tart {
       await untilAborted(options.signal);
       return { exitCode: ABORTED_EXIT_CODE };
     }
-    options.onOutput?.(this.files.get(path) ?? '');
+    this.printStderr(options);
+    const scripted = path.endsWith('/status') ? this.guest.statusReads?.shift() : undefined;
+    options.onOutput?.(scripted ?? this.files.get(path) ?? '');
     return { exitCode: 0 };
+  }
+
+  /** Print `readStderr` where the real helper sends stderr: with stdout unless the caller takes it apart. */
+  private printStderr(options: ExecOptions): void {
+    if (this.guest.readStderr !== undefined) {
+      (options.onStderr ?? options.onOutput)?.(this.guest.readStderr);
+    }
   }
 
   private async kill(
@@ -663,6 +677,7 @@ export class FakeTart implements Tart {
 export type FakeCommand = {
   readonly exitCode?: number;
   readonly output?: string;
+  readonly stderr?: string;
   /** Answers only after this many virtual milliseconds; a signal still ends it sooner. */
   readonly takesMs?: number;
   /** Runs until a signal ends it, like a wedged tart. */
@@ -744,6 +759,8 @@ export class FakeSpawn {
     this.calls.push(call);
     const writable = options && 'stdout' in options ? options.stdout : undefined;
     const sink = typeof writable === 'object' ? writable : undefined;
+    const stderr = options && 'stderr' in options ? options.stderr : undefined;
+    const stderrSink = typeof stderr === 'object' ? stderr : undefined;
     const { promise: exited, resolve: finish } = Promise.withResolvers<ChildExit>();
     const slow = behavior.hangs || behavior.takesMs !== undefined;
     const end = (code: number): void => {
@@ -751,8 +768,13 @@ export class FakeSpawn {
         return;
       }
       // An abandoned child's pipes are released, so its later output reaches no one.
-      if (behavior.output && call.abandoned === undefined) {
-        sink?.write(behavior.output);
+      if (call.abandoned === undefined) {
+        if (behavior.stderr) {
+          stderrSink?.write(behavior.stderr);
+        }
+        if (behavior.output) {
+          sink?.write(behavior.output);
+        }
       }
       call.endedAt = this.clock.now();
       finish(exitOf(code, behavior.output ?? ''));

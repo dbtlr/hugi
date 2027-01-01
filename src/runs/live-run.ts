@@ -9,6 +9,7 @@ import { withDeadline } from '../vm/deadline';
 import { readFileEndArgv } from '../vm/housekeeping';
 import type { RunResult, StepOutcome, StepResult } from '../vm/run-request';
 import type { RunWatch, StepOutputSource, WatchedStep } from '../vm/run-watch';
+import { collectStderr, createStrayOutput } from '../vm/stray-output';
 import type { Clock, Tart } from '../vm/tart';
 import { readStepLog } from './step-log';
 
@@ -143,6 +144,7 @@ function finishedStep({
 
 export function createLiveRun(deps: LiveRunDeps): LiveRun {
   const { clock, runId, tart, vm, warn } = deps;
+  const stray = createStrayOutput(warn);
   let planned: readonly WatchedStep[] = [];
   let results: readonly StepResult[] = [];
   let loadAtStart: number | undefined;
@@ -156,11 +158,19 @@ export function createLiveRun(deps: LiveRunDeps): LiveRun {
   let lastProcess: Promise<unknown> = Promise.resolve();
 
   /** The end of a file in the guest. More than was asked for is a guest that does not do as told. */
-  const readGuest = async (path: string, signal: AbortSignal): Promise<Text> => {
+  const readGuest = async (
+    path: string,
+    exited: AbortSignal,
+    signal: AbortSignal,
+  ): Promise<Text> => {
     if (abandoned) {
       throw new Error('an earlier read did not end when it was killed, so this run gets no other');
     }
     const enough = new AbortController();
+    const stderr = collectStderr(
+      stray,
+      `stderr of a read of a step's output in ${vm} for the dashboard`,
+    );
     let answer = '';
     const ended = await tart.exec(vm, readFileEndArgv(path, LIVE_READ_BYTES), {
       onOutput: (chunk) => {
@@ -171,9 +181,14 @@ export function createLiveRun(deps: LiveRunDeps): LiveRun {
           answer += chunk;
         }
       },
+      onStderr: stderr.add,
       signal: AbortSignal.any([signal, enough.signal]),
     });
     abandoned = ended.abandoned === true;
+    // A read that ends with its step can print for that reason alone.
+    if (!exited.aborted) {
+      stderr.report();
+    }
     if (enough.signal.aborted) {
       throw new Error('the VM sent more than was asked for');
     }
@@ -197,7 +212,9 @@ export function createLiveRun(deps: LiveRunDeps): LiveRun {
           throw new Error('the last read had not ended');
         }
         const work =
-          of.source.kind === 'guest' ? readGuest(of.source.path, signal) : readHost(of.source.path);
+          of.source.kind === 'guest'
+            ? readGuest(of.source.path, of.exited.signal, signal)
+            : readHost(of.source.path);
         lastProcess = work.catch(() => undefined);
         return work;
       },

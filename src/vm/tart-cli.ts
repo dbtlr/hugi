@@ -147,6 +147,7 @@ async function execInVm(
   const outcome = await runTart(spawn, clock, args, {
     deadlineMs: TART_EXEC_DEADLINE_MS,
     onOutput: options.onOutput,
+    onStderr: options.onStderr,
     signal: options.signal,
     stdin: options.stdin,
   });

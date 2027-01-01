@@ -39,11 +39,13 @@ The first failure or timeout that `continue-on-error` did not allow explains
 the run. If there is none, Hugi checks whether `detail` identifies the last
 step that ran by number and name. An interruption, a VM failure, or a
 command file read error can identify a step that exited successfully.
+An exit status that Hugi cannot read identifies a step that may still run.
 
 ```text
 interrupted during step 5 "Test"
 canceled during step 5 "Test"
 the guest agent stopped answering while the step ran (during step 5 "Test")
+the exit status of the step could not be read (during step 5 "Test")
 ```
 
 [Steps with `always()`](workflows.md#after-the-job-timeout) can fail after a
@@ -67,8 +69,8 @@ from there on a clock that never steps back. A change to the Mac's clock during
 a run cannot make a step end before it starts. `endedAt` is when Hugi saw that
 the step itself had ended, which can be after it did. Other processes that the
 step started can keep running after `endedAt`. If Hugi loses contact with the
-VM, or cannot confirm that it stopped a step, `endedAt` is when Hugi stopped
-waiting, and the step itself can have continued. `endedAt` leaves out the time
+VM, cannot read a step's exit status, or cannot confirm that it stopped a step,
+`endedAt` is when Hugi stopped waiting, and the step itself can have continued. `endedAt` leaves out the time
 Hugi then takes to copy the log.
 
 Between the run's `startedAt` and its first step, Hugi reads the lane, resolves
